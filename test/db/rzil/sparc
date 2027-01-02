@@ -735,3 +735,844 @@ var_write(name: f32, old: 0x4d6bff8a0f990987, new: 0x9ad6ff131f32130e)
 var_write(name: fprs, old: 0x3, new: 0x3)
 EOF
 RUN
+
+NAME=SPARC binary32 arithmetic respects FSR.RD
+FILE=malloc://0x10
+ARGS=-a sparc -b 64 -E big -e asm.cpu=v9
+CMDS=<<EOF
+wx 83a00838 @ 0x0
+wx 83a008b8 @ 0x4
+wx 83a00938 @ 0x8
+wx 83a009b8 @ 0xc
+aezi
+# fadd: 1 + 2^-24 (halfway)
+ar f0=0x3f800000; ar f24=0x33800000
+ar PC=0x0; ar fsr=0x00000000; aezs 1; ar f1
+ar PC=0x0; ar fsr=0x40000000; aezs 1; ar f1
+ar PC=0x0; ar fsr=0x80000000; aezs 1; ar f1
+ar PC=0x0; ar fsr=0xc0000000; aezs 1; ar f1
+# fsub: -1 - 2^-24 (halfway)
+ar f0=0xbf800000; ar f24=0x33800000
+ar PC=0x4; ar fsr=0x00000000; aezs 1; ar f1
+ar PC=0x4; ar fsr=0x40000000; aezs 1; ar f1
+ar PC=0x4; ar fsr=0x80000000; aezs 1; ar f1
+ar PC=0x4; ar fsr=0xc0000000; aezs 1; ar f1
+# fmul: (1 + 2^-23) squared
+ar f0=0x3f800001; ar f24=0x3f800001
+ar PC=0x8; ar fsr=0x00000000; aezs 1; ar f1
+ar PC=0x8; ar fsr=0x40000000; aezs 1; ar f1
+ar PC=0x8; ar fsr=0x80000000; aezs 1; ar f1
+ar PC=0x8; ar fsr=0xc0000000; aezs 1; ar f1
+# fdiv: 1 / 3
+ar f0=0x3f800000; ar f24=0x40400000
+ar PC=0xc; ar fsr=0x00000000; aezs 1; ar f1
+ar PC=0xc; ar fsr=0x40000000; aezs 1; ar f1
+ar PC=0xc; ar fsr=0x80000000; aezs 1; ar f1
+ar PC=0xc; ar fsr=0xc0000000; aezs 1; ar f1
+EOF
+EXPECT_ERR=
+EXPECT=<<EOF
+f1 = 0x3f800000
+f1 = 0x3f800000
+f1 = 0x3f800001
+f1 = 0x3f800000
+f1 = 0xbf800000
+f1 = 0xbf800000
+f1 = 0xbf800000
+f1 = 0xbf800001
+f1 = 0x3f800002
+f1 = 0x3f800002
+f1 = 0x3f800003
+f1 = 0x3f800002
+f1 = 0x3eaaaaab
+f1 = 0x3eaaaaaa
+f1 = 0x3eaaaaab
+f1 = 0x3eaaaaaa
+EOF
+RUN
+
+NAME=SPARC binary64 arithmetic respects FSR.RD
+FILE=malloc://0x10
+ARGS=-a sparc -b 64 -E big -e asm.cpu=v9
+CMDS=<<EOF
+wx bba0085e @ 0x0
+wx bba008de @ 0x4
+wx bba0095e @ 0x8
+wx bba009de @ 0xc
+aezi
+# fadd: 1 + 2^-53 (halfway)
+ar f0=0x3ff00000; ar f1=0x00000000; ar f30=0x3ca00000; ar f31=0x00000000
+ar PC=0x0; ar fsr=0x00000000; aezs 1; ar f60
+ar PC=0x0; ar fsr=0x40000000; aezs 1; ar f60
+ar PC=0x0; ar fsr=0x80000000; aezs 1; ar f60
+ar PC=0x0; ar fsr=0xc0000000; aezs 1; ar f60
+# fsub: -1 - 2^-53 (halfway)
+ar f0=0xbff00000; ar f1=0x00000000; ar f30=0x3ca00000; ar f31=0x00000000
+ar PC=0x4; ar fsr=0x00000000; aezs 1; ar f60
+ar PC=0x4; ar fsr=0x40000000; aezs 1; ar f60
+ar PC=0x4; ar fsr=0x80000000; aezs 1; ar f60
+ar PC=0x4; ar fsr=0xc0000000; aezs 1; ar f60
+# fmul: (1 + 2^-52) squared
+ar f0=0x3ff00000; ar f1=0x00000001; ar f30=0x3ff00000; ar f31=0x00000001
+ar PC=0x8; ar fsr=0x00000000; aezs 1; ar f60
+ar PC=0x8; ar fsr=0x40000000; aezs 1; ar f60
+ar PC=0x8; ar fsr=0x80000000; aezs 1; ar f60
+ar PC=0x8; ar fsr=0xc0000000; aezs 1; ar f60
+# fdiv: 1 / 3
+ar f0=0x3ff00000; ar f1=0x00000000; ar f30=0x40080000; ar f31=0x00000000
+ar PC=0xc; ar fsr=0x00000000; aezs 1; ar f60
+ar PC=0xc; ar fsr=0x40000000; aezs 1; ar f60
+ar PC=0xc; ar fsr=0x80000000; aezs 1; ar f60
+ar PC=0xc; ar fsr=0xc0000000; aezs 1; ar f60
+EOF
+EXPECT_ERR=
+EXPECT=<<EOF
+f60 = 0x3ff0000000000000
+f60 = 0x3ff0000000000000
+f60 = 0x3ff0000000000001
+f60 = 0x3ff0000000000000
+f60 = 0xbff0000000000000
+f60 = 0xbff0000000000000
+f60 = 0xbff0000000000000
+f60 = 0xbff0000000000001
+f60 = 0x3ff0000000000002
+f60 = 0x3ff0000000000002
+f60 = 0x3ff0000000000003
+f60 = 0x3ff0000000000002
+f60 = 0x3fd5555555555555
+f60 = 0x3fd5555555555555
+f60 = 0x3fd5555555555556
+f60 = 0x3fd5555555555555
+EOF
+RUN
+
+NAME=SPARC binary128 arithmetic respects FSR.RD
+FILE=malloc://0x10
+ARGS=-a sparc -b 64 -E big -e asm.cpu=v9
+CMDS=<<EOF
+wx bba00878 @ 0x0
+wx bba008f8 @ 0x4
+wx bba00978 @ 0x8
+wx bba009f8 @ 0xc
+aezi
+# fadd: 1 + 2^-113 (halfway)
+ar f0=0x3fff0000; ar f1=0x00000000; ar f2=0x00000000; ar f3=0x00000000; ar f24=0x3f8e0000; ar f25=0x00000000; ar f26=0x00000000; ar f27=0x00000000
+ar PC=0x0; ar fsr=0x00000000; aezs 1; ar f60; ar f62
+ar PC=0x0; ar fsr=0x40000000; aezs 1; ar f60; ar f62
+ar PC=0x0; ar fsr=0x80000000; aezs 1; ar f60; ar f62
+ar PC=0x0; ar fsr=0xc0000000; aezs 1; ar f60; ar f62
+# fsub: -1 - 2^-113 (halfway)
+ar f0=0xbfff0000; ar f1=0x00000000; ar f2=0x00000000; ar f3=0x00000000; ar f24=0x3f8e0000; ar f25=0x00000000; ar f26=0x00000000; ar f27=0x00000000
+ar PC=0x4; ar fsr=0x00000000; aezs 1; ar f60; ar f62
+ar PC=0x4; ar fsr=0x40000000; aezs 1; ar f60; ar f62
+ar PC=0x4; ar fsr=0x80000000; aezs 1; ar f60; ar f62
+ar PC=0x4; ar fsr=0xc0000000; aezs 1; ar f60; ar f62
+# fmul: (1 + 2^-112) squared
+ar f0=0x3fff0000; ar f1=0x00000000; ar f2=0x00000000; ar f3=0x00000001; ar f24=0x3fff0000; ar f25=0x00000000; ar f26=0x00000000; ar f27=0x00000001
+ar PC=0x8; ar fsr=0x00000000; aezs 1; ar f60; ar f62
+ar PC=0x8; ar fsr=0x40000000; aezs 1; ar f60; ar f62
+ar PC=0x8; ar fsr=0x80000000; aezs 1; ar f60; ar f62
+ar PC=0x8; ar fsr=0xc0000000; aezs 1; ar f60; ar f62
+# fdiv: 1 / 3
+ar f0=0x3fff0000; ar f1=0x00000000; ar f2=0x00000000; ar f3=0x00000000; ar f24=0x40008000; ar f25=0x00000000; ar f26=0x00000000; ar f27=0x00000000
+ar PC=0xc; ar fsr=0x00000000; aezs 1; ar f60; ar f62
+ar PC=0xc; ar fsr=0x40000000; aezs 1; ar f60; ar f62
+ar PC=0xc; ar fsr=0x80000000; aezs 1; ar f60; ar f62
+ar PC=0xc; ar fsr=0xc0000000; aezs 1; ar f60; ar f62
+EOF
+EXPECT_ERR=
+EXPECT=<<EOF
+f60 = 0x3fff000000000000
+f62 = 0x0000000000000000
+f60 = 0x3fff000000000000
+f62 = 0x0000000000000000
+f60 = 0x3fff000000000000
+f62 = 0x0000000000000001
+f60 = 0x3fff000000000000
+f62 = 0x0000000000000000
+f60 = 0xbfff000000000000
+f62 = 0x0000000000000000
+f60 = 0xbfff000000000000
+f62 = 0x0000000000000000
+f60 = 0xbfff000000000000
+f62 = 0x0000000000000000
+f60 = 0xbfff000000000000
+f62 = 0x0000000000000001
+f60 = 0x3fff000000000000
+f62 = 0x0000000000000002
+f60 = 0x3fff000000000000
+f62 = 0x0000000000000002
+f60 = 0x3fff000000000000
+f62 = 0x0000000000000003
+f60 = 0x3fff000000000000
+f62 = 0x0000000000000002
+f60 = 0x3ffd555555555555
+f62 = 0x5555555555555555
+f60 = 0x3ffd555555555555
+f62 = 0x5555555555555555
+f60 = 0x3ffd555555555555
+f62 = 0x5555555555555556
+f60 = 0x3ffd555555555555
+f62 = 0x5555555555555555
+EOF
+RUN
+
+NAME=SPARC V8 reads FSR.RD at execution time
+FILE=malloc://0x4
+ARGS=-a sparc -b 32 -E big -e asm.cpu=v8
+CMDS=<<EOF
+wx 83a00838 @ 0x0
+aezi
+# fadds 1 + 2^-24
+ar f0=0x3f800000; ar f24=0x33800000
+ar PC=0x0; ar fsr=0x00000000; aezs 1; ar f1
+ar PC=0x0; ar fsr=0x40000000; aezs 1; ar f1
+ar PC=0x0; ar fsr=0x80000000; aezs 1; ar f1
+ar PC=0x0; ar fsr=0xc0000000; aezs 1; ar f1
+EOF
+EXPECT_ERR=
+EXPECT=<<EOF
+f1 = 0x3f800000
+f1 = 0x3f800000
+f1 = 0x3f800001
+f1 = 0x3f800000
+EOF
+RUN
+
+NAME=SPARC square roots respect FSR.RD
+FILE=malloc://0xc
+ARGS=-a sparc -b 64 -E big -e asm.cpu=v9
+CMDS=<<EOF
+wx 89a00520 @ 0x0
+wx 89a00540 @ 0x4
+wx 89a00560 @ 0x8
+aezi
+# fsqrt binary32 sqrt(2)
+ar f0=0x40000000
+ar PC=0x0; ar fsr=0x00000000; aezs 1; ar f4
+ar PC=0x0; ar fsr=0x40000000; aezs 1; ar f4
+ar PC=0x0; ar fsr=0x80000000; aezs 1; ar f4
+ar PC=0x0; ar fsr=0xc0000000; aezs 1; ar f4
+# fsqrt binary64 sqrt(2)
+ar f0=0x40000000; ar f1=0x00000000
+ar PC=0x4; ar fsr=0x00000000; aezs 1; ar f4; ar f5
+ar PC=0x4; ar fsr=0x40000000; aezs 1; ar f4; ar f5
+ar PC=0x4; ar fsr=0x80000000; aezs 1; ar f4; ar f5
+ar PC=0x4; ar fsr=0xc0000000; aezs 1; ar f4; ar f5
+# fsqrt binary128 sqrt(2)
+ar f0=0x40000000; ar f1=0x00000000; ar f2=0x00000000; ar f3=0x00000000
+ar PC=0x8; ar fsr=0x00000000; aezs 1; ar f4; ar f5; ar f6; ar f7
+ar PC=0x8; ar fsr=0x40000000; aezs 1; ar f4; ar f5; ar f6; ar f7
+ar PC=0x8; ar fsr=0x80000000; aezs 1; ar f4; ar f5; ar f6; ar f7
+ar PC=0x8; ar fsr=0xc0000000; aezs 1; ar f4; ar f5; ar f6; ar f7
+EOF
+EXPECT_ERR=
+EXPECT=<<EOF
+f4 = 0x3fb504f3
+f4 = 0x3fb504f3
+f4 = 0x3fb504f4
+f4 = 0x3fb504f3
+f4 = 0x3ff6a09e
+f5 = 0x667f3bcd
+f4 = 0x3ff6a09e
+f5 = 0x667f3bcc
+f4 = 0x3ff6a09e
+f5 = 0x667f3bcd
+f4 = 0x3ff6a09e
+f5 = 0x667f3bcc
+f4 = 0x3fff6a09
+f5 = 0xe667f3bc
+f6 = 0xc908b2fb
+f7 = 0x1366ea95
+f4 = 0x3fff6a09
+f5 = 0xe667f3bc
+f6 = 0xc908b2fb
+f7 = 0x1366ea95
+f4 = 0x3fff6a09
+f5 = 0xe667f3bc
+f6 = 0xc908b2fb
+f7 = 0x1366ea96
+f4 = 0x3fff6a09
+f5 = 0xe667f3bc
+f6 = 0xc908b2fb
+f7 = 0x1366ea95
+EOF
+RUN
+
+NAME=SPARC float-to-integer conversions truncate regardless of FSR.RD
+FILE=malloc://0x18
+ARGS=-a sparc -b 64 -E big -e asm.cpu=v9
+CMDS=<<EOF
+wx 89a01a20 @ 0x0
+wx 89a01020 @ 0x4
+wx 89a01a40 @ 0x8
+wx 89a01040 @ 0xc
+wx 89a01a60 @ 0x10
+wx 89a01060 @ 0x14
+aezi
+# binary32 to int32: 7/4
+ar f0=0x3fe00000
+ar PC=0x0; ar fsr=0x00000000; aezs 1; ar f4
+ar PC=0x0; ar fsr=0x40000000; aezs 1; ar f4
+ar PC=0x0; ar fsr=0x80000000; aezs 1; ar f4
+ar PC=0x0; ar fsr=0xc0000000; aezs 1; ar f4
+# binary32 to int32: -7/4
+ar f0=0xbfe00000
+ar PC=0x0; ar fsr=0x00000000; aezs 1; ar f4
+ar PC=0x0; ar fsr=0x40000000; aezs 1; ar f4
+ar PC=0x0; ar fsr=0x80000000; aezs 1; ar f4
+ar PC=0x0; ar fsr=0xc0000000; aezs 1; ar f4
+# binary32 to int64: 7/4
+ar f0=0x3fe00000
+ar PC=0x4; ar fsr=0x80000000; aezs 1; ar f4; ar f5
+ar PC=0x4; ar fsr=0xc0000000; aezs 1; ar f4; ar f5
+# binary32 to int64: -7/4
+ar f0=0xbfe00000
+ar PC=0x4; ar fsr=0x80000000; aezs 1; ar f4; ar f5
+ar PC=0x4; ar fsr=0xc0000000; aezs 1; ar f4; ar f5
+# binary64 to int32: 7/4
+ar f0=0x3ffc0000; ar f1=0x00000000
+ar PC=0x8; ar fsr=0x80000000; aezs 1; ar f4
+ar PC=0x8; ar fsr=0xc0000000; aezs 1; ar f4
+# binary64 to int32: -7/4
+ar f0=0xbffc0000; ar f1=0x00000000
+ar PC=0x8; ar fsr=0x80000000; aezs 1; ar f4
+ar PC=0x8; ar fsr=0xc0000000; aezs 1; ar f4
+# binary64 to int64: 7/4
+ar f0=0x3ffc0000; ar f1=0x00000000
+ar PC=0xc; ar fsr=0x80000000; aezs 1; ar f4; ar f5
+ar PC=0xc; ar fsr=0xc0000000; aezs 1; ar f4; ar f5
+# binary64 to int64: -7/4
+ar f0=0xbffc0000; ar f1=0x00000000
+ar PC=0xc; ar fsr=0x80000000; aezs 1; ar f4; ar f5
+ar PC=0xc; ar fsr=0xc0000000; aezs 1; ar f4; ar f5
+# binary128 to int32: 7/4
+ar f0=0x3fffc000; ar f1=0x00000000; ar f2=0x00000000; ar f3=0x00000000
+ar PC=0x10; ar fsr=0x80000000; aezs 1; ar f4
+ar PC=0x10; ar fsr=0xc0000000; aezs 1; ar f4
+# binary128 to int32: -7/4
+ar f0=0xbfffc000; ar f1=0x00000000; ar f2=0x00000000; ar f3=0x00000000
+ar PC=0x10; ar fsr=0x80000000; aezs 1; ar f4
+ar PC=0x10; ar fsr=0xc0000000; aezs 1; ar f4
+# binary128 to int64: 7/4
+ar f0=0x3fffc000; ar f1=0x00000000; ar f2=0x00000000; ar f3=0x00000000
+ar PC=0x14; ar fsr=0x80000000; aezs 1; ar f4; ar f5
+ar PC=0x14; ar fsr=0xc0000000; aezs 1; ar f4; ar f5
+# binary128 to int64: -7/4
+ar f0=0xbfffc000; ar f1=0x00000000; ar f2=0x00000000; ar f3=0x00000000
+ar PC=0x14; ar fsr=0x80000000; aezs 1; ar f4; ar f5
+ar PC=0x14; ar fsr=0xc0000000; aezs 1; ar f4; ar f5
+EOF
+EXPECT_ERR=
+EXPECT=<<EOF
+f4 = 0x00000001
+f4 = 0x00000001
+f4 = 0x00000001
+f4 = 0x00000001
+f4 = 0xffffffff
+f4 = 0xffffffff
+f4 = 0xffffffff
+f4 = 0xffffffff
+f4 = 0x00000000
+f5 = 0x00000001
+f4 = 0x00000000
+f5 = 0x00000001
+f4 = 0xffffffff
+f5 = 0xffffffff
+f4 = 0xffffffff
+f5 = 0xffffffff
+f4 = 0x00000001
+f4 = 0x00000001
+f4 = 0xffffffff
+f4 = 0xffffffff
+f4 = 0x00000000
+f5 = 0x00000001
+f4 = 0x00000000
+f5 = 0x00000001
+f4 = 0xffffffff
+f5 = 0xffffffff
+f4 = 0xffffffff
+f5 = 0xffffffff
+f4 = 0x00000001
+f4 = 0x00000001
+f4 = 0xffffffff
+f4 = 0xffffffff
+f4 = 0x00000000
+f5 = 0x00000001
+f4 = 0x00000000
+f5 = 0x00000001
+f4 = 0xffffffff
+f5 = 0xffffffff
+f4 = 0xffffffff
+f5 = 0xffffffff
+EOF
+RUN
+
+NAME=SPARC integer-to-float conversions respect FSR.RD
+FILE=malloc://0x18
+ARGS=-a sparc -b 64 -E big -e asm.cpu=v9
+CMDS=<<EOF
+wx 89a01880 @ 0x0
+wx 89a01080 @ 0x4
+wx 89a01100 @ 0x8
+wx 89a01900 @ 0xc
+wx 89a01980 @ 0x10
+wx 89a01180 @ 0x14
+aezi
+# int32 to binary32: 16777217
+ar f0=0x01000001
+ar PC=0x0; ar fsr=0x00000000; aezs 1; ar f4
+ar PC=0x0; ar fsr=0x40000000; aezs 1; ar f4
+ar PC=0x0; ar fsr=0x80000000; aezs 1; ar f4
+ar PC=0x0; ar fsr=0xc0000000; aezs 1; ar f4
+# int64 to binary32: 16777217
+ar f0=0x00000000; ar f1=0x01000001
+ar PC=0x4; ar fsr=0x00000000; aezs 1; ar f4
+ar PC=0x4; ar fsr=0x40000000; aezs 1; ar f4
+ar PC=0x4; ar fsr=0x80000000; aezs 1; ar f4
+ar PC=0x4; ar fsr=0xc0000000; aezs 1; ar f4
+# int64 to binary64: -9007199254740993
+ar f0=0xffdfffff; ar f1=0xffffffff
+ar PC=0x8; ar fsr=0x00000000; aezs 1; ar f4; ar f5
+ar PC=0x8; ar fsr=0x40000000; aezs 1; ar f4; ar f5
+ar PC=0x8; ar fsr=0x80000000; aezs 1; ar f4; ar f5
+ar PC=0x8; ar fsr=0xc0000000; aezs 1; ar f4; ar f5
+# int32 to binary64: -123
+ar f0=0xffffff85
+ar PC=0xc; ar fsr=0x00000000; aezs 1; ar f4; ar f5
+ar PC=0xc; ar fsr=0x80000000; aezs 1; ar f4; ar f5
+# int32 to binary128: -123
+ar f0=0xffffff85
+ar PC=0x10; ar fsr=0x00000000; aezs 1; ar f4; ar f5; ar f6; ar f7
+ar PC=0x10; ar fsr=0x80000000; aezs 1; ar f4; ar f5; ar f6; ar f7
+# int64 to binary128: -9007199254740993
+ar f0=0xffdfffff; ar f1=0xffffffff
+ar PC=0x14; ar fsr=0x00000000; aezs 1; ar f4; ar f5; ar f6; ar f7
+ar PC=0x14; ar fsr=0x80000000; aezs 1; ar f4; ar f5; ar f6; ar f7
+EOF
+EXPECT_ERR=
+EXPECT=<<EOF
+f4 = 0x4b800000
+f4 = 0x4b800000
+f4 = 0x4b800001
+f4 = 0x4b800000
+f4 = 0x4b800000
+f4 = 0x4b800000
+f4 = 0x4b800001
+f4 = 0x4b800000
+f4 = 0xc3400000
+f5 = 0x00000000
+f4 = 0xc3400000
+f5 = 0x00000000
+f4 = 0xc3400000
+f5 = 0x00000000
+f4 = 0xc3400000
+f5 = 0x00000001
+f4 = 0xc05ec000
+f5 = 0x00000000
+f4 = 0xc05ec000
+f5 = 0x00000000
+f4 = 0xc005ec00
+f5 = 0x00000000
+f6 = 0x00000000
+f7 = 0x00000000
+f4 = 0xc005ec00
+f5 = 0x00000000
+f6 = 0x00000000
+f7 = 0x00000000
+f4 = 0xc0340000
+f5 = 0x00000000
+f6 = 0x08000000
+f7 = 0x00000000
+f4 = 0xc0340000
+f5 = 0x00000000
+f6 = 0x08000000
+f7 = 0x00000000
+EOF
+RUN
+
+NAME=SPARC float precision conversions respect FSR.RD
+FILE=malloc://0x18
+ARGS=-a sparc -b 64 -E big -e asm.cpu=v9
+CMDS=<<EOF
+wx 89a018c0 @ 0x0
+wx 89a018e0 @ 0x4
+wx 89a01960 @ 0x8
+wx 89a01920 @ 0xc
+wx 89a019c0 @ 0x10
+wx 89a019a0 @ 0x14
+aezi
+# binary64 to binary32
+ar f0=0x3ff00000; ar f1=0x10000000
+ar PC=0x0; ar fsr=0x00000000; aezs 1; ar f4
+ar PC=0x0; ar fsr=0x40000000; aezs 1; ar f4
+ar PC=0x0; ar fsr=0x80000000; aezs 1; ar f4
+ar PC=0x0; ar fsr=0xc0000000; aezs 1; ar f4
+# binary128 to binary32
+ar f0=0x3fff0000; ar f1=0x01000000; ar f2=0x00000000; ar f3=0x00000000
+ar PC=0x4; ar fsr=0x00000000; aezs 1; ar f4
+ar PC=0x4; ar fsr=0x40000000; aezs 1; ar f4
+ar PC=0x4; ar fsr=0x80000000; aezs 1; ar f4
+ar PC=0x4; ar fsr=0xc0000000; aezs 1; ar f4
+# binary128 to binary64
+ar f0=0x3fff0000; ar f1=0x00000000; ar f2=0x08000000; ar f3=0x00000000
+ar PC=0x8; ar fsr=0x00000000; aezs 1; ar f4; ar f5
+ar PC=0x8; ar fsr=0x40000000; aezs 1; ar f4; ar f5
+ar PC=0x8; ar fsr=0x80000000; aezs 1; ar f4; ar f5
+ar PC=0x8; ar fsr=0xc0000000; aezs 1; ar f4; ar f5
+# binary32 to binary64
+ar f0=0x3fc00000
+ar PC=0xc; ar fsr=0x00000000; aezs 1; ar f4; ar f5
+ar PC=0xc; ar fsr=0x80000000; aezs 1; ar f4; ar f5
+# binary64 to binary128
+ar f0=0x3ff80000; ar f1=0x00000000
+ar PC=0x10; ar fsr=0x00000000; aezs 1; ar f4; ar f5; ar f6; ar f7
+ar PC=0x10; ar fsr=0x80000000; aezs 1; ar f4; ar f5; ar f6; ar f7
+# binary32 to binary128
+ar f0=0x3fc00000
+ar PC=0x14; ar fsr=0x00000000; aezs 1; ar f4; ar f5; ar f6; ar f7
+ar PC=0x14; ar fsr=0x80000000; aezs 1; ar f4; ar f5; ar f6; ar f7
+EOF
+EXPECT_ERR=
+EXPECT=<<EOF
+f4 = 0x3f800000
+f4 = 0x3f800000
+f4 = 0x3f800001
+f4 = 0x3f800000
+f4 = 0x3f800000
+f4 = 0x3f800000
+f4 = 0x3f800001
+f4 = 0x3f800000
+f4 = 0x3ff00000
+f5 = 0x00000000
+f4 = 0x3ff00000
+f5 = 0x00000000
+f4 = 0x3ff00000
+f5 = 0x00000001
+f4 = 0x3ff00000
+f5 = 0x00000000
+f4 = 0x3ff80000
+f5 = 0x00000000
+f4 = 0x3ff80000
+f5 = 0x00000000
+f4 = 0x3fff8000
+f5 = 0x00000000
+f6 = 0x00000000
+f7 = 0x00000000
+f4 = 0x3fff8000
+f5 = 0x00000000
+f6 = 0x00000000
+f7 = 0x00000000
+f4 = 0x3fff8000
+f5 = 0x00000000
+f6 = 0x00000000
+f7 = 0x00000000
+f4 = 0x3fff8000
+f5 = 0x00000000
+f6 = 0x00000000
+f7 = 0x00000000
+EOF
+RUN
+
+NAME=SPARC widened floating-point multiplication
+FILE=malloc://0x8
+ARGS=-a sparc -b 64 -E big -e asm.cpu=v9
+CMDS=<<EOF
+wx 91a00d24 @ 0x0
+wx 8ba04dc3 @ 0x4
+aezi
+# fsmuld
+ar f0=0x3fc00000; ar f4=0x40200000
+ar PC=0x0; ar fsr=0x00000000; aezs 1; ar f8; ar f9
+ar PC=0x0; ar fsr=0x80000000; aezs 1; ar f8; ar f9
+# fdmulq
+ar f32=0x3ff8000000000000; ar f34=0x4004000000000000
+ar PC=0x4; ar fsr=0x00000000; aezs 1; ar f36; ar f38
+ar PC=0x4; ar fsr=0x80000000; aezs 1; ar f36; ar f38
+EOF
+EXPECT_ERR=
+EXPECT=<<EOF
+f8 = 0x400e0000
+f9 = 0x00000000
+f8 = 0x400e0000
+f9 = 0x00000000
+f36 = 0x4000e00000000000
+f38 = 0x0000000000000000
+f36 = 0x4000e00000000000
+f38 = 0x0000000000000000
+EOF
+RUN
+
+NAME=SPARC VIS negative and halved arithmetic rounds the final result
+FILE=malloc://0x20
+ARGS=-a sparc -b 64 -E big -e asm.cpu=v9
+CMDS=<<EOF
+wx 91a00a24 @ 0x0
+wx 91a00c24 @ 0x4
+wx 91a00e24 @ 0x8
+wx 91a00ca4 @ 0xc
+wx 8ba04a43 @ 0x10
+wx 91a00c44 @ 0x14
+wx 91a00e44 @ 0x18
+wx 91a00cc4 @ 0x1c
+aezi
+# Oracle SPARC Architecture 2015, section 8.5.2, specifies rounding after negation.
+# QEMU 10.2.2 rounds FNADD and FNHADD before negating, so use the ISA results.
+# fnadd binary32
+ar f0=0x3f800000; ar f4=0x33800000
+ar PC=0x0; ar fsr=0x00000000; aezs 1; ar f8
+ar PC=0x0; ar fsr=0x40000000; aezs 1; ar f8
+ar PC=0x0; ar fsr=0x80000000; aezs 1; ar f8
+ar PC=0x0; ar fsr=0xc0000000; aezs 1; ar f8
+# fhadd binary32
+ar f0=0x3f800000; ar f4=0x33800000
+ar PC=0x4; ar fsr=0x00000000; aezs 1; ar f8
+ar PC=0x4; ar fsr=0x40000000; aezs 1; ar f8
+ar PC=0x4; ar fsr=0x80000000; aezs 1; ar f8
+ar PC=0x4; ar fsr=0xc0000000; aezs 1; ar f8
+# fnhadd binary32
+ar f0=0x3f800000; ar f4=0x33800000
+ar PC=0x8; ar fsr=0x00000000; aezs 1; ar f8
+ar PC=0x8; ar fsr=0x40000000; aezs 1; ar f8
+ar PC=0x8; ar fsr=0x80000000; aezs 1; ar f8
+ar PC=0x8; ar fsr=0xc0000000; aezs 1; ar f8
+# fhsub binary32
+ar f0=0x3f800000; ar f4=0xb3800000
+ar PC=0xc; ar fsr=0x00000000; aezs 1; ar f8
+ar PC=0xc; ar fsr=0x40000000; aezs 1; ar f8
+ar PC=0xc; ar fsr=0x80000000; aezs 1; ar f8
+ar PC=0xc; ar fsr=0xc0000000; aezs 1; ar f8
+# fhadd binary32 avoids intermediate overflow
+ar f0=0x7f7fffff; ar f4=0x7f7fffff
+ar PC=0x4; ar fsr=0x00000000; aezs 1; ar f8
+ar PC=0x4; ar fsr=0x80000000; aezs 1; ar f8
+# fnadd binary64
+ar f32=0x3ff0000000000000; ar f34=0x3ca0000000000000
+ar PC=0x10; ar fsr=0x00000000; aezs 1; ar f36
+ar PC=0x10; ar fsr=0x40000000; aezs 1; ar f36
+ar PC=0x10; ar fsr=0x80000000; aezs 1; ar f36
+ar PC=0x10; ar fsr=0xc0000000; aezs 1; ar f36
+# fhadd binary64
+ar f0=0x3ff00000; ar f1=0x00000000; ar f4=0x3ca00000; ar f5=0x00000000
+ar PC=0x14; ar fsr=0x00000000; aezs 1; ar f8; ar f9
+ar PC=0x14; ar fsr=0x40000000; aezs 1; ar f8; ar f9
+ar PC=0x14; ar fsr=0x80000000; aezs 1; ar f8; ar f9
+ar PC=0x14; ar fsr=0xc0000000; aezs 1; ar f8; ar f9
+# fnhadd binary64
+ar f0=0x3ff00000; ar f1=0x00000000; ar f4=0x3ca00000; ar f5=0x00000000
+ar PC=0x18; ar fsr=0x00000000; aezs 1; ar f8; ar f9
+ar PC=0x18; ar fsr=0x40000000; aezs 1; ar f8; ar f9
+ar PC=0x18; ar fsr=0x80000000; aezs 1; ar f8; ar f9
+ar PC=0x18; ar fsr=0xc0000000; aezs 1; ar f8; ar f9
+# fhsub binary64
+ar f0=0x3ff00000; ar f1=0x00000000; ar f4=0xbca00000; ar f5=0x00000000
+ar PC=0x1c; ar fsr=0x00000000; aezs 1; ar f8; ar f9
+ar PC=0x1c; ar fsr=0x40000000; aezs 1; ar f8; ar f9
+ar PC=0x1c; ar fsr=0x80000000; aezs 1; ar f8; ar f9
+ar PC=0x1c; ar fsr=0xc0000000; aezs 1; ar f8; ar f9
+# fhadd binary64 avoids intermediate overflow
+ar f0=0x7fefffff; ar f1=0xffffffff; ar f4=0x7fefffff; ar f5=0xffffffff
+ar PC=0x14; ar fsr=0x00000000; aezs 1; ar f8; ar f9
+ar PC=0x14; ar fsr=0x80000000; aezs 1; ar f8; ar f9
+EOF
+EXPECT_ERR=
+EXPECT=<<EOF
+f8 = 0xbf800000
+f8 = 0xbf800000
+f8 = 0xbf800000
+f8 = 0xbf800001
+f8 = 0x3f000000
+f8 = 0x3f000000
+f8 = 0x3f000001
+f8 = 0x3f000000
+f8 = 0xbf000000
+f8 = 0xbf000000
+f8 = 0xbf000000
+f8 = 0xbf000001
+f8 = 0x3f000000
+f8 = 0x3f000000
+f8 = 0x3f000001
+f8 = 0x3f000000
+f8 = 0x7f7fffff
+f8 = 0x7f7fffff
+f36 = 0xbff0000000000000
+f36 = 0xbff0000000000000
+f36 = 0xbff0000000000000
+f36 = 0xbff0000000000001
+f8 = 0x3fe00000
+f9 = 0x00000000
+f8 = 0x3fe00000
+f9 = 0x00000000
+f8 = 0x3fe00000
+f9 = 0x00000001
+f8 = 0x3fe00000
+f9 = 0x00000000
+f8 = 0xbfe00000
+f9 = 0x00000000
+f8 = 0xbfe00000
+f9 = 0x00000000
+f8 = 0xbfe00000
+f9 = 0x00000000
+f8 = 0xbfe00000
+f9 = 0x00000001
+f8 = 0x3fe00000
+f9 = 0x00000000
+f8 = 0x3fe00000
+f9 = 0x00000000
+f8 = 0x3fe00000
+f9 = 0x00000001
+f8 = 0x3fe00000
+f9 = 0x00000000
+f8 = 0x7fefffff
+f9 = 0xffffffff
+f8 = 0x7fefffff
+f9 = 0xffffffff
+EOF
+RUN
+
+NAME=SPARC FSR.RD extraction ignores the remaining register bits
+FILE=malloc://0x4
+ARGS=-a sparc -b 64 -E big -e asm.cpu=v9
+CMDS=<<EOF
+wx 83a00838 @ 0x0
+aezi
+ar f0=0x3f800000; ar f24=0x33800000
+ar PC=0x0; ar fsr=0xa5a5a5a50000001f; aezs 1; ar f1
+ar PC=0x0; ar fsr=0xa5a5a5a58000001f; aezs 1; ar f1
+EOF
+EXPECT_ERR=
+EXPECT=<<EOF
+f1 = 0x3f800000
+f1 = 0x3f800001
+EOF
+RUN
+
+NAME=SPARC floating-point overflow, underflow and signed zero follow FSR.RD
+FILE=malloc://0x10
+ARGS=-a sparc -b 64 -E big -e asm.cpu=v9
+CMDS=<<EOF
+wx 83a00838 @ 0x0
+wx 83a009b8 @ 0x4
+wx 91a00a24 @ 0x8
+wx 91a00c24 @ 0xc
+aezi
+# fadds: largest finite float plus itself
+ar f0=0x7f7fffff; ar f24=0x7f7fffff
+ar PC=0x0; ar fsr=0; aezs 1; ar f1
+ar PC=0x0; ar fsr=0x40000000; aezs 1; ar f1
+ar PC=0x0; ar fsr=0x80000000; aezs 1; ar f1
+ar PC=0x0; ar fsr=0xc0000000; aezs 1; ar f1
+# fdivs: halve the smallest subnormal
+ar f0=1; ar f24=0x40000000
+ar PC=0x4; ar fsr=0; aezs 1; ar f1
+ar PC=0x4; ar fsr=0x40000000; aezs 1; ar f1
+ar PC=0x4; ar fsr=0x80000000; aezs 1; ar f1
+ar PC=0x4; ar fsr=0xc0000000; aezs 1; ar f1
+# fnadds: exact cancellation
+ar f0=0x3f800000; ar f4=0xbf800000
+ar PC=0x8; ar fsr=0; aezs 1; ar f8
+ar PC=0x8; ar fsr=0xc0000000; aezs 1; ar f8
+# fhadds: round after halving a subnormal
+ar f0=1; ar f4=0
+ar PC=0xc; ar fsr=0; aezs 1; ar f8
+ar PC=0xc; ar fsr=0x80000000; aezs 1; ar f8
+EOF
+EXPECT_ERR=
+EXPECT=<<EOF
+f1 = 0x7f800000
+f1 = 0x7f7fffff
+f1 = 0x7f800000
+f1 = 0x7f7fffff
+f1 = 0x00000000
+f1 = 0x00000000
+f1 = 0x00000001
+f1 = 0x00000000
+f8 = 0x00000000
+f8 = 0x80000000
+f8 = 0x00000000
+f8 = 0x00000001
+EOF
+RUN
+
+NAME=SPARC VIS negative addition of equal-signed zeros
+FILE=malloc://0x8
+ARGS=-a sparc -b 64 -E big -e asm.cpu=v9
+CMDS=<<EOF
+wx 91a00a24 @ 0x0
+wx 91a00e24 @ 0x4
+aezi
+# Oracle SPARC Architecture 2015, Table 8-3: negate equal-signed zeros in every mode.
+ar f0=0x00000000; ar f4=0x00000000
+ar PC=0x0; ar fsr=0x00000000; aezs 1; ar f8
+ar PC=0x0; ar fsr=0x40000000; aezs 1; ar f8
+ar PC=0x0; ar fsr=0x80000000; aezs 1; ar f8
+ar PC=0x0; ar fsr=0xc0000000; aezs 1; ar f8
+ar PC=0x4; ar fsr=0x00000000; aezs 1; ar f8
+ar PC=0x4; ar fsr=0x40000000; aezs 1; ar f8
+ar PC=0x4; ar fsr=0x80000000; aezs 1; ar f8
+ar PC=0x4; ar fsr=0xc0000000; aezs 1; ar f8
+ar f0=0x80000000; ar f4=0x80000000
+ar PC=0x0; ar fsr=0x00000000; aezs 1; ar f8
+ar PC=0x0; ar fsr=0x40000000; aezs 1; ar f8
+ar PC=0x0; ar fsr=0x80000000; aezs 1; ar f8
+ar PC=0x0; ar fsr=0xc0000000; aezs 1; ar f8
+ar PC=0x4; ar fsr=0x00000000; aezs 1; ar f8
+ar PC=0x4; ar fsr=0x40000000; aezs 1; ar f8
+ar PC=0x4; ar fsr=0x80000000; aezs 1; ar f8
+ar PC=0x4; ar fsr=0xc0000000; aezs 1; ar f8
+EOF
+EXPECT_ERR=
+EXPECT=<<EOF
+f8 = 0x80000000
+f8 = 0x80000000
+f8 = 0x80000000
+f8 = 0x80000000
+f8 = 0x80000000
+f8 = 0x80000000
+f8 = 0x80000000
+f8 = 0x80000000
+f8 = 0x00000000
+f8 = 0x00000000
+f8 = 0x00000000
+f8 = 0x00000000
+f8 = 0x00000000
+f8 = 0x00000000
+f8 = 0x00000000
+f8 = 0x00000000
+EOF
+RUN
+
+NAME=SPARC VIS negative addition preserves NaN sign and produces a positive default NaN
+FILE=malloc://0x8
+ARGS=-a sparc -b 64 -E big -e asm.cpu=v9
+CMDS=<<EOF
+wx 91a00a24 @ 0x0
+wx 91a00e24 @ 0x4
+aezi
+ar f0=0x7fc00001; ar f4=0x3f800000
+ar PC=0x0; aezs 1; ar f8
+ar PC=0x4; aezs 1; ar f8
+ar f0=0xffc00001
+ar PC=0x0; aezs 1; ar f8
+ar PC=0x4; aezs 1; ar f8
+ar f0=0x3f800000; ar f4=0xffc00002
+ar PC=0x0; aezs 1; ar f8
+ar PC=0x4; aezs 1; ar f8
+ar f0=0x7f800000; ar f4=0xff800000
+# The generic RzIL default NaN payload differs from SPARC's. Check only sign,
+# exponent and quiet bit here.
+ar PC=0x0; aezs 1; %v f8 & 0xffc00000
+ar PC=0x4; aezs 1; %v f8 & 0xffc00000
+EOF
+EXPECT_ERR=
+EXPECT=<<EOF
+f8 = 0x7fc00001
+f8 = 0x7fc00001
+f8 = 0xffc00001
+f8 = 0xffc00001
+f8 = 0xffc00002
+f8 = 0xffc00002
+0x7fc00000
+0x7fc00000
+EOF
+RUN

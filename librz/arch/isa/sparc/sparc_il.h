@@ -83,16 +83,6 @@
  */
 #define SET_BIT(i, gname, gwidth) SETG(gname, LOGOR(VARG(gname), SHIFTL0(UN(gwidth, 1), U8(i))))
 
-/**
- * \brief The rounding mode for float operations.
- * It actually is selected by the RD flag in the FSR register.
- * But dynamic rounding mode selection is not implemented yet.
- * So just choose one and accept the inaccuracies for now.
- *
- * Tracking issue: https://github.com/rizinorg/rizin/issues/1461
- */
-#define SPARC_RMODE() RZ_FLOAT_RMODE_RNA
-
 #define ICC_C() LSB(VARG("ccr"))
 #define ICC_V() LSB(SHIFTR0(VARG("ccr"), U8(1)))
 #define ICC_Z() LSB(SHIFTR0(VARG("ccr"), U8(2)))

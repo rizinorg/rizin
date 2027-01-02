@@ -557,6 +557,40 @@ static RzILOpEffect *simd_mul_op(const csh handle, const cs_insn *insn, const cs
 	NOT_IMPLEMENTED;
 }
 
+/**
+ * \brief Map FSR.RD (bits 31:30) to a 32-bit RzFloatRMode at runtime.
+ * GSR interval arithmetic mode is not modeled.
+ * Floating-point exceptions are ignored. FSR.cexc, FSR.aexc and FSR.ftt are not updated.
+ */
+static RZ_OWN RzILOpPure *sparc_fsr_round_mode(void) {
+	return LET("fsr_rd", SHIFTR0(UNSIGNED(32, VARG("fsr")), U8(30)),
+		ITE(EQ(VARLP("fsr_rd"), U32(0)), U32(RZ_FLOAT_RMODE_RNE),
+			ITE(EQ(VARLP("fsr_rd"), U32(1)), U32(RZ_FLOAT_RMODE_RTZ),
+				ITE(EQ(VARLP("fsr_rd"), U32(2)), U32(RZ_FLOAT_RMODE_RTP),
+					U32(RZ_FLOAT_RMODE_RTN)))));
+}
+
+/**
+ * \brief Compute -(left + right) with rounding applied to the negated sum.
+ * Negating both operands gives the correct directed rounding and zero sign.
+ * Restore the sign of a propagated NaN. A generated NaN has a positive sign.
+ * See Oracle SPARC Architecture 2015, section 8.5.2.
+ * \param left First floating-point operand.
+ * \param right Second floating-point operand.
+ * \return The expression for the negated sum.
+ */
+static RZ_OWN RzILOpFloat *sparc_negated_add(RZ_OWN RZ_NONNULL RzILOpFloat *left, RZ_OWN RZ_NONNULL RzILOpFloat *right) {
+	RzILOpBool *nan_operand = OR(IS_FNAN(DUP(left)), IS_FNAN(DUP(right)));
+	return LET("neg_sum", FADD_DYN_RMODE(sparc_fsr_round_mode(), FNEG(left), FNEG(right)),
+		ITE(IS_FNAN(VARLP("neg_sum")),
+			ITE(nan_operand, FNEG(VARLP("neg_sum")), FABS(VARLP("neg_sum"))),
+			VARLP("neg_sum")));
+}
+
+/**
+ * \brief Lift three-operand floating-point arithmetic using FSR.RD.
+ * Halving instructions use a wider intermediate format and round at the destination precision.
+ */
 static RzILOpEffect *arithmetic_float_op_3(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
 	size_t width = fload_operands_width_bits(insn);
@@ -575,49 +609,51 @@ static RzILOpEffect *arithmetic_float_op_3(const csh handle, const cs_insn *insn
 	case SPARC_INS_FADDS:
 	case SPARC_INS_FADDD:
 	case SPARC_INS_FADDQ:
+		return rz_sparc_fpure_to_freg(handle, mode, dst, FADD_DYN_RMODE(sparc_fsr_round_mode(), src0, src1), width);
 	case SPARC_INS_FNADDD:
-	case SPARC_INS_FNADDS: {
-		RzILOpPure *res = FADD(SPARC_RMODE(), src0, src1);
-		if (insn->id == SPARC_INS_FNADDD || insn->id == SPARC_INS_FNADDS) {
-			// Exceptions and overflows are ignored as long as FSR.cexc and FSR.aexc
-			// are not modeled yet.
-			res = FNEG(res);
-		}
-		return rz_sparc_fpure_to_freg(handle, mode, dst, res, width);
-	}
+	case SPARC_INS_FNADDS:
+		return rz_sparc_fpure_to_freg(handle, mode, dst, sparc_negated_add(src0, src1), width);
 	case SPARC_INS_FHADDS:
 	case SPARC_INS_FHADDD:
 	case SPARC_INS_FNHADDS:
-	case SPARC_INS_FNHADDD: {
-		RzILOpPure *divisor = (insn->id == SPARC_INS_FNHADDS || insn->id == SPARC_INS_FHADDS) ? INT2F(RZ_FLOAT_IEEE754_BIN_32, SPARC_RMODE(), U32(2)) : INT2F(RZ_FLOAT_IEEE754_BIN_64, SPARC_RMODE(), U64(2));
-		RzILOpPure *res = FDIV(SPARC_RMODE(), FADD(SPARC_RMODE(), src0, src1), divisor);
-		if (insn->id == SPARC_INS_FNHADDS || insn->id == SPARC_INS_FNHADDD) {
-			res = FNEG(res);
-		}
-		return rz_sparc_fpure_to_freg(handle, mode, dst, res, width);
-	}
+	case SPARC_INS_FNHADDD:
 	case SPARC_INS_FHSUBS:
 	case SPARC_INS_FHSUBD: {
-		RzILOpPure *divisor = insn->id == SPARC_INS_FHSUBS ? INT2F(RZ_FLOAT_IEEE754_BIN_32, SPARC_RMODE(), U32(2)) : INT2F(RZ_FLOAT_IEEE754_BIN_64, SPARC_RMODE(), U64(2));
-		return rz_sparc_fpure_to_freg(handle, mode, dst, FDIV(SPARC_RMODE(), FSUB(SPARC_RMODE(), src0, src1), divisor), width);
+		// Compute in a wider format so the sum cannot overflow before halving.
+		RzFloatFormat fmt = width == SPARC_WORD ? RZ_FLOAT_IEEE754_BIN_32 : RZ_FLOAT_IEEE754_BIN_64;
+		RzFloatFormat wide_fmt = width == SPARC_WORD ? RZ_FLOAT_IEEE754_BIN_64 : RZ_FLOAT_IEEE754_BIN_128;
+		src0 = FCONVERT(wide_fmt, RZ_FLOAT_RMODE_RNE, src0);
+		src1 = FCONVERT(wide_fmt, RZ_FLOAT_RMODE_RNE, src1);
+		RzILOpPure *res;
+		if (insn->id == SPARC_INS_FNHADDS || insn->id == SPARC_INS_FNHADDD) {
+			res = sparc_negated_add(src0, src1);
+		} else if (insn->id == SPARC_INS_FHSUBS || insn->id == SPARC_INS_FHSUBD) {
+			res = FSUB_DYN_RMODE(sparc_fsr_round_mode(), src0, src1);
+		} else {
+			res = FADD_DYN_RMODE(sparc_fsr_round_mode(), src0, src1);
+		}
+		RzILOpPure *divisor = INT2F(wide_fmt, RZ_FLOAT_RMODE_RNE, U32(2));
+		res = FDIV(RZ_FLOAT_RMODE_RNE, res, divisor);
+		return rz_sparc_fpure_to_freg(handle, mode, dst, FCONVERT_DYN_RMODE(fmt, sparc_fsr_round_mode(), res), width);
 	}
 	case SPARC_INS_FDIVS:
 	case SPARC_INS_FDIVD:
 	case SPARC_INS_FDIVQ:
-		return rz_sparc_fpure_to_freg(handle, mode, dst, FDIV(SPARC_RMODE(), src0, src1), width);
+		return rz_sparc_fpure_to_freg(handle, mode, dst, FDIV_DYN_RMODE(sparc_fsr_round_mode(), src0, src1), width);
 	case SPARC_INS_FSUBS:
 	case SPARC_INS_FSUBD:
 	case SPARC_INS_FSUBQ:
-		return rz_sparc_fpure_to_freg(handle, mode, dst, FSUB(SPARC_RMODE(), src0, src1), width);
+		return rz_sparc_fpure_to_freg(handle, mode, dst, FSUB_DYN_RMODE(sparc_fsr_round_mode(), src0, src1), width);
 	case SPARC_INS_FMULS:
 	case SPARC_INS_FMULD:
 	case SPARC_INS_FMULQ:
-		return rz_sparc_fpure_to_freg(handle, mode, dst, FMUL(SPARC_RMODE(), src0, src1), width);
+		return rz_sparc_fpure_to_freg(handle, mode, dst, FMUL_DYN_RMODE(sparc_fsr_round_mode(), src0, src1), width);
 	case SPARC_INS_FDMULQ:
 	case SPARC_INS_FSMULD: {
 		size_t dst_width = fload_dst_width_bits(insn);
 		RzFloatFormat fmt = insn->id == SPARC_INS_FSMULD ? RZ_FLOAT_IEEE754_BIN_64 : RZ_FLOAT_IEEE754_BIN_128;
-		return rz_sparc_fpure_to_freg(handle, mode, dst, FMUL(SPARC_RMODE(), FCONVERT(fmt, SPARC_RMODE(), src0), FCONVERT(fmt, SPARC_RMODE(), src1)), dst_width);
+		return rz_sparc_fpure_to_freg(handle, mode, dst,
+			FMUL(RZ_FLOAT_RMODE_RNE, FCONVERT(fmt, RZ_FLOAT_RMODE_RNE, src0), FCONVERT(fmt, RZ_FLOAT_RMODE_RNE, src1)), dst_width);
 	}
 	}
 	NOT_IMPLEMENTED;
@@ -656,15 +692,23 @@ static RzILOpEffect *arithmetic_float_op_2(const csh handle, const cs_insn *insn
 	}
 }
 
+/**
+ * \brief Lift floating-point conversions, using fixed truncation for float-to-integer instructions.
+ */
 static RzILOpEffect *convert_float_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
-	size_t src_width = fload_operands_width_bits(insn);
+	// FxTO* reads a 64-bit integer held in floating-point registers.
+	bool from_int64 = insn->id == SPARC_INS_FXTOS || insn->id == SPARC_INS_FXTOD || insn->id == SPARC_INS_FXTOQ;
+	size_t src_width = from_int64 ? SPARC_DOUBLE_WORD : fload_operands_width_bits(insn);
 	RzILOpPure *src0 = rz_sparc_cs_get_operand(handle, insn, mode, 0, src_width);
 	size_t dst_width = fload_dst_width_bits(insn);
 	sparc_reg dst = INSOP(1).reg;
 	if (!src0) {
 		rz_warn_if_reached();
 		return NULL;
+	}
+	if (from_int64) {
+		src0 = F2BV(src0);
 	}
 
 	switch (insn->id) {
@@ -678,27 +722,30 @@ static RzILOpEffect *convert_float_op(const csh handle, const cs_insn *insn, con
 	case SPARC_INS_FDTOX:
 	case SPARC_INS_FQTOX:
 	case SPARC_INS_FSTOX:
-		return rz_sparc_bv_to_consec_regs(handle, mode, dst, F2INT(dst_width, SPARC_RMODE(), src0), dst_width);
+		// F{s,d,q}TO{i,x} always truncate, regardless of FSR.RD.
+		return rz_sparc_bv_to_consec_regs(handle, mode, dst, F2SINT(dst_width, RZ_FLOAT_RMODE_RTZ, src0), dst_width);
 	// BitVector to Float
 	case SPARC_INS_FITOS:
 	case SPARC_INS_FXTOS:
-		return rz_sparc_bv_to_consec_regs(handle, mode, dst, F2BV(SINT2F(RZ_FLOAT_IEEE754_BIN_32, SPARC_RMODE(), src0)), dst_width);
+		return rz_sparc_bv_to_consec_regs(handle, mode, dst, F2BV(SINT2F_DYN_RMODE(RZ_FLOAT_IEEE754_BIN_32, sparc_fsr_round_mode(), src0)), dst_width);
 	case SPARC_INS_FXTOD:
+		return rz_sparc_bv_to_consec_regs(handle, mode, dst, F2BV(SINT2F_DYN_RMODE(RZ_FLOAT_IEEE754_BIN_64, sparc_fsr_round_mode(), src0)), dst_width);
 	case SPARC_INS_FITOD:
-		return rz_sparc_bv_to_consec_regs(handle, mode, dst, F2BV(SINT2F(RZ_FLOAT_IEEE754_BIN_64, SPARC_RMODE(), src0)), dst_width);
+		return rz_sparc_bv_to_consec_regs(handle, mode, dst, F2BV(SINT2F(RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, src0)), dst_width);
 	case SPARC_INS_FITOQ:
 	case SPARC_INS_FXTOQ:
-		return rz_sparc_bv_to_consec_regs(handle, mode, dst, F2BV(SINT2F(RZ_FLOAT_IEEE754_BIN_128, SPARC_RMODE(), src0)), dst_width);
+		return rz_sparc_bv_to_consec_regs(handle, mode, dst, F2BV(SINT2F(RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RNE, src0)), dst_width);
 	// Float to Float
 	case SPARC_INS_FDTOS:
 	case SPARC_INS_FQTOS:
-		return rz_sparc_fpure_to_freg(handle, mode, dst, FCONVERT(RZ_FLOAT_IEEE754_BIN_32, SPARC_RMODE(), src0), dst_width);
+		return rz_sparc_fpure_to_freg(handle, mode, dst, FCONVERT_DYN_RMODE(RZ_FLOAT_IEEE754_BIN_32, sparc_fsr_round_mode(), src0), dst_width);
 	case SPARC_INS_FQTOD:
+		return rz_sparc_fpure_to_freg(handle, mode, dst, FCONVERT_DYN_RMODE(RZ_FLOAT_IEEE754_BIN_64, sparc_fsr_round_mode(), src0), dst_width);
 	case SPARC_INS_FSTOD:
-		return rz_sparc_fpure_to_freg(handle, mode, dst, FCONVERT(RZ_FLOAT_IEEE754_BIN_64, SPARC_RMODE(), src0), dst_width);
+		return rz_sparc_fpure_to_freg(handle, mode, dst, FCONVERT(RZ_FLOAT_IEEE754_BIN_64, RZ_FLOAT_RMODE_RNE, src0), dst_width);
 	case SPARC_INS_FDTOQ:
 	case SPARC_INS_FSTOQ:
-		return rz_sparc_fpure_to_freg(handle, mode, dst, FCONVERT(RZ_FLOAT_IEEE754_BIN_128, SPARC_RMODE(), src0), dst_width);
+		return rz_sparc_fpure_to_freg(handle, mode, dst, FCONVERT(RZ_FLOAT_IEEE754_BIN_128, RZ_FLOAT_RMODE_RNE, src0), dst_width);
 	}
 }
 
@@ -841,7 +888,7 @@ static RzILOpEffect *arithmetic_float_op_1(const csh handle, const cs_insn *insn
 	case SPARC_INS_FSQRTS:
 	case SPARC_INS_FSQRTD:
 	case SPARC_INS_FSQRTQ:
-		return rz_sparc_fpure_to_freg(handle, mode, INSOP(1).reg, FSQRT(SPARC_RMODE(), src0), width);
+		return rz_sparc_fpure_to_freg(handle, mode, INSOP(1).reg, FSQRT_DYN_RMODE(sparc_fsr_round_mode(), src0), width);
 	}
 }
 
@@ -2641,10 +2688,7 @@ RZ_IPI RzILOpEffect *rz_sparc_cs_get_il_op(const csh handle, const cs_insn *insn
 	case SPARC_INS_ARRAY8:
 		return array_insn(handle, insn, mode);
 	case SPARC_INS_SIAM:
-		// Float rounding.
-		// Sets FP rounding mode in the GSR register.
-		// Currently not modeled as long as we can't
-		// derive the rounding mode during runtime.
+		// GSR interval arithmetic rounding mode is not modeled.
 		NOT_IMPLEMENTED;
 	case SPARC_INS_PWR:
 	case SPARC_INS_SMAC:
