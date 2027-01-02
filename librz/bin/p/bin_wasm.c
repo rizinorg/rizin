@@ -26,11 +26,11 @@ static bool find_export(const ut32 *p, const RzBinWasmExportEntry *q, void *user
 }
 
 static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb) {
-	rz_return_val_if_fail(bf && buf && rz_buf_size(buf) != UT64_MAX, false);
+	rz_return_val_if_fail(bf && obj && buf && rz_buf_size(buf) != UT64_MAX, false);
 
 	if (check_buffer(buf)) {
 		obj->bin_obj = rz_bin_wasm_init(bf, buf);
-		return true;
+		return obj->bin_obj != NULL;
 	}
 	return false;
 }

@@ -13,6 +13,9 @@
 
 ut64 rz_bin_te_get_stripped_delta(struct rz_bin_te_obj_t *bin) {
 	if (bin && bin->header) {
+		if (bin->header->StrippedSize < sizeof(TE_image_file_header)) {
+			return 0LL;
+		}
 		return bin->header->StrippedSize - sizeof(TE_image_file_header);
 	}
 	return 0LL;
@@ -113,14 +116,16 @@ ut64 rz_bin_te_get_main_paddr(struct rz_bin_te_obj_t *bin) {
 }
 
 static TE_DWord rz_bin_te_vaddr_to_paddr(struct rz_bin_te_obj_t *bin, TE_DWord vaddr) {
-	TE_DWord section_base;
-	int i, section_size;
-
-	for (i = 0; i < bin->header->NumberOfSections; i++) {
-		section_base = bin->section_header[i].VirtualAddress;
-		section_size = bin->section_header[i].VirtualSize;
-		if (vaddr >= section_base && vaddr < section_base + section_size) {
-			return bin->section_header[i].PointerToRawData + (vaddr - section_base);
+	ut64 delta = rz_bin_te_get_stripped_delta(bin);
+	for (int i = 0; i < bin->header->NumberOfSections; i++) {
+		if (bin->section_header[i].VirtualAddress < delta ||
+			bin->section_header[i].PointerToRawData < delta) {
+			continue;
+		}
+		ut64 section_base = bin->section_header[i].VirtualAddress - delta;
+		ut64 section_size = bin->section_header[i].VirtualSize;
+		if (vaddr >= section_base && vaddr - section_base < section_size) {
+			return (bin->section_header[i].PointerToRawData - delta) + (vaddr - section_base);
 		}
 	}
 	return 0;
@@ -199,7 +204,10 @@ RzBinAddr *rz_bin_te_get_entrypoint(struct rz_bin_te_obj_t *bin) {
 		perror("malloc (entrypoint)");
 		return NULL;
 	}
-	entry->vaddr = bin->header->AddressOfEntryPoint - rz_bin_te_get_stripped_delta(bin);
+	ut64 delta = rz_bin_te_get_stripped_delta(bin);
+	entry->vaddr = bin->header->AddressOfEntryPoint >= delta
+		? bin->header->AddressOfEntryPoint - delta
+		: 0;
 	if (entry->vaddr == 0) { // in TE if EP = 0 then EP = baddr
 		entry->vaddr = bin->header->ImageBase;
 	}
@@ -345,14 +353,15 @@ struct rz_bin_te_section_t *rz_bin_te_get_sections(struct rz_bin_te_obj_t *bin) 
 		perror("malloc (sections)");
 		return NULL;
 	}
+	ut64 delta = rz_bin_te_get_stripped_delta(bin);
 	for (i = 0; i < sections_count; i++) {
 		memcpy(sections[i].name, shdr[i].Name, TE_IMAGE_SIZEOF_NAME);
 		// not a null terminated string if len==buflen
 		// sections[i].name[TE_IMAGE_SIZEOF_NAME] = '\0';
-		sections[i].vaddr = shdr[i].VirtualAddress - rz_bin_te_get_stripped_delta(bin);
+		sections[i].vaddr = shdr[i].VirtualAddress >= delta ? shdr[i].VirtualAddress - delta : 0;
 		sections[i].size = shdr[i].SizeOfRawData;
 		sections[i].vsize = shdr[i].VirtualSize;
-		sections[i].paddr = shdr[i].PointerToRawData - rz_bin_te_get_stripped_delta(bin);
+		sections[i].paddr = shdr[i].PointerToRawData >= delta ? shdr[i].PointerToRawData - delta : 0;
 		sections[i].flags = shdr[i].Characteristics;
 		sections[i].last = 0;
 	}
@@ -434,7 +443,7 @@ struct rz_bin_te_obj_t *rz_bin_te_new_buf(RzBuffer *buf) {
 	bin->kv = sdb_new0();
 	bin->size = rz_buf_size(buf);
 	bin->b = rz_buf_new_with_buf(buf);
-	if (!bin->b) {
+	if (!bin->b || bin->size == UT64_MAX) {
 		return rz_bin_te_free(bin);
 	}
 	if (!rz_bin_te_init(bin)) {
