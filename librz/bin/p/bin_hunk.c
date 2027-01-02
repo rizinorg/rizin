@@ -340,6 +340,8 @@ static bool hunk_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb
 
 	ut32 hunks_count = 0;
 	if (!rz_buf_read_be32_offset(bf->buf, &paddr, &hunks_count)) {
+		free(program_data);
+		obj->bin_obj = NULL;
 		return false;
 	}
 
@@ -386,7 +388,13 @@ static bool hunk_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb
 			break;
 		}
 	}
-	return current_hunk_index == hunks_count;
+	if (current_hunk_index != hunks_count) {
+		rz_vector_free(program_data->hunks);
+		free(program_data);
+		obj->bin_obj = NULL;
+		return false;
+	}
+	return true;
 }
 
 static bool hunk_check_buffer(RzBuffer *buf) {

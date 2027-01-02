@@ -255,3 +255,23 @@ hunks:
 
 EOF
 RUN
+
+NAME=hunk truncated before hunks_count
+FILE=hex://000003f300000000
+ARGS=-F hunk
+CMDS=iI
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: No binary object currently selected.
+EOF
+RUN
+
+NAME=hunk truncated before expected hunks
+FILE=hex://000003f30000000000000001000000000000000000000000
+ARGS=-F hunk
+CMDS=iI
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: No binary object currently selected.
+EOF
+RUN
