@@ -135,45 +135,54 @@ RZ_API void rz_socket_http_response(RzSocketHTTPRequest *rs, int code, const cha
 	}
 }
 
+#define HTTP_UPLOAD_TAIL_LEN 40
+
 RZ_API ut8 *rz_socket_http_handle_upload(const ut8 *str, int len, int *retlen) {
 	if (retlen) {
 		*retlen = 0;
 	}
+	if (!str || len < HTTP_UPLOAD_TAIL_LEN) {
+		return NULL;
+	}
 	if (!strncmp((const char *)str, "----------", 10)) {
-		int datalen;
-		char *ret;
+		static const char form_data[] = "Content-Disposition: form-data; ";
+		const char *buf_end = (const char *)str + len;
 		const char *data, *token = (const char *)str + 10;
-		const char *end = strchr(token, '\n');
+		const char *end = memchr(token, '\n', (size_t)(buf_end - token));
 		if (!end) {
 			return NULL;
 		}
-		data = strstr(end, "Content-Disposition: form-data; ");
+		data = (const char *)rz_mem_mem((const ut8 *)end, (int)(buf_end - end),
+			(const ut8 *)form_data, (int)(sizeof(form_data) - 1));
 		if (data) {
-			data = strchr(data, '\n');
+			data = memchr(data, '\n', (size_t)(buf_end - data));
 			if (data) {
-				data = strchr(data + 1, '\n');
+				data = memchr(data + 1, '\n', (size_t)(buf_end - (data + 1)));
 			}
 		}
 		if (data) {
-			while (*data == 10 || *data == 13) {
+			while (data < buf_end && (*data == '\n' || *data == '\r')) {
 				data++;
 			}
-			end = (const char *)str + len - 40;
-			while (*end == '-') {
+			end = (const char *)str + len - HTTP_UPLOAD_TAIL_LEN;
+			if (end < data) {
+				return NULL;
+			}
+			while (end > data && *end == '-') {
 				end--;
 			}
-			if (*end == 10 || *end == 13) {
+			if (end > data && (*end == '\n' || *end == '\r')) {
 				end--;
 			}
-			datalen = (size_t)(end - data);
-			ret = malloc(datalen + 1);
+			size_t datalen = (size_t)(end - data);
+			char *ret = malloc(datalen + 1);
 			if (!ret) {
 				return NULL;
 			}
 			memcpy(ret, data, datalen);
 			ret[datalen] = 0;
 			if (retlen) {
-				*retlen = datalen;
+				*retlen = (int)datalen;
 			}
 			return (ut8 *)ret;
 		}
@@ -183,10 +192,14 @@ RZ_API ut8 *rz_socket_http_handle_upload(const ut8 *str, int len, int *retlen) {
 
 /* close client socket and free struct */
 RZ_API void rz_socket_http_close(RzSocketHTTPRequest *rs) {
+	if (!rs) {
+		return;
+	}
 	rz_socket_free(rs->s);
 	free(rs->path);
 	free(rs->host);
 	free(rs->agent);
+	free(rs->referer);
 	free(rs->method);
 	free(rs->data);
 	free(rs);
