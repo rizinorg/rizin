@@ -1,0 +1,16 @@
+NAME=aalN Nim string literal, RTTI, and NimMain recovery
+FILE=bins/nim/chatserver-dbg
+CMDS=<<EOF
+iI~lang
+aalN~NimMain
+aalN~division by zero
+aalNj~?
+EOF
+EXPECT=<<EOF
+lang     nim
+  NimMain:       0x4ac50
+  NimMainModule: 0x49d00
+  str  0x4bdf0 [v1] len=16 "division by zero"
+1
+EOF
+RUN
