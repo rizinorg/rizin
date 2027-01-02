@@ -16,6 +16,9 @@ a "add sp, 0x16" 0df1160d
 a "add ip, 0x26" 0cf1260c
 #a "add r7, 0xaa" 07f1aa07
 a "sub sp, 0x30" 8cb0
+a "sub sp, 0x1fc" ffb0
+a "sub sp, 0x200" adf5007d
+a "sub sp, 0x3e8" adf57a7d
 a "sub ip, 0x33" acf1330c
 #a "sub r4, 0x69" a4f16904
 a "sub r8, 0xf9" a8f1f908
@@ -246,6 +249,8 @@ d "cmn.w r1, r3, asr 30" 11eba37f 0x0 (seq (set a (var r1)) (set b (>> (var r3) 
 a "cmn r1, r3, asr 30" 11eba37f
 ad "cmn.w r2, r5" 12eb050f
 ad "cmp r3, 0x73" 732b 0x0 (seq (set a (var r3)) (set b (bv 32 0x73)) (set res (- (var a) (var b))) (set cf (ule (var b) (var a))) (set vf (&& (^^ (msb (var a)) (msb (var b))) (^^ (msb (var a)) (msb (var res))))) (set zf (is_zero (var res))) (set nf (msb (var res))))
+a "cmp r8, 1" b8f1010f
+a "cmp sp, 8" bdf1080f
 d "cmp.w r8, 0xabababab" b8f1ab3f 0x0 (seq (set a (var r8)) (set b (bv 32 0xabababab)) (set res (- (var a) (var b))) (set cf (ule (var b) (var a))) (set vf (&& (^^ (msb (var a)) (msb (var b))) (^^ (msb (var a)) (msb (var res))))) (set zf (is_zero (var res))) (set nf (msb (var res))))
 a "cmp r8, -0x54545455" b8f1ab3f # 0xabababab
 ad "cmp.w r6, 0x23" b6f1230f
