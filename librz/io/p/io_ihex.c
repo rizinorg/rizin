@@ -320,6 +320,9 @@ static bool ihex_parse(RzBuffer *rbuf, char *str) {
 		case 5: // non-standard, sometimes "start linear address"
 			str = strchr(str + 1, ':');
 			break;
+		default:
+			RZ_LOG_ERROR("ihex: unknown record type %u\n", type);
+			goto fail;
 		}
 	} while (str);
 	free(sec_tmp);
