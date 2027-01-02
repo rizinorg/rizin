@@ -1976,12 +1976,13 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		case THUMB_REGBANG_LIST: {
 			ut8 reg1 = getregmembang(ao->a[0]);
 			ut32 list = getreglist(ao->a[1]);
+			// with writeback the base register must not be loaded too
+			if (reg1 > 15 || (list & (1 << reg1))) {
+				return -1;
+			}
 			if (!((m & DB_BIT) || (m & EA_BIT)) && !(list & 0xff00) && (reg1 < 8) && !(m & DOTW_BIT)) {
 				ao->o = 0x00c8;
 				ao->o |= reg1;
-				if (list & (1 << reg1)) {
-					list ^= 1 << (reg1);
-				}
 				ao->o |= (list & 0xff) << 8;
 
 				return 2;
@@ -2004,10 +2005,10 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		case THUMB_REG_LIST: {
 			ut8 reg1 = getreg(ao->a[0]);
 			ut32 list = getreglist(ao->a[1]);
-			if (!((m & DB_BIT) || (m & EA_BIT)) && !(list & 0xff00) && (reg1 < 8) && !(m & DOTW_BIT)) {
+			// without writeback the 16-bit form only exists when the base is loaded
+			if (!((m & DB_BIT) || (m & EA_BIT)) && !(list & 0xff00) && (reg1 < 8) && (list & (1 << reg1)) && !(m & DOTW_BIT)) {
 				ao->o = 0x00c8;
 				ao->o |= reg1;
-				ao->o |= 1 << (reg1 + 8);
 				ao->o |= (list & 0xff) << 8;
 				return 2;
 			}
@@ -4167,18 +4168,19 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		case THUMB_REG_LIST: {
 			ut8 reg = getreg(ao->a[0]);
 			st32 list = getreglist(ao->a[1]);
-			if ((list <= 0) || ((list & 0x0000a000) != 0)) {
+			if ((reg > 15) || (list <= 0) || ((list & 0x0000a000) != 0)) {
 				return -1;
 			}
 
-			if ((!(m & DOTW_BIT)) && ((list & 0x0000ff00) == 0) && (!(m & (FD_BIT | DB_BIT))) && wb) {
+			if ((!(m & DOTW_BIT)) && (reg < 8) && ((list & 0x0000ff00) == 0) && (!(m & (FD_BIT | DB_BIT))) && wb) {
 				ao->o = 0x00c0;
 				ao->o |= (list & 0x000000ff) << 8;
 				ao->o |= reg;
 				return 2;
 			}
 
-			if ((m & (FD_BIT | DB_BIT | IA_BIT | EA_BIT)) == 0) {
+			// plain `stm rN!` is `stmia`, which needs the 32-bit form for high registers
+			if (!wb && (m & (FD_BIT | DB_BIT | IA_BIT | EA_BIT)) == 0) {
 				return -1;
 			}
 
