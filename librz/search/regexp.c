@@ -51,6 +51,7 @@ RZ_API int rz_search_regexp_update(RzSearch *s, ut64 from, const ut8 *buf, int l
 			}
 		}
 		rz_pvector_free(matches);
+		RZ_FREE_CUSTOM(compiled, rz_regex_free);
 	}
 
 beach:
