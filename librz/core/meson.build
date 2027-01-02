@@ -49,8 +49,10 @@ rz_core_sources = [
   'creg.c',
   'csearch.c',
   'csign.c',
+  'csnapshot.c',
   'csyscall.c',
   'ctypes.c',
+  'cundo.c',
   'cvfile.c',
   'devirtualize_cxx.c',
   'devirtualize_dlang.c',
@@ -178,6 +180,9 @@ rz_core_deps = [
   lrt,
   mth,
 ]
+if zlib_dep.found()
+  rz_core_deps += [zlib_dep]
+endif
 
 rz_core = library('rz_core', rz_core_sources,
   include_directories: rz_core_inc,
