@@ -408,6 +408,12 @@ static bool cb_analysis_nonull(void *user, void *data) {
 	return true;
 }
 
+static bool cb_analysis_apihash_wordlist(void *user, RZ_UNUSED void *data) {
+	RzCore *core = (RzCore *)user;
+	rz_core_api_hash_cache_invalidate(core);
+	return true;
+}
+
 static bool cb_analysis_strings(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
@@ -2897,6 +2903,8 @@ RZ_API int rz_core_config_init(RzCore *core) {
 
 	/* analysis */
 	SETBPREF("analysis.detectwrites", "false", "Automatically reanalyze function after a write");
+	SETCB("analysis.apihash.db", "", &cb_analysis_apihash_wordlist, "Path or list of paths to precomputed .rzah API hash databases or directories");
+	SETCB("analysis.apihash.wordlist", "", &cb_analysis_apihash_wordlist, "Path to custom API hash wordlist file ('<dll>!<export>' or '<export>' per line)");
 	SETPREF("analysis.fcnprefix", "fcn", "Prefix new function names with this");
 	const char *analysiscc = rz_analysis_cc_default(core->analysis);
 	SETCB("analysis.cc", analysiscc ? analysiscc : "", (RzConfigCallback)&cb_analysiscc, "Specify default calling convention");

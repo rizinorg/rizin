@@ -41,6 +41,8 @@ static const char *config_exclude_save[] = {
 static const char *config_exclude_load[] = {
 	// Exclude command hooks, external programs, symbol/library loaders, and HTTP server
 	// settings from project loading to prevent arbitrary execution and unintended I/O.
+	"analysis.apihash.db",
+	"analysis.apihash.wordlist",
 	"bin.dbginfo.debug_file_directory",
 	"bin.dbginfo.debuginfod",
 	"bin.dbginfo.debuginfod_urls",

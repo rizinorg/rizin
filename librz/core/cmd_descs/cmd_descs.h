@@ -366,6 +366,18 @@ RZ_IPI RzCmdStatus rz_analyze_all_functions_esil_handler(RzCore *core, int argc,
 RZ_IPI RzCmdStatus rz_analyze_all_consecutive_functions_in_section_handler(RzCore *core, int argc, const char **argv);
 // "aaft"
 RZ_IPI RzCmdStatus rz_analyze_recursively_all_function_types_handler(RzCore *core, int argc, const char **argv);
+// "aah"
+RZ_IPI RzCmdStatus rz_analyze_api_hash_lookup_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
+// "aaha"
+RZ_IPI RzCmdStatus rz_analyze_api_hash_annotate_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
+// "aahf"
+RZ_IPI RzCmdStatus rz_analyze_api_hash_function_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
+// "aahl"
+RZ_IPI RzCmdStatus rz_analyze_api_hash_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
+// "aahr"
+RZ_IPI RzCmdStatus rz_analyze_api_hash_range_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
+// "aah*"
+RZ_IPI RzCmdStatus rz_analyze_api_hash_commands_handler(RzCore *core, int argc, const char **argv);
 // "aai"
 RZ_IPI RzCmdStatus rz_print_analysis_details_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "aaj"
