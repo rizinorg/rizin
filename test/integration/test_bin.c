@@ -513,6 +513,27 @@ bool test_rz_bin_pe_obfuscated_go_pclntab(void) {
 	rz_bin_file_delete(bin, bf);
 	rz_buf_free(buf);
 
+	// Go 1.26+ leaves pcHeader.textStart == 0; structural fallback must verify ftab bounds.
+	rz_write_le64(pe_data + pclntab_paddr + 24, 0);
+	RzBuffer *zero_ts_buf = rz_buf_new_with_bytes(pe_data, pe_sz);
+	mu_assert_notnull(zero_ts_buf, "zero textStart pe buffer");
+	bf = rz_bin_open_buf(bin, zero_ts_buf, &opt);
+	mu_assert_notnull(bf, "open zero textStart go pe");
+	syms = rz_bin_object_get_symbols(bf->o);
+	mu_assert_notnull(syms, "zero textStart symbols");
+	found = NULL;
+	rz_pvector_foreach (syms, it) {
+		const RzBinSymbol *sym = *it;
+		if (sym->name && !strcmp(sym->name, "gopclntab")) {
+			found = sym;
+			break;
+		}
+	}
+	mu_assert_notnull(found, "obfuscated PE gopclntab with Go 1.26 zero textStart recovered");
+	mu_assert_eq(found->paddr, pclntab_paddr, "zero textStart gopclntab paddr");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(zero_ts_buf);
+
 	// Corrupt textStart so structural fallback rejects the table.
 	rz_write_le64(pe_data + pclntab_paddr + 24, 0xdeadbeefULL);
 	RzBuffer *bad_buf = rz_buf_new_with_bytes(pe_data, pe_sz);
