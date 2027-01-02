@@ -32,6 +32,7 @@ RZ_IPI void rz_bin_set_and_process_sections(RzBinFile *bf, RzBinObject *o) {
 	if (!plugin->sections || !(o->sections = plugin->sections(bf))) {
 		o->sections = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
 	}
+	o->section_arch_bits_state = 0;
 
 	HtSP *filter_db = bin->filter ? ht_sp_new(HT_STR_DUP, NULL, NULL) : NULL;
 
