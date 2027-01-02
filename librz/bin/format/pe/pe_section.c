@@ -51,6 +51,9 @@ RZ_IPI void PE_(bin_pe_check_sections)(RZ_NONNULL PeObj *bin) {
 				if (addr_beg <= entry->paddr && entry->paddr < addr_end) {
 					if (!sections[j].vsize) {
 						sections[j].vsize = sections[j].size;
+						if (!sections[j].raw_vsize) {
+							sections[j].raw_vsize = sections[j].vsize;
+						}
 					}
 					addr_beg = sections[j].vaddr + base_addr;
 					addr_end = addr_beg + sections[j].vsize;
@@ -71,8 +74,9 @@ RZ_IPI void PE_(bin_pe_check_sections)(RZ_NONNULL PeObj *bin) {
 				strcpy((char *)sections[i].name, "blob");
 				sections[i].paddr = entry->paddr;
 				sections[i].vaddr = entry->vaddr - base_addr;
-				sections[i].size = sections[i].vsize = new_section_size;
+				sections[i].size = sections[i].vsize = sections[i].raw_vsize = new_section_size;
 				sections[i].perm = new_perm;
+				sections[i].flags = new_perm;
 			}
 			return;
 		}
@@ -87,6 +91,9 @@ RZ_IPI void PE_(bin_pe_check_sections)(RZ_NONNULL PeObj *bin) {
 		if (addr_beg <= entry->paddr && entry->paddr < addr_end) {
 			if (!sections[i].vsize) {
 				sections[i].vsize = sections[i].size;
+				if (!sections[i].raw_vsize) {
+					sections[i].raw_vsize = sections[i].vsize;
+				}
 			}
 			addr_beg = sections[i].vaddr + base_addr;
 			addr_end = addr_beg + sections[i].vsize;
@@ -97,19 +104,24 @@ RZ_IPI void PE_(bin_pe_check_sections)(RZ_NONNULL PeObj *bin) {
 		}
 	}
 	// we need to create another section in order to load the entrypoint
-	void *ss = realloc(sections, (bin->num_sections + 2) * sizeof(struct pe_section_t));
+	size_t n = 0;
+	while (!sections[n].last) {
+		n++;
+	}
+	void *ss = realloc(sections, (n + 2) * sizeof(struct pe_section_t));
 	if (!ss) {
 		return;
 	}
 	bin->sections = sections = ss;
-	i = bin->num_sections;
-	sections[i].last = 0;
-	strcpy((char *)sections[i].name, "blob");
-	sections[i].paddr = entry->paddr;
-	sections[i].vaddr = entry->vaddr - base_addr;
-	sections[i].size = sections[i].vsize = new_section_size;
-	sections[i].perm = new_perm;
-	sections[i + 1].last = 1;
+	memset(&sections[n], 0, 2 * sizeof(struct pe_section_t));
+	sections[n].last = 0;
+	strcpy((char *)sections[n].name, "blob");
+	sections[n].paddr = entry->paddr;
+	sections[n].vaddr = entry->vaddr - base_addr;
+	sections[n].size = sections[n].vsize = sections[n].raw_vsize = new_section_size;
+	sections[n].perm = new_perm;
+	sections[n].flags = new_perm;
+	sections[n + 1].last = 1;
 }
 
 #define ADD_FLAG_MASK(x, m) \
@@ -296,6 +308,7 @@ RZ_IPI RZ_OWN struct pe_section_t *PE_(bin_pe_parse_sections)(RZ_NONNULL PeObj *
 				}
 			}
 		}
+		sections[j].raw_vsize = shdr[i].Misc.VirtualSize ? shdr[i].Misc.VirtualSize : sections[j].size;
 		sections[j].perm = shdr[i].Characteristics;
 		sections[j].last = 0;
 		j++;
