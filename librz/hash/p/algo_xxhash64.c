@@ -31,6 +31,12 @@ static bool plugin_xxhash64_init(void *context) {
 	return true;
 }
 
+static bool plugin_xxhash64_set_seed(void *context, ut64 seed) {
+	rz_return_val_if_fail(context, false);
+	XXH64_reset((XXH64_state_t *)context, (XXH64_hash_t)seed);
+	return true;
+}
+
 static bool plugin_xxhash64_update(void *context, const ut8 *data, ut64 size) {
 	rz_return_val_if_fail(context && data, false);
 
@@ -74,6 +80,7 @@ RzHashPlugin rz_hash_plugin_xxhash64 = {
 	.digest_size = plugin_xxhash64_digest_size,
 	.block_size = plugin_xxhash64_block_size,
 	.init = plugin_xxhash64_init,
+	.set_seed = plugin_xxhash64_set_seed,
 	.update = plugin_xxhash64_update,
 	.final = plugin_xxhash64_final,
 	.small_block = plugin_xxhash64_small_block,
