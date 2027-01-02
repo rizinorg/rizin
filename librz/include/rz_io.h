@@ -8,10 +8,12 @@
 
 #include "rz_list.h"
 #include <rz_util.h>
+#include <rz_util/rz_serialize.h>
 #include <rz_bind.h>
 #include "rz_vector.h"
 #include "rz_skyline.h"
 #include "rz_cons.h"
+#include <sdb.h>
 
 #define RZ_IO_SEEK_SET 0
 #define RZ_IO_SEEK_CUR 1
@@ -480,6 +482,10 @@ RZ_API RZ_OWN RzList /*<RzIOMap *>*/ *rz_io_get_boundaries_io_skyline(RZ_NONNULL
 #if __WINDOWS__
 RZ_API struct w32dbg_wrap_instance_t *rz_io_get_w32dbg_wrap(RzIO *io);
 #endif
+
+/* serialize */
+RZ_API void rz_serialize_io_cache_save(RZ_NONNULL Sdb *db, RZ_NONNULL RzIO *io);
+RZ_API bool rz_serialize_io_cache_load(RZ_NONNULL Sdb *db, RZ_NONNULL RzIO *io, RZ_NULLABLE RzSerializeResultInfo *res);
 
 #if __cplusplus
 }

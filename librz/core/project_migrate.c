@@ -871,6 +871,22 @@ RZ_API bool rz_project_migrate_v28_v29(RzProject *prj, RzSerializeResultInfo *re
 	return true;
 }
 
+// --
+// Migration 29 -> 30
+//
+// Changes from <commit not yet known>:
+//      Introduced /core/io_cache sub-db for RzIO write cache patches.
+
+RZ_API bool rz_project_migrate_v29_v30(RzProject *prj, RzSerializeResultInfo *res) {
+	Sdb *core_db;
+	RZ_SERIALIZE_SUB(prj, core_db, res, "core", return false;);
+	Sdb *io_cache_db = sdb_ns(core_db, "io_cache", true);
+	if (!io_cache_db) {
+		return false;
+	}
+	return true;
+}
+
 static bool (*const migrations[])(RzProject *prj, RzSerializeResultInfo *res) = {
 	rz_project_migrate_v1_v2,
 	rz_project_migrate_v2_v3,
@@ -900,6 +916,7 @@ static bool (*const migrations[])(RzProject *prj, RzSerializeResultInfo *res) = 
 	rz_project_migrate_v26_v27,
 	rz_project_migrate_v27_v28,
 	rz_project_migrate_v28_v29,
+	rz_project_migrate_v29_v30,
 };
 
 /// Migrate the given project to the current version in-place

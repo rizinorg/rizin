@@ -1873,6 +1873,23 @@ static bool cb_io_cache_mode(void *user, void *data) {
 	return true;
 }
 
+static void sync_io_cache_bool_node(RzConfig *config, const char *name, bool val) {
+	if (!config) {
+		return;
+	}
+	RzConfigNode *n = rz_config_node_get(config, name);
+	if (!n) {
+		return;
+	}
+	char *s = rz_str_dup(rz_str_bool(val));
+	if (!s) {
+		return;
+	}
+	n->i_value = val ? 1 : 0;
+	free(n->value);
+	n->value = s;
+}
+
 static bool cb_io_cache_read(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
@@ -1881,6 +1898,8 @@ static bool cb_io_cache_read(void *user, void *data) {
 	} else {
 		core->io->cached &= ~RZ_PERM_R;
 	}
+	sync_io_cache_bool_node(core->config, "io.cache",
+		(core->io->cached & (RZ_PERM_R | RZ_PERM_W)) == (RZ_PERM_R | RZ_PERM_W));
 	return true;
 }
 
@@ -1892,12 +1911,22 @@ static bool cb_io_cache_write(void *user, void *data) {
 	} else {
 		core->io->cached &= ~RZ_PERM_W;
 	}
+	sync_io_cache_bool_node(core->config, "io.cache",
+		(core->io->cached & (RZ_PERM_R | RZ_PERM_W)) == (RZ_PERM_R | RZ_PERM_W));
 	return true;
 }
 
 static bool cb_io_cache(void *user, void *data) {
-	(void)cb_io_cache_read(user, data);
-	(void)cb_io_cache_write(user, data);
+	RzCore *core = (RzCore *)user;
+	RzConfigNode *node = (RzConfigNode *)data;
+	bool enabled = (bool)node->i_value;
+	if (enabled) {
+		core->io->cached |= RZ_PERM_R | RZ_PERM_W;
+	} else {
+		core->io->cached &= ~(RZ_PERM_R | RZ_PERM_W);
+	}
+	sync_io_cache_bool_node(core->config, "io.cache.read", enabled);
+	sync_io_cache_bool_node(core->config, "io.cache.write", enabled);
 	return true;
 }
 
