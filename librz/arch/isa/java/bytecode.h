@@ -220,14 +220,14 @@ typedef enum {
 } BytecodeType;
 
 typedef struct tableswitch_t {
-	ut32 pc_default;
-	ut32 low;
-	ut32 high;
+	st32 pc_default;
+	st32 low;
+	st32 high;
 	ut32 length;
 } TableSwitch;
 
 typedef struct lookupswitch_t {
-	ut32 pc_default;
+	st32 pc_default;
 	ut32 npairs;
 } LookupSwitch;
 

@@ -5033,7 +5033,7 @@ EOF
 EXPECT=<<EOF
    address        min        max name  super  
 ----------------------------------------------
-0x00000000 0x0000022b 0x000002d3 Hello Object
+0x00000000 0x0000022b 0x000002b7 Hello Object
    address index class flags name type   
 -----------------------------------------
 0x0000020b     0 Hello P     who  String
@@ -5063,7 +5063,7 @@ NAME=icq (file Java)
 FILE=bins/java/Hello.class
 CMDS=icq
 EXPECT=<<EOF
-0x00000000 [0x0000022b - 0x000002d3] Hello Object
+0x00000000 [0x0000022b - 0x000002b7] Hello Object
 EOF
 RUN
 

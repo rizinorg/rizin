@@ -18,9 +18,9 @@ lang     java
 ---
 nth      paddr      vaddr bind   type  size lib                     name                             
 -----------------------------------------------------------------------------------------------------
-  0 0x0000022b 0x0000022b LOCAL  FUNC    42 Hello                   void <init>(String)
-  1 0x00000263 0x00000263 LOCAL  FUNC    57 Hello                   void say()
-  2 0x000002aa 0x000002aa LOCAL  FUNC    41 Hello                   void main(String[])
+  0 0x0000022b 0x0000022b LOCAL  FUNC    10 Hello                   void <init>(String)
+  1 0x00000263 0x00000263 LOCAL  FUNC    29 Hello                   void say()
+  2 0x000002aa 0x000002aa LOCAL  FUNC    13 Hello                   void main(String[])
   0 0x0000020b 0x0000020b LOCAL  OBJ      0 Hello                   Hello.who
   1 0x0000000a 0x0000000a IMPORT METH     0 java.lang.Object        imp.void <init>()
   2 0x0000000f 0x0000000f IMPORT FIELD    0 Hello                   imp.Hello.who
@@ -34,7 +34,7 @@ nth      paddr      vaddr bind   type  size lib                     name
 ---
    address        min        max name  super  
 ----------------------------------------------
-0x00000000 0x0000022b 0x000002d3 Hello Object
+0x00000000 0x0000022b 0x000002b7 Hello Object
    address index class flags name type   
 -----------------------------------------
 0x0000020b     0 Hello P     who  String
@@ -63,11 +63,11 @@ nth      vaddr bind type  lib                     name
 0x0000020b   0xa 0x0000020b   0xa   0x0 -r-- class.fields                          
 0x00000215  0xb8 0x00000215  0xb8   0x0 -r-- class.methods                         
 0x00000215  0x38 0x00000215  0x38   0x0 -r-- class.methods._init_.attr             
-0x0000022b  0x2a 0x0000022b  0x2a   0x0 -r-x class.methods._init_.attr.0.code      
+0x0000022b   0xa 0x0000022b   0xa   0x0 -r-x class.methods._init_.attr.0.code      
 0x0000024d  0x47 0x0000024d  0x47   0x0 -r-- class.methods.say.attr                
-0x00000263  0x39 0x00000263  0x39   0x0 -r-x class.methods.say.attr.0.code         
+0x00000263  0x1d 0x00000263  0x1d   0x0 -r-x class.methods.say.attr.0.code         
 0x00000294  0x39 0x00000294  0x39   0x0 -r-- class.methods.main.attr               
-0x000002aa  0x29 0x000002aa  0x29   0x0 -r-x class.methods.main.attr.0.code        
+0x000002aa   0xd 0x000002aa   0xd   0x0 -r-x class.methods.main.attr.0.code        
 0x000002cd   0x8 0x000002cd   0x8   0x0 -r-- class.attr                            
 EOF
 RUN
@@ -99,7 +99,7 @@ lang     kotlin
 0x0000000a 0x201 0x0000000a 0x201   0x0 -r-- class.constant_pool                 
 0x0000020f  0x4e 0x0000020f  0x4e   0x0 -r-- class.methods                       
 0x0000020f  0x4e 0x0000020f  0x4e   0x0 -r-- class.methods.main.attr             
-0x00000225  0x31 0x00000225  0x31   0x0 -r-x class.methods.main.attr.0.code      
+0x00000225   0x7 0x00000225   0x7   0x0 -r-x class.methods.main.attr.0.code      
 0x0000025d  0x54 0x0000025d  0x54   0x0 -r-- class.attr                          
 0x225
 ---
@@ -132,12 +132,12 @@ lang     kotlin
 ---
 nth      paddr      vaddr bind   type size lib                            name                                             
 ---------------------------------------------------------------------------------------------------------------------------
-  0 0x00000225 0x00000225 GLOBAL FUNC   49 HiKt                           void main(String[])
+  0 0x00000225 0x00000225 GLOBAL FUNC    7 HiKt                           void main(String[])
  15 0x000000e7 0x000000e7 IMPORT METH    0 kotlin.jvm.internal.Intrinsics imp.void checkParameterIsNotNull(Object, String)
 ---
    address        min        max name super  
 ---------------------------------------------
-0x00000000 0x00000225 0x00000256 HiKt Object
+0x00000000 0x00000225 0x0000022c HiKt Object
 address index class flags name type 
 ------------------------------------
    address index class flags name                
@@ -150,7 +150,7 @@ nth      vaddr bind type lib                            name
 ---
 nth      paddr      vaddr bind   type size lib  name                
 --------------------------------------------------------------------
-  0 0x00000225 0x00000225 GLOBAL FUNC   49 HiKt void main(String[])
+  0 0x00000225 0x00000225 GLOBAL FUNC    7 HiKt void main(String[])
 EOF
 RUN
 
@@ -174,14 +174,14 @@ lang     groovy
 ---
 nth      paddr      vaddr bind   type  size lib                                                name                                                                          
 -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-  0 0x000008f9 0x000008f9 LOCAL  FUNC    39 test                                               void <init>()
-  1 0x0000092e 0x0000092e LOCAL  FUNC    50 test                                               void <init>(groovy.lang.Binding)
-  2 0x0000096e 0x0000096e LOCAL  FUNC    50 test                                               void main(String[])
-  3 0x000009ae 0x000009ae LOCAL  FUNC   254 test                                               Object run()
-  4 0x00000aba 0x00000aba LOCAL  FUNC    51 test                                               groovy.lang.MetaClass $getStaticMetaClass()
-  5 0x00000afb 0x00000afb LOCAL  FUNC    97 test                                               void $createCallSiteArray_1(String[])
-  6 0x00000b6a 0x00000b6a LOCAL  FUNC    33 test                                               org.codehaus.groovy.runtime.callsite.CallSiteArray $createCallSiteArray()
-  7 0x00000b99 0x00000b99 LOCAL  FUNC    52 test                                               org.codehaus.groovy.runtime.callsite.CallSite[] $getCallSiteArray()
+  0 0x000008f9 0x000008f9 LOCAL  FUNC     9 test                                               void <init>()
+  1 0x0000092e 0x0000092e LOCAL  FUNC    10 test                                               void <init>(groovy.lang.Binding)
+  2 0x0000096e 0x0000096e LOCAL  FUNC    20 test                                               void main(String[])
+  3 0x000009ae 0x000009ae LOCAL  FUNC   172 test                                               Object run()
+  4 0x00000aba 0x00000aba LOCAL  FUNC    39 test                                               groovy.lang.MetaClass $getStaticMetaClass()
+  5 0x00000afb 0x00000afb LOCAL  FUNC    85 test                                               void $createCallSiteArray_1(String[])
+  6 0x00000b6a 0x00000b6a LOCAL  FUNC    21 test                                               org.codehaus.groovy.runtime.callsite.CallSiteArray $createCallSiteArray()
+  7 0x00000b99 0x00000b99 LOCAL  FUNC    40 test                                               org.codehaus.groovy.runtime.callsite.CallSite[] $getCallSiteArray()
   0 0x000008c9 0x000008c9 LOCAL  OBJ      0 test                                               test.$staticClassInfo
   1 0x000008d1 0x000008d1 LOCAL  OBJ      0 test                                               test.__$stMC
   2 0x000008d9 0x000008d9 LOCAL  OBJ      0 test                                               test.$callSiteArray
@@ -210,7 +210,7 @@ nth      paddr      vaddr bind   type  size lib                                 
 ---
    address        min        max name super              
 ---------------------------------------------------------
-0x00000000 0x000008f9 0x00000bcd test groovy.lang.Script
+0x00000000 0x000008f9 0x00000bc1 test groovy.lang.Script
    address index class flags name             type                                     
 ---------------------------------------------------------------------------------------
 0x000008c9     0 test  sPh   $staticClassInfo org.codehaus.groovy.reflection.ClassInfo
@@ -261,21 +261,21 @@ nth      vaddr bind type  lib                                                nam
 0x000008c9  0x1a 0x000008c9  0x1a   0x0 -r-- class.fields                                          
 0x000008e3 0x2e4 0x000008e3 0x2e4   0x0 -r-- class.methods                                         
 0x000008e3  0x35 0x000008e3  0x35   0x0 -r-- class.methods._init_.attr                             
-0x000008f9  0x27 0x000008f9  0x27   0x0 -r-x class.methods._init_.attr.0.code                      
+0x000008f9   0x9 0x000008f9   0x9   0x0 -r-x class.methods._init_.attr.0.code                      
 0x00000918  0x40 0x00000918  0x40   0x0 -r-- class.methods._init__1.attr                           
-0x0000092e  0x32 0x0000092e  0x32   0x0 -r-x class.methods._init__1.attr.0.code                    
+0x0000092e   0xa 0x0000092e   0xa   0x0 -r-x class.methods._init__1.attr.0.code                    
 0x00000958  0x40 0x00000958  0x40   0x0 -r-- class.methods.main.attr                               
-0x0000096e  0x32 0x0000096e  0x32   0x0 -r-x class.methods.main.attr.0.code                        
+0x0000096e  0x14 0x0000096e  0x14   0x0 -r-x class.methods.main.attr.0.code                        
 0x00000998 0x10c 0x00000998 0x10c   0x0 -r-- class.methods.run.attr                                
-0x000009ae  0xfe 0x000009ae  0xfe   0x0 -r-x class.methods.run.attr.0.code                         
+0x000009ae  0xac 0x000009ae  0xac   0x0 -r-x class.methods.run.attr.0.code                         
 0x00000aa4  0x41 0x00000aa4  0x41   0x0 -r-- class.methods._getStaticMetaClass.attr                
-0x00000aba  0x33 0x00000aba  0x33   0x0 -r-x class.methods._getStaticMetaClass.attr.0.code         
+0x00000aba  0x27 0x00000aba  0x27   0x0 -r-x class.methods._getStaticMetaClass.attr.0.code         
 0x00000ae5  0x6f 0x00000ae5  0x6f   0x0 -r-- class.methods._createCallSiteArray_1.attr             
-0x00000afb  0x61 0x00000afb  0x61   0x0 -r-x class.methods._createCallSiteArray_1.attr.0.code      
+0x00000afb  0x55 0x00000afb  0x55   0x0 -r-x class.methods._createCallSiteArray_1.attr.0.code      
 0x00000b54  0x2f 0x00000b54  0x2f   0x0 -r-- class.methods._createCallSiteArray.attr               
-0x00000b6a  0x21 0x00000b6a  0x21   0x0 -r-x class.methods._createCallSiteArray.attr.0.code        
+0x00000b6a  0x15 0x00000b6a  0x15   0x0 -r-x class.methods._createCallSiteArray.attr.0.code        
 0x00000b83  0x44 0x00000b83  0x44   0x0 -r-- class.methods._getCallSiteArray.attr                  
-0x00000b99  0x34 0x00000b99  0x34   0x0 -r-x class.methods._getCallSiteArray.attr.0.code           
+0x00000b99  0x28 0x00000b99  0x28   0x0 -r-x class.methods._getCallSiteArray.attr.0.code           
 0x00000bc7   0x8 0x00000bc7   0x8   0x0 -r-- class.attr                                            
 EOF
 RUN
@@ -300,8 +300,8 @@ linenum  true
 ---
 nth      paddr      vaddr bind   type  size lib                     name                                             
 ---------------------------------------------------------------------------------------------------------------------
-  0 0x00000389 0x00000389 LOCAL  FUNC    29 Main                    void <init>()
-  1 0x000003b4 0x000003b4 LOCAL  FUNC   206 Main                    void main(String[])
+  0 0x00000389 0x00000389 LOCAL  FUNC     5 Main                    void <init>()
+  1 0x000003b4 0x000003b4 LOCAL  FUNC    94 Main                    void main(String[])
   1 0x0000000a 0x0000000a IMPORT METH     0 java.lang.Object        imp.void <init>()
   2 0x0000000f 0x0000000f IMPORT FIELD    0 java.lang.System        imp.System.out
   4 0x00000017 0x00000017 IMPORT METH     0 java.io.PrintStream     imp.void println(String)
@@ -318,7 +318,7 @@ nth      paddr      vaddr bind   type  size lib                     name
 ---
    address        min        max name super  
 ---------------------------------------------
-0x00000000 0x00000389 0x00000482 Main Object
+0x00000000 0x00000389 0x00000412 Main Object
 address index class flags name type 
 ------------------------------------
    address index class flags name                
@@ -347,9 +347,9 @@ nth      vaddr bind type  lib                     name
 0x0000000a 0x365 0x0000000a 0x365   0x0 -r-- class.constant_pool                   
 0x00000373 0x109 0x00000373 0x109   0x0 -r-- class.methods                         
 0x00000373  0x2b 0x00000373  0x2b   0x0 -r-- class.methods._init_.attr             
-0x00000389  0x1d 0x00000389  0x1d   0x0 -r-x class.methods._init_.attr.0.code      
+0x00000389   0x5 0x00000389   0x5   0x0 -r-x class.methods._init_.attr.0.code      
 0x0000039e  0xde 0x0000039e  0xde   0x0 -r-- class.methods.main.attr               
-0x000003b4  0xce 0x000003b4  0xce   0x0 -r-x class.methods.main.attr.0.code        
+0x000003b4  0x5e 0x000003b4  0x5e   0x0 -r-x class.methods.main.attr.0.code        
 0x0000047c   0x8 0x0000047c   0x8   0x0 -r-- class.attr                            
 EOF
 RUN
@@ -372,42 +372,42 @@ EOF
 EXPECT=<<EOF
 linenum  false
 ---
-nth      paddr      vaddr bind   type   size lib                        name                              
-----------------------------------------------------------------------------------------------------------
-  0 0x00000421 0x00000421 LOCAL  FUNC     21 TryWithResources           TryWithResources $(int)
-  1 0x00000444 0x00000444 LOCAL  FUNC     50 TryWithResources           void <init>(int)
-  2 0x00000484 0x00000484 LOCAL  FUNC     62 TryWithResources           void close()
-  3 0x000004d0 0x000004d0 LOCAL  FUNC     29 TryWithResources           void $(int, RuntimeException)
-  4 0x000004fb 0x000004fb LOCAL  FUNC     20 TryWithResources           void $(RuntimeException)
-  5 0x0000051d 0x0000051d LOCAL  FUNC     23 TryWithResources           void main(String[])
-  6 0x0000054c 0x0000054c LOCAL  FUNC  18879 TryWithResources           TryWithResources.main
-  7 0x00004f19 0x00004f19 LOCAL  FUNC     24 TryWithResources           void <clinit>()
-  0 0x000003f9 0x000003f9 LOCAL  OBJ       0 TryWithResources           TryWithResources.$
-  1 0x00000401 0x00000401 LOCAL  OBJ       0 TryWithResources           TryWithResources.i
-  2 0x0000000d 0x0000000d IMPORT METH      0 TryWithResources           imp.void <init>(int)
-  3 0x00000012 0x00000012 IMPORT METH      0 java.lang.RuntimeException imp.void <init>()
-  4 0x00000017 0x00000017 IMPORT FIELD     0 java.lang.System           imp.System.out
-  6 0x0000001f 0x0000001f IMPORT METH      0 java.lang.StringBuilder    imp.void <init>()
-  8 0x00000027 0x00000027 IMPORT METH      0 java.lang.StringBuilder    imp.StringBuilder append(String)
-  9 0x0000002c 0x0000002c IMPORT METH      0 java.lang.StringBuilder    imp.StringBuilder append(int)
- 10 0x00000031 0x00000031 IMPORT METH      0 java.lang.StringBuilder    imp.String toString()
- 11 0x00000036 0x00000036 IMPORT METH      0 java.io.PrintStream        imp.void println(String)
- 12 0x0000003b 0x0000003b IMPORT FIELD     0 TryWithResources           imp.TryWithResources.i
- 14 0x00000043 0x00000043 IMPORT METH      0 java.io.PrintStream        imp.void println(Object)
- 15 0x00000048 0x00000048 IMPORT FIELD     0 TryWithResources           imp.TryWithResources.$
- 17 0x00000050 0x00000050 IMPORT FUNC      0 TryWithResources           imp.TryWithResources.main
- 19 0x00000058 0x00000058 IMPORT METH      0 TryWithResources           imp.void $(RuntimeException)
- 20 0x0000005d 0x0000005d IMPORT METH      0 java.io.PrintStream        imp.void println(int)
- 21 0x00000062 0x00000062 IMPORT METH      0 TryWithResources           imp.void $(int, RuntimeException)
- 22 0x00000067 0x00000067 IMPORT METH      0 TryWithResources           imp.void close()
- 24 0x0000006f 0x0000006f IMPORT METH      0 java.lang.Throwable        imp.void addSuppressed(Throwable)
- 25 0x00000074 0x00000074 IMPORT METH      0 TryWithResources           imp.TryWithResources $(int)
- 26 0x00000079 0x00000079 IMPORT IMETH     0 java.lang.AutoCloseable    imp.void close()
- 27 0x0000007e 0x0000007e IMPORT METH      0 java.lang.Throwable        imp.void printStackTrace()
+nth      paddr      vaddr bind   type  size lib                        name                              
+---------------------------------------------------------------------------------------------------------
+  0 0x00000421 0x00000421 LOCAL  FUNC     9 TryWithResources           TryWithResources $(int)
+  1 0x00000444 0x00000444 LOCAL  FUNC    38 TryWithResources           void <init>(int)
+  2 0x00000484 0x00000484 LOCAL  FUNC    41 TryWithResources           void close()
+  3 0x000004d0 0x000004d0 LOCAL  FUNC     8 TryWithResources           void $(int, RuntimeException)
+  4 0x000004fb 0x000004fb LOCAL  FUNC     8 TryWithResources           void $(RuntimeException)
+  5 0x0000051d 0x0000051d LOCAL  FUNC    11 TryWithResources           void main(String[])
+  6 0x0000054c 0x0000054c LOCAL  FUNC  7165 TryWithResources           TryWithResources.main
+  7 0x00004f19 0x00004f19 LOCAL  FUNC    12 TryWithResources           void <clinit>()
+  0 0x000003f9 0x000003f9 LOCAL  OBJ      0 TryWithResources           TryWithResources.$
+  1 0x00000401 0x00000401 LOCAL  OBJ      0 TryWithResources           TryWithResources.i
+  2 0x0000000d 0x0000000d IMPORT METH     0 TryWithResources           imp.void <init>(int)
+  3 0x00000012 0x00000012 IMPORT METH     0 java.lang.RuntimeException imp.void <init>()
+  4 0x00000017 0x00000017 IMPORT FIELD    0 java.lang.System           imp.System.out
+  6 0x0000001f 0x0000001f IMPORT METH     0 java.lang.StringBuilder    imp.void <init>()
+  8 0x00000027 0x00000027 IMPORT METH     0 java.lang.StringBuilder    imp.StringBuilder append(String)
+  9 0x0000002c 0x0000002c IMPORT METH     0 java.lang.StringBuilder    imp.StringBuilder append(int)
+ 10 0x00000031 0x00000031 IMPORT METH     0 java.lang.StringBuilder    imp.String toString()
+ 11 0x00000036 0x00000036 IMPORT METH     0 java.io.PrintStream        imp.void println(String)
+ 12 0x0000003b 0x0000003b IMPORT FIELD    0 TryWithResources           imp.TryWithResources.i
+ 14 0x00000043 0x00000043 IMPORT METH     0 java.io.PrintStream        imp.void println(Object)
+ 15 0x00000048 0x00000048 IMPORT FIELD    0 TryWithResources           imp.TryWithResources.$
+ 17 0x00000050 0x00000050 IMPORT FUNC     0 TryWithResources           imp.TryWithResources.main
+ 19 0x00000058 0x00000058 IMPORT METH     0 TryWithResources           imp.void $(RuntimeException)
+ 20 0x0000005d 0x0000005d IMPORT METH     0 java.io.PrintStream        imp.void println(int)
+ 21 0x00000062 0x00000062 IMPORT METH     0 TryWithResources           imp.void $(int, RuntimeException)
+ 22 0x00000067 0x00000067 IMPORT METH     0 TryWithResources           imp.void close()
+ 24 0x0000006f 0x0000006f IMPORT METH     0 java.lang.Throwable        imp.void addSuppressed(Throwable)
+ 25 0x00000074 0x00000074 IMPORT METH     0 TryWithResources           imp.TryWithResources $(int)
+ 26 0x00000079 0x00000079 IMPORT IMETH    0 java.lang.AutoCloseable    imp.void close()
+ 27 0x0000007e 0x0000007e IMPORT METH     0 java.lang.Throwable        imp.void printStackTrace()
 ---
    address        min        max name             super            
 -------------------------------------------------------------------
-0x00000000 0x00000421 0x00004f31 TryWithResources RuntimeException
+0x00000000 0x00000421 0x00004f25 TryWithResources RuntimeException
    address index class            flags name type             
 --------------------------------------------------------------
 0x000003f9     0 TryWithResources sp    $    TryWithResources
@@ -456,21 +456,21 @@ nth      vaddr bind   type  lib                        name
 0x000003f9   0x12 0x000003f9   0x12   0x0 -r-- class.fields                             
 0x0000040b 0x4b20 0x0000040b 0x4b20   0x0 -r-- class.methods                            
 0x0000040b   0x23 0x0000040b   0x23   0x0 -r-- class.methods._.attr                     
-0x00000421   0x15 0x00000421   0x15   0x0 -r-x class.methods._.attr.0.code              
+0x00000421    0x9 0x00000421    0x9   0x0 -r-x class.methods._.attr.0.code              
 0x0000042e   0x40 0x0000042e   0x40   0x0 -r-- class.methods._init_.attr                
-0x00000444   0x32 0x00000444   0x32   0x0 -r-x class.methods._init_.attr.0.code         
+0x00000444   0x26 0x00000444   0x26   0x0 -r-x class.methods._init_.attr.0.code         
 0x0000046e   0x4c 0x0000046e   0x4c   0x0 -r-- class.methods.close.attr                 
-0x00000484   0x3e 0x00000484   0x3e   0x0 -r-x class.methods.close.attr.0.code          
+0x00000484   0x29 0x00000484   0x29   0x0 -r-x class.methods.close.attr.0.code          
 0x000004ba   0x2b 0x000004ba   0x2b   0x0 -r-- class.methods.__1.attr                   
-0x000004d0   0x1d 0x000004d0   0x1d   0x0 -r-x class.methods.__1.attr.0.code            
+0x000004d0    0x8 0x000004d0    0x8   0x0 -r-x class.methods.__1.attr.0.code            
 0x000004e5   0x22 0x000004e5   0x22   0x0 -r-- class.methods.__1.attr_0x4e5             
-0x000004fb   0x14 0x000004fb   0x14   0x0 -r-x class.methods.__1.attr.0.code_0x4fb      
+0x000004fb    0x8 0x000004fb    0x8   0x0 -r-x class.methods.__1.attr.0.code_0x4fb      
 0x00000507   0x2f 0x00000507   0x2f   0x0 -r-- class.methods.main.attr                  
-0x0000051d   0x17 0x0000051d   0x17   0x0 -r-x class.methods.main.attr.0.code           
+0x0000051d    0xb 0x0000051d    0xb   0x0 -r-x class.methods.main.attr.0.code           
 0x00000536 0x49cd 0x00000536 0x49cd   0x0 -r-- class.methods.main_1.attr                
-0x0000054c 0x49bf 0x0000054c 0x49bf   0x0 -r-x class.methods.main_1.attr.0.code         
+0x0000054c 0x1bfd 0x0000054c 0x1bfd   0x0 -r-x class.methods.main_1.attr.0.code         
 0x00004f03   0x28 0x00004f03   0x28   0x0 -r-- class.methods._clinit_.attr              
-0x00004f19   0x18 0x00004f19   0x18   0x0 -r-x class.methods._clinit_.attr.0.code       
+0x00004f19    0xc 0x00004f19    0xc   0x0 -r-x class.methods._clinit_.attr.0.code       
 EOF
 RUN
 
@@ -493,16 +493,16 @@ EXPECT=<<EOF
 0x0000000a 0x315 0x0000000a 0x315   0x0 -r-- class.constant_pool                   
 0x00000323 0x124 0x00000323 0x124   0x0 -r-- class.methods                         
 0x00000323  0x2b 0x00000323  0x2b   0x0 -r-- class.methods._init_.attr             
-0x00000339  0x1d 0x00000339  0x1d   0x0 -r-x class.methods._init_.attr.0.code      
+0x00000339   0x5 0x00000339   0x5   0x0 -r-x class.methods._init_.attr.0.code      
 0x0000034e  0xf9 0x0000034e  0xf9   0x0 -r-- class.methods.run.attr                
-0x00000364  0xe9 0x00000364  0xe9   0x0 -r-x class.methods.run.attr.0.code         
+0x00000364  0x75 0x00000364  0x75   0x0 -r-x class.methods.run.attr.0.code         
 0x00000447   0x8 0x00000447   0x8   0x0 -r-- class.attr                            
 0x339
 ---
 nth      paddr      vaddr bind   type size lib                       name                                     
 --------------------------------------------------------------------------------------------------------------
-  0 0x00000339 0x00000339 LOCAL  FUNC   29 JDWPExecCmd               void <init>()
-  1 0x00000364 0x00000364 LOCAL  FUNC  233 JDWPExecCmd               String run(String)
+  0 0x00000339 0x00000339 LOCAL  FUNC    5 JDWPExecCmd               void <init>()
+  1 0x00000364 0x00000364 LOCAL  FUNC  117 JDWPExecCmd               String run(String)
   1 0x0000000a 0x0000000a IMPORT METH    0 java.lang.Object          imp.void <init>()
   3 0x00000012 0x00000012 IMPORT METH    0 java.lang.StringBuilder   imp.void <init>()
   4 0x00000017 0x00000017 IMPORT METH    0 java.lang.StringBuilder   imp.StringBuilder append(String)
@@ -517,7 +517,7 @@ nth      paddr      vaddr bind   type size lib                       name
 ---
    address        min        max name        super  
 ----------------------------------------------------
-0x00000000 0x00000339 0x0000044d JDWPExecCmd Object
+0x00000000 0x00000339 0x000003d9 JDWPExecCmd Object
 address index class flags name type 
 ------------------------------------
    address index class       flags name               
@@ -591,17 +591,17 @@ EOF
 EXPECT=<<EOF
 nth      paddr      vaddr bind   type  size lib                 name                     
 -----------------------------------------------------------------------------------------
-  0 0x00000190 0x00000190 LOCAL  FUNC    27 DemoTest            int fun()
-  1 0x000001b9 0x000001b9 LOCAL  FUNC    33 DemoTest            void <init>()
-  2 0x000001e8 0x000001e8 LOCAL  FUNC    27 DemoTest            String res()
-  3 0x00000211 0x00000211 LOCAL  FUNC    37 DemoTest            void main(String[])
+  0 0x00000190 0x00000190 LOCAL  FUNC     3 DemoTest            int fun()
+  1 0x000001b9 0x000001b9 LOCAL  FUNC     5 DemoTest            void <init>()
+  2 0x000001e8 0x000001e8 LOCAL  FUNC     3 DemoTest            String res()
+  3 0x00000211 0x00000211 LOCAL  FUNC     9 DemoTest            void main(String[])
   1 0x0000000a 0x0000000a IMPORT METH     0 java.lang.Object    imp.void <init>()
   3 0x00000012 0x00000012 IMPORT FIELD    0 java.lang.System    imp.System.out
   5 0x0000001a 0x0000001a IMPORT METH     0 java.io.PrintStream imp.void println(String)
 ---
    address        min        max name     super  
 -------------------------------------------------
-0x00000000 0x00000190 0x00000236 DemoTest Object
+0x00000000 0x00000190 0x0000021a DemoTest Object
 address index class flags name type 
 ------------------------------------
    address index class    flags name                
@@ -622,13 +622,13 @@ nth      vaddr bind type  lib                 name
 0x0000000a 0x16c 0x0000000a 0x16c   0x0 -r-- class.constant_pool                   
 0x0000017a  0xb6 0x0000017a  0xb6   0x0 -r-- class.methods                         
 0x0000017a  0x29 0x0000017a  0x29   0x0 -r-- class.methods.fun.attr                
-0x00000190  0x1b 0x00000190  0x1b   0x0 -r-x class.methods.fun.attr.0.code         
+0x00000190   0x3 0x00000190   0x3   0x0 -r-x class.methods.fun.attr.0.code         
 0x000001a3  0x2f 0x000001a3  0x2f   0x0 -r-- class.methods._init_.attr             
-0x000001b9  0x21 0x000001b9  0x21   0x0 -r-x class.methods._init_.attr.0.code      
+0x000001b9   0x5 0x000001b9   0x5   0x0 -r-x class.methods._init_.attr.0.code      
 0x000001d2  0x29 0x000001d2  0x29   0x0 -r-- class.methods.res.attr                
-0x000001e8  0x1b 0x000001e8  0x1b   0x0 -r-x class.methods.res.attr.0.code         
+0x000001e8   0x3 0x000001e8   0x3   0x0 -r-x class.methods.res.attr.0.code         
 0x000001fb  0x35 0x000001fb  0x35   0x0 -r-- class.methods.main.attr               
-0x00000211  0x25 0x00000211  0x25   0x0 -r-x class.methods.main.attr.0.code        
+0x00000211   0x9 0x00000211   0x9   0x0 -r-x class.methods.main.attr.0.code        
 0x00000230   0x8 0x00000230   0x8   0x0 -r-- class.attr                            
 EOF
 RUN
@@ -649,14 +649,14 @@ EOF
 EXPECT=<<EOF
 nth      paddr      vaddr bind   type  size lib                     name                            
 ----------------------------------------------------------------------------------------------------
-  0 0x00000464 0x00000464 LOCAL  FUNC    47 CaseTableSwitch         void <init>()
-  1 0x000004a1 0x000004a1 LOCAL  FUNC   304 CaseTableSwitch         String a(int)
-  2 0x000005df 0x000005df LOCAL  FUNC    54 CaseTableSwitch         int a(String)
-  3 0x00000623 0x00000623 LOCAL  FUNC    44 CaseTableSwitch         int a()
-  4 0x0000065d 0x0000065d LOCAL  FUNC   427 CaseTableSwitch         void hopskip_line_switch()
-  5 0x00000816 0x00000816 LOCAL  FUNC   454 CaseTableSwitch         void straight_line_switch()
-  6 0x000009ea 0x000009ea LOCAL  FUNC   446 CaseTableSwitch         void straight_line_switch_()
-  7 0x00000bb6 0x00000bb6 LOCAL  FUNC   446 CaseTableSwitch         void main(String[])
+  0 0x00000464 0x00000464 LOCAL  FUNC     5 CaseTableSwitch         void <init>()
+  1 0x000004a1 0x000004a1 LOCAL  FUNC   188 CaseTableSwitch         String a(int)
+  2 0x000005df 0x000005df LOCAL  FUNC     2 CaseTableSwitch         int a(String)
+  3 0x00000623 0x00000623 LOCAL  FUNC     2 CaseTableSwitch         int a()
+  4 0x0000065d 0x0000065d LOCAL  FUNC   265 CaseTableSwitch         void hopskip_line_switch()
+  5 0x00000816 0x00000816 LOCAL  FUNC   287 CaseTableSwitch         void straight_line_switch()
+  6 0x000009ea 0x000009ea LOCAL  FUNC   283 CaseTableSwitch         void straight_line_switch_()
+  7 0x00000bb6 0x00000bb6 LOCAL  FUNC   283 CaseTableSwitch         void main(String[])
   8 0x0000004b 0x0000004b IMPORT METH     0 java.lang.Object        imp.void <init>()
  16 0x000000b3 0x000000b3 IMPORT FIELD    0 java.lang.System        imp.System.out
  26 0x0000011d 0x0000011d IMPORT METH     0 java.lang.StringBuilder imp.void <init>(String)
@@ -669,7 +669,7 @@ nth      paddr      vaddr bind   type  size lib                     name
 ---
    address        min        max name            super  
 --------------------------------------------------------
-0x00000000 0x00000464 0x00000d74 CaseTableSwitch Object
+0x00000000 0x00000464 0x00000cd1 CaseTableSwitch Object
 address index class flags name type 
 ------------------------------------
    address index class           flags name                         
@@ -700,21 +700,21 @@ nth      vaddr bind type  lib                     name
 0x0000000a 0x440 0x0000000a 0x440   0x0 -r-- class.constant_pool                                  
 0x0000044e 0x920 0x0000044e 0x920   0x0 -r-- class.methods                                        
 0x0000044e  0x3d 0x0000044e  0x3d   0x0 -r-- class.methods._init_.attr                            
-0x00000464  0x2f 0x00000464  0x2f   0x0 -r-x class.methods._init_.attr.0.code                     
+0x00000464   0x5 0x00000464   0x5   0x0 -r-x class.methods._init_.attr.0.code                     
 0x0000048b 0x13e 0x0000048b 0x13e   0x0 -r-- class.methods.a.attr                                 
-0x000004a1 0x130 0x000004a1 0x130   0x0 -r-x class.methods.a.attr.0.code                          
+0x000004a1  0xbc 0x000004a1  0xbc   0x0 -r-x class.methods.a.attr.0.code                          
 0x000005c9  0x44 0x000005c9  0x44   0x0 -r-- class.methods.a_1.attr                               
-0x000005df  0x36 0x000005df  0x36   0x0 -r-x class.methods.a_1.attr.0.code                        
+0x000005df   0x2 0x000005df   0x2   0x0 -r-x class.methods.a_1.attr.0.code                        
 0x0000060d  0x3a 0x0000060d  0x3a   0x0 -r-- class.methods.a_1.attr_0x60d                         
-0x00000623  0x2c 0x00000623  0x2c   0x0 -r-x class.methods.a_1.attr.0.code_0x623                  
+0x00000623   0x2 0x00000623   0x2   0x0 -r-x class.methods.a_1.attr.0.code_0x623                  
 0x00000647 0x1b9 0x00000647 0x1b9   0x0 -r-- class.methods.hopskip_line_switch.attr               
-0x0000065d 0x1ab 0x0000065d 0x1ab   0x0 -r-x class.methods.hopskip_line_switch.attr.0.code        
+0x0000065d 0x109 0x0000065d 0x109   0x0 -r-x class.methods.hopskip_line_switch.attr.0.code        
 0x00000800 0x1d4 0x00000800 0x1d4   0x0 -r-- class.methods.straight_line_switch.attr              
-0x00000816 0x1c6 0x00000816 0x1c6   0x0 -r-x class.methods.straight_line_switch.attr.0.code       
+0x00000816 0x11f 0x00000816 0x11f   0x0 -r-x class.methods.straight_line_switch.attr.0.code       
 0x000009d4 0x1cc 0x000009d4 0x1cc   0x0 -r-- class.methods.straight_line_switch_.attr             
-0x000009ea 0x1be 0x000009ea 0x1be   0x0 -r-x class.methods.straight_line_switch_.attr.0.code      
+0x000009ea 0x11b 0x000009ea 0x11b   0x0 -r-x class.methods.straight_line_switch_.attr.0.code      
 0x00000ba0 0x1ce 0x00000ba0 0x1ce   0x0 -r-- class.methods.main.attr                              
-0x00000bb6 0x1be 0x00000bb6 0x1be   0x0 -r-x class.methods.main.attr.0.code                       
+0x00000bb6 0x11b 0x00000bb6 0x11b   0x0 -r-x class.methods.main.attr.0.code                       
 0x00000d6e   0x8 0x00000d6e   0x8   0x0 -r-- class.attr                                           
 EOF
 RUN
@@ -769,13 +769,13 @@ EOF
 EXPECT=<<EOF
 nth      paddr      vaddr bind   type  size lib                 name                     
 -----------------------------------------------------------------------------------------
-  0 0x00000120 0x00000120 LOCAL  FUNC    17 Test                void main(String[])
+  0 0x00000120 0x00000120 LOCAL  FUNC     9 Test                void main(String[])
   7 0x0000003a 0x0000003a IMPORT FIELD    0 java.lang.System    imp.System.out
   8 0x0000003f 0x0000003f IMPORT METH     0 java.io.PrintStream imp.void println(String)
 ---
    address        min        max name super  
 ---------------------------------------------
-0x00000000 0x00000120 0x00000131 Test Object
+0x00000000 0x00000120 0x00000129 Test Object
 address index class flags name type 
 ------------------------------------
    address index class flags name                
@@ -792,7 +792,7 @@ nth      vaddr bind type  lib                 name
 0x0000000a 0x100 0x0000000a 0x100   0x0 -r-- class.constant_pool                 
 0x0000010e  0x21 0x0000010e  0x21   0x0 -r-- class.methods                       
 0x0000010e  0x21 0x0000010e  0x21   0x0 -r-- class.methods.main.attr             
-0x00000120  0x11 0x00000120  0x11   0x0 -r-x class.methods.main.attr.0.code      
+0x00000120   0x9 0x00000120   0x9   0x0 -r-x class.methods.main.attr.0.code      
 EOF
 RUN
 
@@ -812,27 +812,27 @@ EOF
 EXPECT=<<EOF
 nth      paddr      vaddr bind   type  size lib                                  name                                                                                                
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-  0 0x00001c87 0x00001c87 LOCAL  FUNC   113 org.radare2.installer.MainActivity   void <init>()
-  1 0x00001d06 0x00001d06 LOCAL  FUNC   494 org.radare2.installer.MainActivity   void onCreate(android.os.Bundle)
-  2 0x00001f02 0x00001f02 LOCAL  FUNC    74 org.radare2.installer.MainActivity   boolean onCreateOptionsMenu(android.view.Menu)
-  3 0x00001f5a 0x00001f5a LOCAL  FUNC   143 org.radare2.installer.MainActivity   boolean onOptionsItemSelected(android.view.MenuItem)
-  4 0x00001ff7 0x00001ff7 LOCAL  FUNC    71 org.radare2.installer.MainActivity   boolean checkForRadare()
-  5 0x0000204c 0x0000204c LOCAL  FUNC    90 org.radare2.installer.MainActivity   void output(String)
-  6 0x000020b4 0x000020b4 LOCAL  FUNC   392 org.radare2.installer.MainActivity   void unTarGz(String, String)
-  7 0x00002254 0x00002254 LOCAL  FUNC    79 org.radare2.installer.MainActivity   void resetButtons()
-  8 0x000022b1 0x000022b1 LOCAL  FUNC   807 org.radare2.installer.MainActivity   boolean download(String, String)
-  9 0x000025e6 0x000025e6 LOCAL  FUNC   300 org.radare2.installer.MainActivity   void onResume()
- 10 0x00002720 0x00002720 LOCAL  FUNC    47 org.radare2.installer.MainActivity   org.radare2.installer.Utils access$000(org.radare2.installer.MainActivity)
- 11 0x0000275d 0x0000275d LOCAL  FUNC    58 org.radare2.installer.MainActivity   void access$100(org.radare2.installer.MainActivity, String)
- 12 0x000027a5 0x000027a5 LOCAL  FUNC    47 org.radare2.installer.MainActivity   String access$200(org.radare2.installer.MainActivity)
- 13 0x000027e2 0x000027e2 LOCAL  FUNC    47 org.radare2.installer.MainActivity   boolean access$300(org.radare2.installer.MainActivity)
- 14 0x0000281f 0x0000281f LOCAL  FUNC    59 org.radare2.installer.MainActivity   android.widget.Button access$402(org.radare2.installer.MainActivity, android.widget.Button)
- 15 0x00002868 0x00002868 LOCAL  FUNC    47 org.radare2.installer.MainActivity   android.widget.Button access$400(org.radare2.installer.MainActivity)
- 16 0x000028a5 0x000028a5 LOCAL  FUNC    47 org.radare2.installer.MainActivity   android.widget.TextView access$500(org.radare2.installer.MainActivity)
- 17 0x000028e2 0x000028e2 LOCAL  FUNC    47 org.radare2.installer.MainActivity   Thread access$600(org.radare2.installer.MainActivity)
- 18 0x0000291f 0x0000291f LOCAL  FUNC    59 org.radare2.installer.MainActivity   Thread access$602(org.radare2.installer.MainActivity, Thread)
- 19 0x00002968 0x00002968 LOCAL  FUNC    47 org.radare2.installer.MainActivity   android.os.Handler access$700(org.radare2.installer.MainActivity)
- 20 0x000029a5 0x000029a5 LOCAL  FUNC    69 org.radare2.installer.MainActivity   boolean access$800(org.radare2.installer.MainActivity, String, String)
+  0 0x00001c87 0x00001c87 LOCAL  FUNC    51 org.radare2.installer.MainActivity   void <init>()
+  1 0x00001d06 0x00001d06 LOCAL  FUNC   240 org.radare2.installer.MainActivity   void onCreate(android.os.Bundle)
+  2 0x00001f02 0x00001f02 LOCAL  FUNC    18 org.radare2.installer.MainActivity   boolean onCreateOptionsMenu(android.view.Menu)
+  3 0x00001f5a 0x00001f5a LOCAL  FUNC    51 org.radare2.installer.MainActivity   boolean onOptionsItemSelected(android.view.MenuItem)
+  4 0x00001ff7 0x00001ff7 LOCAL  FUNC    15 org.radare2.installer.MainActivity   boolean checkForRadare()
+  5 0x0000204c 0x0000204c LOCAL  FUNC    20 org.radare2.installer.MainActivity   void output(String)
+  6 0x000020b4 0x000020b4 LOCAL  FUNC   161 org.radare2.installer.MainActivity   void unTarGz(String, String)
+  7 0x00002254 0x00002254 LOCAL  FUNC    19 org.radare2.installer.MainActivity   void resetButtons()
+  8 0x000022b1 0x000022b1 LOCAL  FUNC   340 org.radare2.installer.MainActivity   boolean download(String, String)
+  9 0x000025e6 0x000025e6 LOCAL  FUNC   118 org.radare2.installer.MainActivity   void onResume()
+ 10 0x00002720 0x00002720 LOCAL  FUNC     5 org.radare2.installer.MainActivity   org.radare2.installer.Utils access$000(org.radare2.installer.MainActivity)
+ 11 0x0000275d 0x0000275d LOCAL  FUNC     6 org.radare2.installer.MainActivity   void access$100(org.radare2.installer.MainActivity, String)
+ 12 0x000027a5 0x000027a5 LOCAL  FUNC     5 org.radare2.installer.MainActivity   String access$200(org.radare2.installer.MainActivity)
+ 13 0x000027e2 0x000027e2 LOCAL  FUNC     5 org.radare2.installer.MainActivity   boolean access$300(org.radare2.installer.MainActivity)
+ 14 0x0000281f 0x0000281f LOCAL  FUNC     7 org.radare2.installer.MainActivity   android.widget.Button access$402(org.radare2.installer.MainActivity, android.widget.Button)
+ 15 0x00002868 0x00002868 LOCAL  FUNC     5 org.radare2.installer.MainActivity   android.widget.Button access$400(org.radare2.installer.MainActivity)
+ 16 0x000028a5 0x000028a5 LOCAL  FUNC     5 org.radare2.installer.MainActivity   android.widget.TextView access$500(org.radare2.installer.MainActivity)
+ 17 0x000028e2 0x000028e2 LOCAL  FUNC     5 org.radare2.installer.MainActivity   Thread access$600(org.radare2.installer.MainActivity)
+ 18 0x0000291f 0x0000291f LOCAL  FUNC     7 org.radare2.installer.MainActivity   Thread access$602(org.radare2.installer.MainActivity, Thread)
+ 19 0x00002968 0x00002968 LOCAL  FUNC     5 org.radare2.installer.MainActivity   android.os.Handler access$700(org.radare2.installer.MainActivity)
+ 20 0x000029a5 0x000029a5 LOCAL  FUNC     7 org.radare2.installer.MainActivity   boolean access$800(org.radare2.installer.MainActivity, String, String)
   0 0x00001c1f 0x00001c1f LOCAL  OBJ      0 org.radare2.installer.MainActivity   org.radare2.installer.MainActivity.outputView
   1 0x00001c27 0x00001c27 LOCAL  OBJ      0 org.radare2.installer.MainActivity   org.radare2.installer.MainActivity.handler
   2 0x00001c2f 0x00001c2f LOCAL  OBJ      0 org.radare2.installer.MainActivity   org.radare2.installer.MainActivity.remoteRunButton
@@ -930,7 +930,7 @@ nth      paddr      vaddr bind   type  size lib                                 
 ---
    address        min        max name                               super                
 -----------------------------------------------------------------------------------------
-0x00000000 0x00001c87 0x000029ea org.radare2.installer.MainActivity android.app.Activity
+0x00000000 0x00001c87 0x000029ac org.radare2.installer.MainActivity android.app.Activity
    address index class                              flags name                   type                              
 -------------------------------------------------------------------------------------------------------------------
 0x00001c1f     0 org.radare2.installer.MainActivity P     outputView             android.widget.TextView
@@ -1070,47 +1070,47 @@ nth      vaddr bind type  lib                                  name
 0x00001c1f   0x52 0x00001c1f   0x52   0x0 -r-- class.fields                                         
 0x00001c71  0xd73 0x00001c71  0xd73   0x0 -r-- class.methods                                        
 0x00001c71   0x7f 0x00001c71   0x7f   0x0 -r-- class.methods._init_.attr                            
-0x00001c87   0x71 0x00001c87   0x71   0x0 -r-x class.methods._init_.attr.0.code                     
+0x00001c87   0x33 0x00001c87   0x33   0x0 -r-x class.methods._init_.attr.0.code                     
 0x00001cf0  0x1fc 0x00001cf0  0x1fc   0x0 -r-- class.methods.onCreate.attr                          
-0x00001d06  0x1ee 0x00001d06  0x1ee   0x0 -r-x class.methods.onCreate.attr.0.code                   
+0x00001d06   0xf0 0x00001d06   0xf0   0x0 -r-x class.methods.onCreate.attr.0.code                   
 0x00001eec   0x58 0x00001eec   0x58   0x0 -r-- class.methods.onCreateOptionsMenu.attr               
-0x00001f02   0x4a 0x00001f02   0x4a   0x0 -r-x class.methods.onCreateOptionsMenu.attr.0.code        
+0x00001f02   0x12 0x00001f02   0x12   0x0 -r-x class.methods.onCreateOptionsMenu.attr.0.code        
 0x00001f44   0x9d 0x00001f44   0x9d   0x0 -r-- class.methods.onOptionsItemSelected.attr             
-0x00001f5a   0x8f 0x00001f5a   0x8f   0x0 -r-x class.methods.onOptionsItemSelected.attr.0.code      
+0x00001f5a   0x33 0x00001f5a   0x33   0x0 -r-x class.methods.onOptionsItemSelected.attr.0.code      
 0x00001fe1   0x55 0x00001fe1   0x55   0x0 -r-- class.methods.checkForRadare.attr                    
-0x00001ff7   0x47 0x00001ff7   0x47   0x0 -r-x class.methods.checkForRadare.attr.0.code             
+0x00001ff7    0xf 0x00001ff7    0xf   0x0 -r-x class.methods.checkForRadare.attr.0.code             
 0x00002036   0x68 0x00002036   0x68   0x0 -r-- class.methods.output.attr                            
-0x0000204c   0x5a 0x0000204c   0x5a   0x0 -r-x class.methods.output.attr.0.code                     
+0x0000204c   0x14 0x0000204c   0x14   0x0 -r-x class.methods.output.attr.0.code                     
 0x0000209e  0x1a0 0x0000209e  0x1a0   0x0 -r-- class.methods.unTarGz.attr                           
-0x000020b4  0x188 0x000020b4  0x188   0x0 -r-x class.methods.unTarGz.attr.0.code                    
+0x000020b4   0xa1 0x000020b4   0xa1   0x0 -r-x class.methods.unTarGz.attr.0.code                    
 0x0000223e   0x5d 0x0000223e   0x5d   0x0 -r-- class.methods.resetButtons.attr                      
-0x00002254   0x4f 0x00002254   0x4f   0x0 -r-x class.methods.resetButtons.attr.0.code               
+0x00002254   0x13 0x00002254   0x13   0x0 -r-x class.methods.resetButtons.attr.0.code               
 0x0000229b  0x335 0x0000229b  0x335   0x0 -r-- class.methods.download.attr                          
-0x000022b1  0x327 0x000022b1  0x327   0x0 -r-x class.methods.download.attr.0.code                   
+0x000022b1  0x154 0x000022b1  0x154   0x0 -r-x class.methods.download.attr.0.code                   
 0x000025d0  0x13a 0x000025d0  0x13a   0x0 -r-- class.methods.onResume.attr                          
-0x000025e6  0x12c 0x000025e6  0x12c   0x0 -r-x class.methods.onResume.attr.0.code                   
+0x000025e6   0x76 0x000025e6   0x76   0x0 -r-x class.methods.onResume.attr.0.code                   
 0x0000270a   0x3d 0x0000270a   0x3d   0x0 -r-- class.methods.access_000.attr                        
-0x00002720   0x2f 0x00002720   0x2f   0x0 -r-x class.methods.access_000.attr.0.code                 
+0x00002720    0x5 0x00002720    0x5   0x0 -r-x class.methods.access_000.attr.0.code                 
 0x00002747   0x48 0x00002747   0x48   0x0 -r-- class.methods.access_100.attr                        
-0x0000275d   0x3a 0x0000275d   0x3a   0x0 -r-x class.methods.access_100.attr.0.code                 
+0x0000275d    0x6 0x0000275d    0x6   0x0 -r-x class.methods.access_100.attr.0.code                 
 0x0000278f   0x3d 0x0000278f   0x3d   0x0 -r-- class.methods.access_200.attr                        
-0x000027a5   0x2f 0x000027a5   0x2f   0x0 -r-x class.methods.access_200.attr.0.code                 
+0x000027a5    0x5 0x000027a5    0x5   0x0 -r-x class.methods.access_200.attr.0.code                 
 0x000027cc   0x3d 0x000027cc   0x3d   0x0 -r-- class.methods.access_300.attr                        
-0x000027e2   0x2f 0x000027e2   0x2f   0x0 -r-x class.methods.access_300.attr.0.code                 
+0x000027e2    0x5 0x000027e2    0x5   0x0 -r-x class.methods.access_300.attr.0.code                 
 0x00002809   0x49 0x00002809   0x49   0x0 -r-- class.methods.access_402.attr                        
-0x0000281f   0x3b 0x0000281f   0x3b   0x0 -r-x class.methods.access_402.attr.0.code                 
+0x0000281f    0x7 0x0000281f    0x7   0x0 -r-x class.methods.access_402.attr.0.code                 
 0x00002852   0x3d 0x00002852   0x3d   0x0 -r-- class.methods.access_400.attr                        
-0x00002868   0x2f 0x00002868   0x2f   0x0 -r-x class.methods.access_400.attr.0.code                 
+0x00002868    0x5 0x00002868    0x5   0x0 -r-x class.methods.access_400.attr.0.code                 
 0x0000288f   0x3d 0x0000288f   0x3d   0x0 -r-- class.methods.access_500.attr                        
-0x000028a5   0x2f 0x000028a5   0x2f   0x0 -r-x class.methods.access_500.attr.0.code                 
+0x000028a5    0x5 0x000028a5    0x5   0x0 -r-x class.methods.access_500.attr.0.code                 
 0x000028cc   0x3d 0x000028cc   0x3d   0x0 -r-- class.methods.access_600.attr                        
-0x000028e2   0x2f 0x000028e2   0x2f   0x0 -r-x class.methods.access_600.attr.0.code                 
+0x000028e2    0x5 0x000028e2    0x5   0x0 -r-x class.methods.access_600.attr.0.code                 
 0x00002909   0x49 0x00002909   0x49   0x0 -r-- class.methods.access_602.attr                        
-0x0000291f   0x3b 0x0000291f   0x3b   0x0 -r-x class.methods.access_602.attr.0.code                 
+0x0000291f    0x7 0x0000291f    0x7   0x0 -r-x class.methods.access_602.attr.0.code                 
 0x00002952   0x3d 0x00002952   0x3d   0x0 -r-- class.methods.access_700.attr                        
-0x00002968   0x2f 0x00002968   0x2f   0x0 -r-x class.methods.access_700.attr.0.code                 
+0x00002968    0x5 0x00002968    0x5   0x0 -r-x class.methods.access_700.attr.0.code                 
 0x0000298f   0x55 0x0000298f   0x55   0x0 -r-- class.methods.access_800.attr                        
-0x000029a5   0x45 0x000029a5   0x45   0x0 -r-x class.methods.access_800.attr.0.code                 
+0x000029a5    0x7 0x000029a5    0x7   0x0 -r-x class.methods.access_800.attr.0.code                 
 0x000029e4   0x50 0x000029e4   0x50   0x0 -r-- class.attr                                           
 EOF
 RUN
