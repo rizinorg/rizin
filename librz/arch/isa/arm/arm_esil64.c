@@ -1153,10 +1153,10 @@ RZ_IPI int rz_arm_cs_analysis_op_64_esil(RzAnalysis *a, RzAnalysisOp *op, ut64 a
 			// Everything else
 		} else {
 			rz_strbuf_setf(&op->esil,
-				"%s,%s,%" PFMT64d ",%c,=[%d],"
-				"%s,%s,%" PFMT64d ",%c,%d,+,=[%d]",
-				REG64(0), MEMBASE64(2), abs, sign, size,
-				REG64(1), MEMBASE64(2), abs, sign, size, size);
+				"%s,%" PFMT64d ",%s,%c,=[%d],"
+				"%s,%d,%" PFMT64d ",%s,%c,+,=[%d]",
+				REG64(0), abs, MEMBASE64(2), sign, size,
+				REG64(1), size, abs, MEMBASE64(2), sign, size);
 		}
 	} break;
 	case ARM64_INS_LDP: // ldp x29, x30, [sp], 0x10

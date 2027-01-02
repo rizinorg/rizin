@@ -144,10 +144,56 @@ static bool test_analysis_arm_thumb1_case_uqi_no_wrap(void) {
 	mu_end;
 }
 
+static bool test_analysis_fcn_arm64_stack_stores(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new failed");
+	mu_assert_true(rz_core_file_open_load(core, "bins/elf/emulateme.arm64", 0, RZ_PERM_R, false),
+		"open bins/elf/emulateme.arm64");
+
+	RzFlagItem *main_flag = rz_flag_get(core->flags, "sym.main");
+	mu_assert_notnull(main_flag, "sym.main flag");
+	mu_assert_true(rz_core_analysis_function_add(core, NULL, main_flag->offset, false),
+		"analyze sym.main");
+
+	RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, main_flag->offset);
+	mu_assert_notnull(fcn, "sym.main function");
+
+	// sym.main:
+	//   0x918: stp fp, lr, [sp, -0x30]!
+	//   0x920: str w0, [sp, 0x1c] -> stack - 0x14 (4-byte write)
+	//   0x924: str x1, [sp, 0x10] -> stack - 0x20 (8-byte write)
+	//   0x928: ldr w0, [sp, 0x1c] -> stack - 0x14 (read)
+	//   0x95c: str x0, [sp, 0x28] -> stack - 0x8  (8-byte write)
+	RzAnalysisVar *v14 = rz_analysis_function_get_stack_var_at(fcn, -0x14);
+	mu_assert_notnull(v14, "var at stack - 0x14");
+	RzAnalysisVarAccess *acc = rz_analysis_var_get_access_at(v14, main_flag->offset + 0x8);
+	mu_assert_notnull(acc, "write access from str w0, [sp, 0x1c]");
+	mu_assert_eq(acc->type, RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE, "str w0 access is write");
+	acc = rz_analysis_var_get_access_at(v14, main_flag->offset + 0x10);
+	mu_assert_notnull(acc, "read access from ldr w0, [sp, 0x1c]");
+	mu_assert_eq(acc->type, RZ_ANALYSIS_VAR_ACCESS_TYPE_READ, "ldr w0 access is read");
+
+	RzAnalysisVar *v20 = rz_analysis_function_get_stack_var_at(fcn, -0x20);
+	mu_assert_notnull(v20, "var at stack - 0x20");
+	acc = rz_analysis_var_get_access_at(v20, main_flag->offset + 0xc);
+	mu_assert_notnull(acc, "write access from str x1, [sp, 0x10]");
+	mu_assert_eq(acc->type, RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE, "str x1 access is write");
+
+	RzAnalysisVar *v8 = rz_analysis_function_get_stack_var_at(fcn, -0x8);
+	mu_assert_notnull(v8, "var at stack - 0x8");
+	acc = rz_analysis_var_get_access_at(v8, main_flag->offset + 0x44);
+	mu_assert_notnull(acc, "write access from str x0, [sp, 0x28]");
+	mu_assert_eq(acc->type, RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE, "str x0 access is write");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_analysis_fcn_large);
 	mu_run_test(test_analysis_xrefs_comment);
 	mu_run_test(test_analysis_arm_thumb1_case_uqi_no_wrap);
+	mu_run_test(test_analysis_fcn_arm64_stack_stores);
 	return tests_passed != tests_run;
 }
 
