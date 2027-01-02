@@ -218,9 +218,10 @@ typedef struct rz_cmd_desc_detail_t {
 typedef RZ_OWN RzCmdDescDetail *(*RzCmdDescDetailCb)(RzCore *core, int argc, const char **argv);
 
 /**
- * Callback used to dynamically generate the choices of an argument with type \p RZ_CMD_ARG_TYPE_CHOICES
+ * Callback used to dynamically generate the choices of an argument with type \p RZ_CMD_ARG_TYPE_CHOICES.
+ * It returns a NULL-terminated array of strings owned by the caller, or NULL when the values cannot be listed.
  */
-typedef RZ_OWN char **(*RzCmdArgChoiceCb)(RzCore *core);
+typedef RZ_OWN RZ_NULLABLE char **(*RzCmdArgChoiceCb)(RzCore *core);
 
 /**
  * A description of an argument of a RzCmdDesc.

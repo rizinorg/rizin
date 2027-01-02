@@ -17,6 +17,7 @@ on:
     - 'subprojects/doxygen-awesome-css.wrap'
     - '.github/workflows/doxygen.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: *doc_paths
 
 # Automatically cancel any previous workflow on new push.
@@ -29,6 +30,7 @@ jobs:
     # Pinned on purpose: --warnings-as-errors is only meaningful against a known
     # Doxygen version, since newer releases keep tightening their diagnostics.
     runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     steps:
     - name: Checkout repository
       uses: actions/checkout@v7

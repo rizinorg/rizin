@@ -104,10 +104,33 @@ static void strbuf_append_sign_hex(RzStrBuf *sb, st64 x) {
 	rz_strbuf_appendf(sb, " %c 0x%" PFMT64x, sign, RZ_ABS(x));
 }
 
-static bool storage_is_loclist(RZ_NULLABLE const RzAnalysisVar *var) {
-	return var && var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF &&
-		var->origin.dw_var && var->origin.dw_var->location &&
-		var->origin.dw_var->location->kind == RzBinDwarfLocationKind_LOCLIST;
+/**
+ * \brief Look up the DWARF variable description for \p var in \p analysis.
+ * \param analysis The RzAnalysis instance containing debug info.
+ * \param var The variable whose DWARF description to resolve.
+ * \return Borrowed pointer to the RzAnalysisDwarfVariable, or NULL if \p var
+ * 		   does not have DWARF origin or is not present in the current debug info.
+ */
+RZ_API RZ_NULLABLE RZ_BORROW RzAnalysisDwarfVariable *rz_analysis_var_get_dwarf(
+	RZ_NONNULL const RzAnalysis *analysis,
+	RZ_NONNULL const RzAnalysisVar *var) {
+	rz_return_val_if_fail(analysis && var, NULL);
+	if (var->origin.kind != RZ_ANALYSIS_VAR_ORIGIN_DWARF ||
+		var->origin.dw_var_off == UT64_MAX ||
+		!analysis->debug_info ||
+		!analysis->debug_info->variable_by_offset) {
+		return NULL;
+	}
+	return ht_up_find(analysis->debug_info->variable_by_offset, var->origin.dw_var_off, NULL);
+}
+
+static bool storage_is_loclist(RZ_NONNULL const RzAnalysis *a, RZ_NULLABLE const RzAnalysisVar *var) {
+	if (!var) {
+		return false;
+	}
+	RzAnalysisDwarfVariable *dw_var = rz_analysis_var_get_dwarf(a, var);
+	return dw_var && dw_var->location &&
+		dw_var->location->kind == RzBinDwarfLocationKind_LOCLIST;
 }
 
 RZ_API void rz_analysis_var_storage_dump(
@@ -132,7 +155,7 @@ RZ_API void rz_analysis_var_storage_dump(
 	}
 	case RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING:
 		/// Omit storage information
-		if (storage_is_loclist(var)) {
+		if (storage_is_loclist(a, var)) {
 			rz_strbuf_append(sb, "LOCLIST");
 		} else {
 			rz_strbuf_append(sb, "...");
@@ -192,11 +215,7 @@ RZ_API void rz_analysis_var_storage_dump_pj(
 			composite_dump_pj(pj, var, storage->composite);
 			break;
 		case RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING:
-			if (var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF) {
-				pj_n(pj, var->origin.dw_var->offset);
-			} else {
-				rz_warn_if_reached();
-			}
+			pj_n(pj, storage->dw_var_off);
 			break;
 		default:
 			rz_warn_if_reached();
@@ -858,8 +877,13 @@ RZ_API RZ_NULLABLE char *rz_analysis_function_var_expr_for_reg_access_at(RzAnaly
 	}
 }
 
+/**
+ * \brief Check if \p name can be used as a variable name.
+ * \param name Name to check, it can have non-ASCII characters.
+ * \return false if the name is empty or starts with a digit or one of ".", ",", " ", "=", "/", true otherwise.
+ */
 RZ_API bool rz_analysis_var_check_name(const char *name) {
-	return !isdigit(*name) && strcspn(name, "., =/");
+	return !IS_DIGIT(*name) && strcspn(name, "., =/");
 }
 
 RZ_API bool rz_analysis_var_rename(RzAnalysisVar *var, const char *new_name, bool verbose) {
@@ -1083,6 +1107,20 @@ RZ_API char *rz_analysis_var_get_constraints_readable(RZ_NONNULL RzAnalysisVar *
 static bool stack_offset_is_arg(RzAnalysisFunction *fcn, st64 stack_off) {
 	RzStackAddr shadow = fcn->cc ? rz_analysis_cc_shadow_store(fcn->analysis, fcn->cc) : 0;
 	return stack_off >= shadow;
+}
+
+/**
+ * \brief Gives the name rizin gives to a stack variable, i.e. var_10h and arg_8h
+ * \param fcn The function of the variable
+ * \param stack_off The offset of the variable from the stack pointer at the entry of \p fcn
+ * \return The name, or NULL on failure
+ */
+RZ_IPI RZ_OWN char *rz_analysis_stack_var_autoname(RZ_NONNULL RzAnalysisFunction *fcn, RzStackAddr stack_off) {
+	rz_return_val_if_fail(fcn, NULL);
+	const char *pfx = stack_offset_is_arg(fcn, stack_off) ? ARGPREFIX : VARPREFIX;
+	// not RZ_ABS(): -ST64_MIN overflows
+	const ut64 abs_off = stack_off < 0 ? -(ut64)stack_off : (ut64)stack_off;
+	return rz_str_newf("%s_%" PFMT64x "h", pfx, abs_off);
 }
 
 static bool reg_is_fcn_arg(RzAnalysisFunction *fcn, const char *regname) {
@@ -1320,7 +1358,6 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 	int rw = (op->direction == RZ_ANALYSIS_OP_DIR_WRITE) ? RZ_ANALYSIS_VAR_ACCESS_TYPE_WRITE : RZ_ANALYSIS_VAR_ACCESS_TYPE_READ;
 	if (*sign == '+') {
 		const bool isarg = stack_offset_is_arg(fcn, stack_off);
-		const char *pfx = isarg ? ARGPREFIX : VARPREFIX;
 		RzAnalysisVar *var = rz_analysis_function_get_stack_var_at(fcn, stack_off);
 		if (var) {
 			rz_analysis_var_set_access(var, reg, op->addr, rw, addend);
@@ -1344,7 +1381,8 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 					to = rz_type_func_args_count(analysis->typedb, fname);
 				}
 				const int bytes = (fcn->bits ? fcn->bits : analysis->bits) / 8;
-				if (!strcmp(analysis->cur->arch, "x86")) {
+				if (!strcmp(analysis->cur->arch, "x86") ||
+					!strcmp(analysis->cur->arch, "m68k")) {
 					sum_sz += bytes; // move past the return address
 				}
 				for (i = from; stack_rev ? i >= to : i < to; stack_rev ? i-- : i++) {
@@ -1365,7 +1403,7 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 			}
 		}
 		if (!varname) {
-			varname = rz_str_newf("%s_%" PFMT64x "h", pfx, RZ_ABS(stack_off));
+			varname = rz_analysis_stack_var_autoname(fcn, stack_off);
 		}
 		if (varname) {
 			RzAnalysisVarStorage stor;
@@ -1384,7 +1422,7 @@ static void extract_stack_var(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzA
 			rz_analysis_var_set_access(var, reg, op->addr, rw, addend);
 			goto beach;
 		}
-		char *varname = rz_str_newf("%s_%" PFMT64x "h", VARPREFIX, RZ_ABS(stor.stack_off));
+		char *varname = rz_analysis_stack_var_autoname(fcn, stor.stack_off);
 		if (varname) {
 			RzAnalysisVar *var = rz_analysis_function_set_var(fcn, &stor, NULL, size, varname);
 			if (var) {
@@ -1432,12 +1470,40 @@ static inline bool arch_destroys_dst(const char *arch) {
 	return rz_str_startswith(arch, "arm") ||
 		rz_str_startswith(arch, "mips") ||
 		rz_str_startswith(arch, "ppc") ||
-		rz_str_startswith(arch, "riscv");
+		rz_str_startswith(arch, "riscv") ||
+		rz_str_startswith(arch, "xtensa");
+}
+
+/**
+ * \brief Tells if the operation clears a register (i.e. xor eax, eax or sub r2, r2).
+ *
+ * x ^ x and x - x are 0 for any x, so the register is only written.
+ *
+ * \param analysis The current RzAnalysis.
+ * \param op The operation, a xor or a sub.
+ * \param opsreg The register of the first source, or NULL.
+ * \param opdreg The register of the destination, or NULL.
+ *
+ * \return true when the result is always 0.
+ */
+static bool is_zero_idiom(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzAnalysisOp *op, RZ_NULLABLE const char *opsreg, RZ_NULLABLE const char *opdreg) {
+	RzAnalysisValue *src = op->src[0];
+	RzAnalysisValue *other = op->src[1];
+	if (!src || !op->dst || src->memref || op->dst->memref) {
+		return false;
+	}
+	// some plugins allocate the operands which the instruction does not have
+	bool has_other = other && (other->type != RZ_ANALYSIS_VAL_UNK || other->reg || other->imm || other->memref);
+	if (has_other) {
+		// three operands: d = s ^ s
+		return other->reg && !other->memref && STR_EQUAL(opsreg, get_regname(analysis, other));
+	}
+	// two operands: d = d ^ d
+	return STR_EQUAL(opsreg, opdreg);
 }
 
 static bool is_used_like_arg(const char *regname, const char *opsreg, const char *opdreg, RzAnalysisOp *op, RzAnalysis *analysis) {
 	RzAnalysisValue *dst = op->dst;
-	RzAnalysisValue *src = op->src[0];
 	switch (op->type) {
 	case RZ_ANALYSIS_OP_TYPE_POP:
 		return false;
@@ -1460,8 +1526,9 @@ static bool is_used_like_arg(const char *regname, const char *opsreg, const char
 			return false;
 		}
 		return false;
+	case RZ_ANALYSIS_OP_TYPE_SUB:
 	case RZ_ANALYSIS_OP_TYPE_XOR:
-		if (STR_EQUAL(opsreg, opdreg) && !src->memref && !dst->memref) {
+		if (is_zero_idiom(analysis, op, opsreg, opdreg)) {
 			return false;
 		}
 		// fallthrough
@@ -1733,7 +1800,7 @@ static int regvar_comparator(const RzAnalysisVar *a, const RzAnalysisVar *b) {
 
 static int var_comparator(const RzAnalysisVar *a, const RzAnalysisVar *b, void *user) {
 	if (a->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF && b->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF) {
-		return (int)a->origin.dw_var->offset - b->origin.dw_var->offset;
+		return (a->origin.dw_var_off > b->origin.dw_var_off) - (a->origin.dw_var_off < b->origin.dw_var_off);
 	}
 	if (a->origin.kind != b->origin.kind) {
 		return (int)a->origin.kind - b->origin.kind;
@@ -1822,7 +1889,7 @@ static void sig_append_location(SigLocationCtx *ctx, RzStrBuf *sb, const char *n
 		return;
 	}
 	// "..." reads as variadic arguments in a signature, and says nothing anyway
-	if (var->storage.type != RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING || storage_is_loclist(var)) {
+	if (var->storage.type != RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING || storage_is_loclist(ctx->analysis, var)) {
 		rz_strbuf_append(sb, " @ ");
 		rz_analysis_var_storage_dump(ctx->analysis, sb, var, &var->storage);
 	}

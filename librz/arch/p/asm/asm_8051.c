@@ -25,8 +25,22 @@ static int _8051_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int le
 	return dlen;
 }
 
-static int _8051_assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
-	return assemble_8051(op, a->pc, buf);
+/**
+ * \brief Assembles one instruction.
+ *
+ * \param a     The RzAsm in use
+ * \param op    The output op (op->buf and op->size are set on success)
+ * \param buf   The instruction
+ * \param error Set to the failure reason, when not NULL
+ * \return The assemble status.
+ */
+static RzAsmAssembleStatus _8051_assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error) {
+	int len = assemble_8051(op, a->pc, buf);
+	if (len < 1) {
+		return RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION;
+	}
+	op->size = len;
+	return RZ_ASM_ASSEMBLE_OK;
 }
 
 RzAsmPlugin rz_asm_plugin_8051 = {

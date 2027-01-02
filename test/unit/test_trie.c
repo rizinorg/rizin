@@ -287,9 +287,61 @@ bool test_trie_bitvector() {
 	mu_end;
 }
 
+typedef struct {
+	size_t pre;
+	size_t post;
+	size_t depth;
+	size_t max_depth;
+} DeepCtx;
+
+static void deep_pre(RzTrieNode *n, void *user) {
+	DeepCtx *ctx = user;
+	ctx->pre++;
+	ctx->depth++;
+	ctx->max_depth = RZ_MAX(ctx->max_depth, ctx->depth);
+}
+
+static void deep_post(RzTrieNode *n, void *user) {
+	DeepCtx *ctx = user;
+	ctx->post++;
+	ctx->depth--;
+}
+
+/**
+ * The traversal and the destruction must not recurse per level,
+ * otherwise very deep tries (e.g. parsed from a file) overflow the stack.
+ */
+bool test_trie_deep(void) {
+	const size_t depth = 1000000;
+	char *key = malloc(depth + 1);
+	mu_assert_notnull(key, "key allocation");
+	memset(key, 'a', depth);
+	key[depth] = '\0';
+
+	RzTrie *t = rz_trie_new(char_match, char_init, free_char_data);
+	mu_assert_notnull(rz_trie_insert(t, key, depth, NULL, NULL), "insert of a very deep key");
+	mu_assert_true(rz_trie_contains(t, key, depth), "the very deep key must be found");
+
+	DeepCtx ctx = { 0 };
+	rz_trie_dfs(t->root, deep_pre, NULL, deep_post, &ctx);
+	mu_assert_eq(ctx.pre, depth + 1, "pre-order callback for each node and the root");
+	mu_assert_eq(ctx.post, depth + 1, "post-order callback for each node and the root");
+	mu_assert_eq(ctx.max_depth, depth + 1, "the nodes are visited in depth-first order");
+	mu_assert_eq(ctx.depth, 0, "every pre-order callback is matched by a post-order one");
+	mu_assert_eq(rz_trie_size(t), 1, "one key");
+
+	rz_trie_clear(t);
+	mu_assert_eq(rz_trie_size(t), 0, "no key after clear");
+	mu_assert_notnull(rz_trie_insert(t, key, depth, NULL, NULL), "insert of a very deep key after clear");
+	rz_trie_free(t);
+	free(key);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(main_test_trie_string);
 	mu_run_test(test_trie_bitvector);
+	mu_run_test(test_trie_deep);
 	return tests_passed != tests_run;
 }
 

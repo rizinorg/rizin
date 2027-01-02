@@ -63,9 +63,64 @@ INST_HANDLER(RETURN) {
 	e("0xff,stkptr,==,$z,?{,0x1f,stkptr,=,},");
 }
 
+/**
+ * \brief Recover statically the page of a CALL or GOTO.
+ *
+ * k gives only the low bits of the target, the page comes from STATUS<6:5>
+ * (baseline: PC<10:9>) or PCLATH<6:3> (midrange: PC<14:11>), which the compilers
+ * set right before the jump with BCF/BSF, or with MOVLP on the enhanced midrange.
+ * The instructions closer to the jump take precedence, the page bits that none
+ * of them sets are taken as zero.
+ * \param analysis The analysis, to read the instructions before the jump
+ * \param addr The address of the jump
+ * \return The byte offset of the page, 0 if no instruction before the jump selects it
+ */
+static ut64 page_offset(RZ_NONNULL RzAnalysis *analysis, ut64 addr) {
+	if (!analysis->iob.nread_at) {
+		return 0;
+	}
+	const bool baseline = is_pic_baseline(rz_analysis_get_cpu(analysis));
+	const ut8 page_reg = baseline ? 0x03 : 0x0a; // STATUS : PCLATH
+	const ut8 page_low_bit = baseline ? 5 : 3;
+	const ut8 page_bits = baseline ? 2 : 4;
+	const ut8 pc_low_bit = baseline ? 9 : 11;
+	ut8 page = 0;
+	ut8 known = 0;
+	for (ut64 at = addr; at >= 2 && at + 4 > addr; at -= 2) {
+		ut8 buf[2];
+		if (analysis->iob.nread_at(analysis->iob.io, at - 2, buf, sizeof(buf)) != sizeof(buf)) {
+			break;
+		}
+		const ut16 instr = rz_read_le16(buf);
+		if (!baseline && (instr & 0x3f80) == 0x3180) {
+			// movlp k: PCLATH = k
+			const ut8 k_page = (instr & 0x7f) >> page_low_bit;
+			page |= k_page & ~known;
+			known = (1 << page_bits) - 1;
+			break;
+		}
+		// bcf/bsf f, b
+		const ut16 bcf = baseline ? 0x400 : 0x1000;
+		const ut16 bsf = baseline ? 0x500 : 0x1400;
+		const ut16 op_mask = baseline ? 0xf00 : 0x3c00;
+		const ut8 b = baseline ? (instr >> 5) & 7 : (instr >> 7) & 7;
+		const ut8 f = baseline ? instr & 0x1f : instr & 0x7f;
+		const ut16 opcode = instr & op_mask;
+		if ((opcode != bcf && opcode != bsf) || f != page_reg || b < page_low_bit || b >= page_low_bit + page_bits) {
+			break;
+		}
+		const ut8 bit = 1 << (b - page_low_bit);
+		if (!(known & bit)) {
+			known |= bit;
+			page |= opcode == bsf ? bit : 0;
+		}
+	}
+	return known ? (ut64)page << (pc_low_bit + 1) : 0;
+}
+
 INST_HANDLER(CALL) {
 	op->type = RZ_ANALYSIS_OP_TYPE_CALL;
-	op->jump = 2 * args->k; // TODO: perhaps try to guess pclath statically and append here
+	op->jump = page_offset(analysis, addr) + 2 * args->k;
 	ef("8,pclath,0x78,&,<<,0x%x,+,2,*,pc,=,", args->k);
 	e("0x1f,stkptr,==,$z,?{,0xff,stkptr,=,},");
 	e("0x0f,stkptr,==,$z,?{,0xff,stkptr,=,},");
@@ -75,7 +130,7 @@ INST_HANDLER(CALL) {
 
 INST_HANDLER(GOTO) {
 	op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-	op->jump = 2 * args->k; // TODO: perhaps try to guess pclath statically and append here
+	op->jump = page_offset(analysis, addr) + 2 * args->k;
 	ef("8,pclath,0x78,&,<<,0x%x,+,2,*,pc,=,", args->k);
 }
 

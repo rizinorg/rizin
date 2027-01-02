@@ -5,21 +5,27 @@
 
 #include "pe.h"
 
-// This function try to detect anomalies within section
-// we check if there is a section mapped at entrypoint, otherwise add it up
-void PE_(rz_bin_pe_check_sections)(RzBinPEObj *bin, struct rz_bin_pe_section_t **sects) {
+/**
+ * \brief Fixes the sections so that one maps the entry point
+ * \param bin The PE object, with its sections and its entry point
+ *
+ * When the .text section does not contain the entry point, it becomes a "blob" section
+ * that does; without a .text section, the section that contains the entry point is used,
+ * or a new "blob" section is added.
+ */
+RZ_IPI void PE_(bin_pe_check_sections)(RZ_NONNULL PeObj *bin) {
+	rz_return_if_fail(bin);
 	int i = 0;
-	struct rz_bin_pe_section_t *sections = *sects;
+	struct pe_section_t *sections = bin->sections;
 	ut64 addr_beg, addr_end, new_section_size, new_perm, base_addr;
-	struct rz_bin_pe_addr_t *entry = PE_(rz_bin_pe_get_entrypoint)(bin);
-
-	if (!entry) {
+	const struct pe_addr_t *entry = bin->entrypoint;
+	if (!entry || !sections) {
 		return;
 	}
 	new_section_size = bin->size;
 	new_section_size -= entry->paddr > bin->size ? 0 : entry->paddr;
 	new_perm = (PE_IMAGE_SCN_MEM_READ | PE_IMAGE_SCN_MEM_WRITE | PE_IMAGE_SCN_MEM_EXECUTE);
-	base_addr = PE_(rz_bin_pe_get_image_base)(bin);
+	base_addr = PE_(bin_pe_get_image_base)(bin);
 
 	for (i = 0; !sections[i].last; i++) {
 		// strcmp against .text doesn't work in somes cases
@@ -68,7 +74,7 @@ void PE_(rz_bin_pe_check_sections)(RzBinPEObj *bin, struct rz_bin_pe_section_t *
 				sections[i].size = sections[i].vsize = new_section_size;
 				sections[i].perm = new_perm;
 			}
-			goto out_function;
+			return;
 		}
 	}
 	// if we arrive til here means there is no text section find one that is holding the code
@@ -87,13 +93,13 @@ void PE_(rz_bin_pe_check_sections)(RzBinPEObj *bin, struct rz_bin_pe_section_t *
 			if (entry->vaddr < addr_beg || entry->vaddr > addr_end) {
 				sections[i].vaddr = entry->vaddr - base_addr;
 			}
-			goto out_function;
+			return;
 		}
 	}
 	// we need to create another section in order to load the entrypoint
-	void *ss = realloc(sections, (bin->num_sections + 2) * sizeof(struct rz_bin_pe_section_t));
+	void *ss = realloc(sections, (bin->num_sections + 2) * sizeof(struct pe_section_t));
 	if (!ss) {
-		goto out_function;
+		return;
 	}
 	bin->sections = sections = ss;
 	i = bin->num_sections;
@@ -104,10 +110,6 @@ void PE_(rz_bin_pe_check_sections)(RzBinPEObj *bin, struct rz_bin_pe_section_t *
 	sections[i].size = sections[i].vsize = new_section_size;
 	sections[i].perm = new_perm;
 	sections[i + 1].last = 1;
-	*sects = sections;
-out_function:
-	free(entry);
-	return;
 }
 
 #define ADD_FLAG_MASK(x, m) \
@@ -175,41 +177,50 @@ RzList /*<char *>*/ *PE_(section_flag_to_rzlist)(ut64 flag) {
 #undef ADD_FLAG_MASK
 #undef ADD_FLAG
 
-bool PE_(read_image_section_header)(RzBuffer *b, ut64 addr, PE_(image_section_header) * section_header) {
-	ut8 buf[sizeof(PE_(image_section_header))];
-	if (rz_buf_read_at(b, addr, buf, sizeof(buf)) != sizeof(buf)) {
-		return false;
-	}
-	memcpy(section_header->Name, buf, PE_IMAGE_SIZEOF_SHORT_NAME);
-	PE_READ_STRUCT_FIELD(section_header, PE_(image_section_header), Misc.PhysicalAddress, 32);
-	PE_READ_STRUCT_FIELD(section_header, PE_(image_section_header), VirtualAddress, 32);
-	PE_READ_STRUCT_FIELD(section_header, PE_(image_section_header), SizeOfRawData, 32);
-	PE_READ_STRUCT_FIELD(section_header, PE_(image_section_header), PointerToRawData, 32);
-	PE_READ_STRUCT_FIELD(section_header, PE_(image_section_header), PointerToRelocations, 32);
-	PE_READ_STRUCT_FIELD(section_header, PE_(image_section_header), PointerToLinenumbers, 32);
-	PE_READ_STRUCT_FIELD(section_header, PE_(image_section_header), NumberOfRelocations, 16);
-	PE_READ_STRUCT_FIELD(section_header, PE_(image_section_header), NumberOfLinenumbers, 16);
-	PE_READ_STRUCT_FIELD(section_header, PE_(image_section_header), Characteristics, 32);
-	return true;
+/**
+ * \brief Reads a section header
+ * \param b The buffer
+ * \param offset The offset of the section header, moved past it
+ * \param section_header The section header to fill
+ * \return true on success, false when the buffer ends before the section header
+ */
+RZ_IPI bool PE_(read_image_section_header)(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT PE_(image_section_header) * section_header) {
+	rz_return_val_if_fail(b && offset && section_header, false);
+	return rz_buf_read_offset(b, offset, section_header->Name, sizeof(section_header->Name)) &&
+		rz_buf_read_le32_offset(b, offset, &section_header->Misc.PhysicalAddress) &&
+		rz_buf_read_le32_offset(b, offset, &section_header->VirtualAddress) &&
+		rz_buf_read_le32_offset(b, offset, &section_header->SizeOfRawData) &&
+		rz_buf_read_le32_offset(b, offset, &section_header->PointerToRawData) &&
+		rz_buf_read_le32_offset(b, offset, &section_header->PointerToRelocations) &&
+		rz_buf_read_le32_offset(b, offset, &section_header->PointerToLinenumbers) &&
+		rz_buf_read_le16_offset(b, offset, &section_header->NumberOfRelocations) &&
+		rz_buf_read_le16_offset(b, offset, &section_header->NumberOfLinenumbers) &&
+		rz_buf_read_le32_offset(b, offset, &section_header->Characteristics);
 }
 
-void PE_(write_image_section_header)(RzBuffer *b, ut64 addr, PE_(image_section_header) * section_header) {
-	ut8 buf[sizeof(PE_(image_section_header))];
-	memcpy(buf, section_header->Name, PE_IMAGE_SIZEOF_SHORT_NAME);
-	rz_write_at_le32(buf, section_header->Misc.PhysicalAddress, PE_IMAGE_SIZEOF_SHORT_NAME);
-	rz_write_at_le32(buf, section_header->VirtualAddress, PE_IMAGE_SIZEOF_SHORT_NAME + 4);
-	rz_write_at_le32(buf, section_header->SizeOfRawData, PE_IMAGE_SIZEOF_SHORT_NAME + 8);
-	rz_write_at_le32(buf, section_header->PointerToRawData, PE_IMAGE_SIZEOF_SHORT_NAME + 12);
-	rz_write_at_le32(buf, section_header->PointerToRelocations, PE_IMAGE_SIZEOF_SHORT_NAME + 16);
-	rz_write_at_le32(buf, section_header->PointerToLinenumbers, PE_IMAGE_SIZEOF_SHORT_NAME + 20);
-	rz_write_at_le16(buf, section_header->NumberOfRelocations, PE_IMAGE_SIZEOF_SHORT_NAME + 24);
-	rz_write_at_le16(buf, section_header->NumberOfLinenumbers, PE_IMAGE_SIZEOF_SHORT_NAME + 26);
-	rz_write_at_le32(buf, section_header->Characteristics, PE_IMAGE_SIZEOF_SHORT_NAME + 28);
-	rz_buf_write_at(b, addr, buf, sizeof(PE_(image_section_header)));
+/**
+ * \brief Writes a section header
+ * \param b The buffer
+ * \param offset The offset of the section header, moved past it
+ * \param section_header The section header to write
+ * \return true on success, false when a write fails
+ */
+RZ_IPI bool PE_(write_image_section_header)(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL const PE_(image_section_header) * section_header) {
+	rz_return_val_if_fail(b && offset && section_header, false);
+	return rz_buf_write_offset(b, offset, (ut8 *)section_header->Name, sizeof(section_header->Name)) &&
+		rz_buf_write_le32_offset(b, offset, section_header->Misc.PhysicalAddress) &&
+		rz_buf_write_le32_offset(b, offset, section_header->VirtualAddress) &&
+		rz_buf_write_le32_offset(b, offset, section_header->SizeOfRawData) &&
+		rz_buf_write_le32_offset(b, offset, section_header->PointerToRawData) &&
+		rz_buf_write_le32_offset(b, offset, section_header->PointerToRelocations) &&
+		rz_buf_write_le32_offset(b, offset, section_header->PointerToLinenumbers) &&
+		rz_buf_write_le16_offset(b, offset, section_header->NumberOfRelocations) &&
+		rz_buf_write_le16_offset(b, offset, section_header->NumberOfLinenumbers) &&
+		rz_buf_write_le32_offset(b, offset, section_header->Characteristics);
 }
 
-struct rz_bin_pe_section_t *PE_(rz_bin_pe_get_sections)(RzBinPEObj *bin) {
-	struct rz_bin_pe_section_t *sections = NULL;
+RZ_IPI RZ_OWN struct pe_section_t *PE_(bin_pe_parse_sections)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	struct pe_section_t *sections = NULL;
 	PE_(image_section_header) * shdr;
 	int i, j;
 	char sec_name[PE_IMAGE_SIZEOF_SHORT_NAME + 1];
@@ -218,7 +229,7 @@ struct rz_bin_pe_section_t *PE_(rz_bin_pe_get_sections)(RzBinPEObj *bin) {
 		return NULL;
 	}
 	shdr = bin->section_header;
-	sections = calloc(bin->num_sections + 1, sizeof(struct rz_bin_pe_section_t));
+	sections = calloc(bin->num_sections + 1, sizeof(struct pe_section_t));
 	if (!sections) {
 		rz_sys_perror("malloc (sections)");
 		return NULL;
@@ -242,14 +253,13 @@ struct rz_bin_pe_section_t *PE_(rz_bin_pe_get_sections)(RzBinPEObj *bin) {
 			if (off > 0 && sym_tbl_off &&
 				sym_tbl_off + off + idx < bin->size &&
 				sym_tbl_off + off + idx > off) {
-				int sz = PE_IMAGE_SIZEOF_SHORT_NAME * 3;
-				char *buf[64] = { 0 };
-				if (rz_buf_read_at(bin->b,
-					    sym_tbl_off + off + idx,
-					    (ut8 *)buf, 64)) {
-					memcpy(sections[j].name, buf, sz);
-					sections[j].name[sz - 1] = '\0';
+				// the name is in the string table, after the symbols
+				ut64 name_offset = sym_tbl_off + off + idx;
+				size_t name_size = RZ_MIN(sizeof(sections[j].name) - 1, bin->size - name_offset);
+				if (!rz_buf_read_offset(buf, &name_offset, sections[j].name, name_size)) {
+					name_size = 0;
 				}
+				sections[j].name[name_size] = '\0';
 			}
 		} else {
 			memcpy(sections[j].name, shdr[i].Name, PE_IMAGE_SIZEOF_SHORT_NAME);
@@ -294,7 +304,7 @@ struct rz_bin_pe_section_t *PE_(rz_bin_pe_get_sections)(RzBinPEObj *bin) {
 	return sections;
 }
 
-int PE_(bin_pe_init_sections)(RzBinPEObj *bin) {
+RZ_IPI bool PE_(bin_pe_init_sections)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
 	bin->num_sections = bin->nt_headers->file_header.NumberOfSections;
 	if (bin->num_sections < 1) {
 		return true;
@@ -304,16 +314,15 @@ int PE_(bin_pe_init_sections)(RzBinPEObj *bin) {
 		rz_sys_perror("malloc (section header)");
 		goto out_error;
 	}
-	bin->section_header_offset = bin->dos_header->e_lfanew + 4 + sizeof(PE_(image_file_header)) +
+	bin->section_header_offset = bin->dos_header->e_lfanew + 4 + PE_IMAGE_SIZEOF_FILE_HEADER +
 		bin->nt_headers->file_header.SizeOfOptionalHeader;
-	int i;
 	int valid_sections = 0;
-	for (i = 0; i < bin->num_sections; i++) {
-		ut64 section_header_addr = bin->section_header_offset + i * sizeof(PE_(image_section_header));
-		if (PE_(read_image_section_header)(bin->b, section_header_addr, bin->section_header + valid_sections)) {
+	for (size_t i = 0; i < bin->num_sections; i++) {
+		ut64 offset = bin->section_header_offset + i * PE_IMAGE_SIZEOF_SECTION_HEADER;
+		if (PE_(read_image_section_header)(buf, &offset, bin->section_header + valid_sections)) {
 			valid_sections++;
 		} else {
-			RZ_LOG_WARN("Failed to read section header at 0x%" PFMT64x ".\n", section_header_addr);
+			RZ_LOG_WARN("pe: cannot read the section header at 0x%" PFMT64x "\n", bin->section_header_offset + i * PE_IMAGE_SIZEOF_SECTION_HEADER);
 		}
 	}
 	bin->num_sections = valid_sections;

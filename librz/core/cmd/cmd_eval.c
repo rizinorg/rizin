@@ -377,6 +377,105 @@ RZ_IPI RzCmdStatus rz_cmd_eval_color_list_reload_current_handler(RzCore *core, i
 	return RZ_CMD_STATUS_OK;
 }
 
+/**
+ * \brief Returns the path of the theme file \p name, searching the same
+ * directories as rz_core_theme_load(), or NULL if it is not found.
+ */
+static RZ_OWN char *theme_file_path(RzCore *core, const char *name) {
+	char *dirs[] = {
+		rz_path_home_prefix(RZ_THEMES),
+		rz_path_system(core->sys_path, RZ_THEMES),
+		rz_path_extra(RZ_THEMES),
+	};
+	char *found = NULL;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(dirs); i++) {
+		if (!found && dirs[i]) {
+			char *path = rz_file_path_join(dirs[i], name);
+			if (path && rz_file_exists(path)) {
+				found = path;
+			} else {
+				free(path);
+			}
+		}
+		free(dirs[i]);
+	}
+	return found;
+}
+
+/**
+ * \brief Reads the value of the SPDX header \p key (e.g. "SPDX-License-Identifier")
+ * from the leading comment block of a theme file.
+ */
+static RZ_OWN char *theme_header_value(const char *content, const char *key) {
+	const char *line = content;
+	size_t key_len = strlen(key);
+	while (line && *line == '#') {
+		const char *p = line + 1;
+		while (*p == ' ') {
+			p++;
+		}
+		if (!strncmp(p, key, key_len) && p[key_len] == ':') {
+			const char *end = strchr(p, '\n');
+			char *value = end ? rz_str_ndup(p + key_len + 1, end - (p + key_len + 1))
+					  : rz_str_dup(p + key_len + 1);
+			if (value) {
+				rz_str_trim(value);
+			}
+			return value;
+		}
+		line = strchr(line, '\n');
+		if (line) {
+			line++;
+		}
+	}
+	return NULL;
+}
+
+RZ_IPI RzCmdStatus rz_cmd_eval_color_theme_info_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	const char *name = argc > 1 ? argv[1] : rz_core_theme_get(core);
+	if (RZ_STR_ISEMPTY(name)) {
+		name = "default";
+	}
+	char *author = NULL;
+	char *license = NULL;
+	if (strcmp(name, "default")) {
+		char *path = theme_file_path(core, name);
+		if (!path) {
+			RZ_LOG_ERROR("core: cannot find theme '%s'\n", name);
+			return RZ_CMD_STATUS_ERROR;
+		}
+		char *content = rz_file_slurp(path, NULL);
+		free(path);
+		if (!content) {
+			RZ_LOG_ERROR("core: cannot read theme '%s'\n", name);
+			return RZ_CMD_STATUS_ERROR;
+		}
+		author = theme_header_value(content, "SPDX-FileCopyrightText");
+		license = theme_header_value(content, "SPDX-License-Identifier");
+		free(content);
+	}
+
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		PJ *pj = state->d.pj;
+		pj_o(pj);
+		pj_ks(pj, "name", name);
+		pj_ks(pj, "author", author ? author : "");
+		pj_ks(pj, "license", license ? license : "");
+		pj_end(pj);
+	} else {
+		rz_cons_printf(core->cons, "name: %s\n", name);
+		if (!strcmp(name, "default")) {
+			rz_cons_printf(core->cons, "built-in theme\n");
+		} else {
+			rz_cons_printf(core->cons, "author: %s\n", author ? author : "unknown");
+			rz_cons_printf(core->cons, "license: %s\n", license ? license : "unknown");
+		}
+	}
+	free(author);
+	free(license);
+	return RZ_CMD_STATUS_OK;
+}
+
 RZ_IPI RzCmdStatus rz_cmd_eval_color_highlight_current_instruction_handler(RzCore *core, int argc, const char **argv) {
 	char *dup = rz_str_newf("bgonly %s", argv[1]);
 	char *color_code = rz_cons_pal_parse(core->cons, dup, NULL);
@@ -502,6 +601,7 @@ static RZ_BORROW RzConfig *eval_get_config_obj_by_key_or_error(RzCore *core, con
 }
 
 RZ_IPI RzCmdStatus rz_eval_getset_handler(RzCore *core, int argc, const char **argv) {
+	RzCmdStatus ret = RZ_CMD_STATUS_OK;
 	int i;
 	for (i = 1; i < argc; i++) {
 		RzList *l = rz_str_split_duplist_n(argv[i], "=", 1, false);
@@ -544,11 +644,14 @@ RZ_IPI RzCmdStatus rz_eval_getset_handler(RzCore *core, int argc, const char **a
 			free(v);
 		} else if (llen == 2) {
 			char *value = rz_list_get_n(l, 1);
-			rz_config_set_any(cfg, key, value);
+			// the setters list the accepted values for `?` instead of setting it
+			if (!rz_config_set_any(cfg, key, value) && strcmp(value, "?")) {
+				ret = RZ_CMD_STATUS_ERROR;
+			}
 		}
 		rz_list_free(l);
 	}
-	return RZ_CMD_STATUS_OK;
+	return ret;
 }
 
 RZ_IPI RzCmdStatus rz_eval_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
@@ -563,8 +666,13 @@ RZ_IPI RzCmdStatus rz_eval_list_handler(RzCore *core, int argc, const char **arg
 }
 
 RZ_IPI RzCmdStatus rz_eval_reset_handler(RzCore *core, int argc, const char **argv) {
-	rz_config_free(core->config);
-	return rz_core_config_init(core) ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	const char *key = argc > 1 ? argv[1] : NULL;
+	if (key) {
+		return rz_config_reset(core->config, key) ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	} else {
+		rz_config_free(core->config);
+		return rz_core_config_init(core) ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+	}
 }
 
 RZ_IPI RzCmdStatus rz_eval_bool_invert_handler(RzCore *core, int argc, const char **argv) {

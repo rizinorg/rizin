@@ -116,12 +116,21 @@ static void trie_node_free(RzTrieNode *n, void *user) {
 	RZ_FREE(n);
 }
 
+typedef struct {
+	RzTrieNode *node; ///< node being visited
+	size_t child; ///< index of the next child of node to visit
+} TrieDfsFrame;
+
 /**
  * \brief Performs a pre-order and/or post-order depth-first traversal of the
  *        subtree rooted at \p n.
  *
  * At each node, \p cb_pre is called before descending into children,
  * and \p cb_post is called after all children have been visited.
+ *
+ * The traversal is iterative (it uses an explicit stack), so deep tries
+ * cannot overflow the call stack. \p cb_post may free the node it receives,
+ * since a node is never accessed again after its post-order callback.
  *
  * \param[in] n       Root of the subtree to traverse.
  * \param[in] cb_pre  Pre-order callback, `NULL` to skip.
@@ -133,22 +142,43 @@ RZ_API void rz_trie_dfs(RZ_NONNULL RzTrieNode *n, RZ_NULLABLE RzTriePreVisitCb c
 	RZ_NULLABLE RzTrieEdgeVisitCb cb_edge, RZ_NULLABLE RzTriePostVisitCb cb_post, RZ_NULLABLE void *user) {
 	rz_return_if_fail(n);
 
+	RzVector stack;
+	rz_vector_init(&stack, sizeof(TrieDfsFrame), NULL, NULL);
+	TrieDfsFrame frame = { .node = n, .child = 0 };
+	if (!rz_vector_push(&stack, &frame)) {
+		RZ_LOG_ERROR("trie: cannot allocate the traversal stack\n");
+		return;
+	}
 	if (cb_pre) {
 		cb_pre(n, user);
 	}
 
-	void **it;
-	rz_pvector_foreach (&n->children, it) {
-		RzTrieNode *child = *it;
-		if (cb_edge) {
-			cb_edge(n, child, user);
+	while (!rz_vector_empty(&stack)) {
+		TrieDfsFrame *top = rz_vector_tail(&stack);
+		RzTrieNode *node = top->node;
+		if (top->child >= rz_pvector_len(&node->children)) {
+			rz_vector_pop(&stack, NULL);
+			if (cb_post) {
+				cb_post(node, user);
+			}
+			continue;
 		}
-		rz_trie_dfs(child, cb_pre, cb_edge, cb_post, user);
+		RzTrieNode *child = rz_pvector_at(&node->children, top->child);
+		top->child++;
+		if (cb_edge) {
+			cb_edge(node, child, user);
+		}
+		frame.node = child;
+		frame.child = 0;
+		if (!rz_vector_push(&stack, &frame)) {
+			RZ_LOG_ERROR("trie: cannot allocate the traversal stack\n");
+			break;
+		}
+		if (cb_pre) {
+			cb_pre(child, user);
+		}
 	}
-
-	if (cb_post) {
-		cb_post(n, user);
-	}
+	rz_vector_fini(&stack);
 }
 
 static void free_all_children(RzTrieNode *n, RzTrieNodeFreeCb free_cb) {

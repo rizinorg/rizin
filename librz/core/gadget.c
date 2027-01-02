@@ -1355,6 +1355,7 @@ static void init_grep_context(const RzGadgetSearchContext *context, char **grep_
 		}
 		*grep_str = calloc(1, *end - *start + 1);
 		strncpy(*grep_str, *start, *end - *start);
+		rz_str_trim(*grep_str);
 		if (context->regexp && rz_list_length(rx_list) > 0) {
 			*rx = rz_list_get_n(rx_list, (*count)++);
 		}
@@ -1394,6 +1395,7 @@ static void update_search_context(const RzGadgetSearchContext *context, const ch
 		*grep_str = calloc(1, *end - *start + 1);
 		if (*grep_str) {
 			strncpy(*grep_str, *start, *end - *start);
+			rz_str_trim(*grep_str);
 		}
 	} else {
 		*end = NULL;
@@ -1851,6 +1853,8 @@ RZ_API RZ_NULLABLE RZ_OWN RzList /*<char *>*/ *rz_core_gadget_handle_grep_args(R
 		if (!rx) {
 			break;
 		}
+		// the space after a `;` separates the fields, as in "pop rdi; ret"
+		rz_str_trim(rx);
 		rz_list_append(rx_list, rx);
 		tok = strtok(NULL, ";");
 	}
@@ -2173,11 +2177,11 @@ static int handle_gadget_search_address(RzCore *core, RzGadgetSearchContext *con
 	}
 
 	context->end_list = compute_end_gadget_list(core, buf, context);
-	// If we have no end gadgets, just skip all of this search nonsense.
+	// A range without end gadgets has no gadgets, which is not an error.
 	if (rz_list_empty(context->end_list)) {
 		free(buf);
 		rz_list_free(context->end_list);
-		return -1;
+		return 0;
 	}
 	rz_list_reverse(context->end_list);
 	const int max_inst_size_x86 = 15;
@@ -2318,9 +2322,6 @@ RZ_API RzCmdStatus rz_core_gadget_search(RZ_NONNULL RzCore *core, RZ_NONNULL RzG
 	}
 
 	RzList *boundaries = rz_core_get_boundaries_select(core, "search.from", "search.to", "search.in");
-	if (!boundaries && context->state) {
-		rz_cmd_state_output_array_end(context->state);
-	}
 	RzIOMap *map;
 	RzListIter *itermap;
 

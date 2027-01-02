@@ -651,6 +651,8 @@ RZ_IPI int gbAsm(const RzAsm *a, RzAsmOp *op, const char *buf) {
 		len = 0;
 		break;
 	}
-	memcpy(rz_strbuf_get(&op->buf), opbuf, sizeof(ut8) * len);
+	if (len > 0) {
+		rz_strbuf_setbin(&op->buf, opbuf, len);
+	}
 	return op->size = len;
 }

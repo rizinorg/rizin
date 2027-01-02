@@ -11,22 +11,18 @@
 #ifndef _INCLUDE_RZ_BIN_PEMIXED_H_
 #define _INCLUDE_RZ_BIN_PEMIXED_H_
 
+/**
+ * \brief A mixed .NET and native PE file, split in its MS-DOS, native and .NET parts
+ */
 struct rz_bin_pemixed_obj_t {
-	const char *file;
-	int size;
-	RzBinPEObj *sub_bin_dos;
-	RzBinPEObj *sub_bin_native;
-	RzBinPEObj *sub_bin_net;
-
-	RzBuffer *b;
+	PeObj *pe; ///< the decoded file
+	RzBuffer *b; ///< the whole file, the .NET part
+	RzBuffer *dos_buf; ///< the bytes before the PE header
+	RzBuffer *native_buf; ///< the file without its .NET data directory
 };
 
-// static int rz_bin_pemixed_init(struct rz_bin_pemixed_obj_t* bin, RzBinPEObj* pe_bin);
-RzBinPEObj *rz_bin_pemixed_init_dos(RzBinPEObj *pe_bin);
-RzBinPEObj *rz_bin_pemixed_init_native(RzBinPEObj *pe_bin);
-RzBinPEObj *rz_bin_pemixed_extract(struct rz_bin_pemixed_obj_t *bin, int sub_bin);
-// static bool check_il_only(ut32 flags);
-void *rz_bin_pemixed_free(struct rz_bin_pemixed_obj_t *bin);
-struct rz_bin_pemixed_obj_t *rz_bin_pemixed_from_bytes_new(const ut8 *buf, ut64 size);
+RZ_BORROW RzBuffer *rz_bin_pemixed_extract(RZ_NONNULL struct rz_bin_pemixed_obj_t *bin, int sub_bin);
+void rz_bin_pemixed_free(RZ_NULLABLE RZ_OWN struct rz_bin_pemixed_obj_t *bin);
+RZ_OWN struct rz_bin_pemixed_obj_t *rz_bin_pemixed_from_bytes_new(RZ_NONNULL const ut8 *buf, ut64 size);
 
 #endif

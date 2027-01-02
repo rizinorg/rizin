@@ -373,10 +373,11 @@ static bool try_rename_function(RzAnalysis *analysis, RzAnalysisFunction *fcn, c
  * \param b         Buffer to check
  * \param address   Function address
  * \param buf_size  Size of the buffer to check
+ * \param lib_name  Optional library/signature source name to record on matched functions
  *
  * \return True if pattern does match, false otherwise.
  */
-static int module_match_buffer(RzAnalysis *analysis, const RzFlirtModule *module, ut8 *b, ut64 address, ut32 buf_size) {
+static int module_match_buffer(RzAnalysis *analysis, const RzFlirtModule *module, ut8 *b, ut64 address, ut32 buf_size, RZ_NULLABLE const char *lib_name) {
 	RzFlirtFunction *flirt_func = NULL;
 	RzAnalysisFunction *next_module_function = NULL;
 	RzListIter *it = NULL;
@@ -407,6 +408,10 @@ static int module_match_buffer(RzAnalysis *analysis, const RzFlirtModule *module
 		// list to identify the others. See flirt doc for more information
 		next_module_function = rz_analysis_get_function_at(analysis, address + flirt_func->offset);
 		if (next_module_function) {
+			if (next_module_function->is_lib ||
+				(next_module_function->name && rz_str_startswith(next_module_function->name, "flirt."))) {
+				continue;
+			}
 			ut32 next_module_function_size;
 
 			// get function size from flirt signature
@@ -476,6 +481,7 @@ static int module_match_buffer(RzAnalysis *analysis, const RzFlirtModule *module
 
 			// set new flag
 			flb->set(flb->f, name, next_module_function->addr, next_module_function_size);
+			rz_analysis_function_set_lib(next_module_function, true, lib_name);
 			RZ_LOG_DEBUG("FLIRT: Found %s\n", next_module_function->name);
 			free(name);
 		}
@@ -483,7 +489,7 @@ static int module_match_buffer(RzAnalysis *analysis, const RzFlirtModule *module
 	return true;
 }
 
-static int node_match_buffer(RzAnalysis *analysis, const RzFlirtNode *node, ut8 *b, ut64 address, ut32 buf_size, ut32 buf_idx) {
+static int node_match_buffer(RzAnalysis *analysis, const RzFlirtNode *node, ut8 *b, ut64 address, ut32 buf_size, ut32 buf_idx, RZ_NULLABLE const char *lib_name) {
 	RzListIter *node_child_it, *module_it;
 	RzFlirtNode *child;
 	RzFlirtModule *module;
@@ -491,13 +497,13 @@ static int node_match_buffer(RzAnalysis *analysis, const RzFlirtNode *node, ut8 
 	if (is_pattern_matching(node->length, node->pattern_bytes, node->pattern_mask, b + buf_idx, buf_size - buf_idx)) {
 		if (node->child_list) {
 			rz_list_foreach (node->child_list, node_child_it, child) {
-				if (node_match_buffer(analysis, child, b, address, buf_size, buf_idx + node->length)) {
+				if (node_match_buffer(analysis, child, b, address, buf_size, buf_idx + node->length, lib_name)) {
 					return true;
 				}
 			}
 		} else if (node->module_list) {
 			rz_list_foreach (node->module_list, module_it, module) {
-				if (module_match_buffer(analysis, module, b, address, buf_size)) {
+				if (module_match_buffer(analysis, module, b, address, buf_size, lib_name)) {
 					return true;
 				}
 			}
@@ -507,21 +513,29 @@ static int node_match_buffer(RzAnalysis *analysis, const RzFlirtNode *node, ut8 
 	return false;
 }
 
+static RZ_OWN char *flirt_lib_name_from_path(RZ_NONNULL const char *flirt_file) {
+	const char *base = rz_file_basename(flirt_file);
+	if (RZ_STR_ISEMPTY(base)) {
+		return NULL;
+	}
+	const char *dot = rz_str_lchr(base, '.');
+	if (dot && dot > base) {
+		return rz_str_ndup(base, (size_t)(dot - base));
+	}
+	return rz_str_dup(base);
+}
+
 /**
  * \brief Tries to find matching functions between the signature infos in root_node and the analyzed functions in analysis
  *
  * \param analysis   The analysis
  * \param root_node  The root node
+ * \param lib_name   Optional library/signature source name to record on matched functions
  *
  * \return False on error, otherwise true
  */
-static bool node_match_functions(RzAnalysis *analysis, const RzFlirtNode *root_node) {
+static bool node_match_functions(RzAnalysis *analysis, const RzFlirtNode *root_node, RZ_NULLABLE const char *lib_name) {
 	bool ret = true;
-
-	if (rz_analysis_function_list_size(analysis) < 1) {
-		RZ_LOG_ERROR("FLIRT: There are no analyzed functions. Have you run 'aa'?\n");
-		return ret;
-	}
 	RzListIter *it_func = NULL;
 	RzAnalysisFunction *func = NULL;
 	RzList *fcns = rz_analysis_function_list(analysis);
@@ -530,7 +544,7 @@ static bool node_match_functions(RzAnalysis *analysis, const RzFlirtNode *root_n
 
 	flb->push_fs(flb->f, "flirt");
 	rz_list_foreach (fcns, it_func, func) {
-		if (func->name && !strncmp(func->name, "flirt.", strlen("flirt."))) {
+		if (func->is_lib || (func->name && rz_str_startswith(func->name, "flirt."))) {
 			continue;
 		}
 
@@ -550,7 +564,7 @@ static bool node_match_functions(RzAnalysis *analysis, const RzFlirtNode *root_n
 		RzListIter *node_child_it;
 		RzFlirtNode *child;
 		rz_list_foreach (root_node->child_list, node_child_it, child) {
-			if (node_match_buffer(analysis, child, func_buf, func->addr, malloc_size, 0)) {
+			if (node_match_buffer(analysis, child, func_buf, func->addr, malloc_size, 0, lib_name)) {
 				break;
 			}
 		}
@@ -624,6 +638,7 @@ static ut8 read_module_tail_bytes(RzFlirtModule *module, ParseStatus *b) {
 		}
 		rz_list_append(tail_bytes, tail_byte);
 		sig_dbg("dbg: read tail byte: %04X: %02X\n", tail_byte->offset, tail_byte->value);
+		tail_byte = NULL;
 	}
 
 	module->tail_bytes = tail_bytes;
@@ -716,6 +731,7 @@ static ut8 read_module_referenced_functions(RzFlirtModule *module, ParseStatus *
 		}
 		rz_list_append(module->referenced_functions, ref_function);
 		sig_dbg("dbg: (REF: %04X: %s)\n", ref_function->offset, ref_function->name);
+		ref_function = NULL;
 	}
 
 	return true;
@@ -737,6 +753,10 @@ static ut8 read_module_public_functions(RzFlirtModule *module, ParseStatus *b, u
 
 	do {
 		function = RZ_NEW0(RzFlirtFunction);
+		if (!function) {
+			RZ_LOG_ERROR("FLIRT: failed to allocate RzFlirtFunction.\n");
+			goto err_exit;
+		}
 		if (b->version >= 9) { // seems like version 9 introduced some larger offsets
 			offset += read_multiple_bytes(b); // offsets are dependent of the previous ones
 			if (is_status_err_or_eof(b)) {
@@ -791,6 +811,7 @@ static ut8 read_module_public_functions(RzFlirtModule *module, ParseStatus *b, u
 		sig_dbg("dbg: %04X: %s \n", function->offset, function->name);
 		*flags = current_byte;
 		rz_list_append(module->public_functions, function);
+		function = NULL;
 	} while (*flags & IDASIG_PARSE_MORE_PUBLIC_NAMES);
 
 	return true;
@@ -864,6 +885,7 @@ static ut8 parse_leaf(ParseStatus *b, RzFlirtNode *node) {
 			}
 
 			rz_list_append(node->module_list, module);
+			module = NULL;
 		} while (flags & IDASIG_PARSE_MORE_MODULES_WITH_SAME_CRC);
 	} while (flags & IDASIG_PARSE_MORE_MODULES); // same prefix but different crc
 
@@ -976,6 +998,7 @@ static ut8 parse_tree(ParseStatus *b, RzFlirtNode *root_node) {
 			goto err_exit; // parse child nodes
 		}
 		rz_list_append(root_node->child_list, node);
+		node = NULL;
 	}
 	return true;
 err_exit:
@@ -1323,9 +1346,11 @@ exit:
 /**
  * \brief Parses the FLIRT file and applies the signatures
  *
- * \param  analysis    The RzAnalysis structure
- * \param  flirt_file  The FLIRT file to parse
- * \return true if the signatures were sucessfully applied to the file
+ * \param  analysis       The RzAnalysis structure
+ * \param  flirt_file     The FLIRT file to parse
+ * \param  expected_arch  The architecture a .sig file must have, or RZ_FLIRT_SIG_ARCH_ANY
+ * \return true if the signatures were successfully applied to the file, false
+ *         on error or when no function is analyzed
  */
 RZ_API bool rz_sign_flirt_apply(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const char *flirt_file, ut8 expected_arch) {
 	rz_return_val_if_fail(analysis && RZ_STR_ISNOTEMPTY(flirt_file), false);
@@ -1348,6 +1373,13 @@ RZ_API bool rz_sign_flirt_apply(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL cons
 		return false;
 	}
 
+	// Without functions nothing can match, so the file is not parsed.
+	if (rz_analysis_function_list_size(analysis) < 1) {
+		RZ_LOG_ERROR("FLIRT: There are no analyzed functions. Have you run 'aa'?\n");
+		rz_buf_free(flirt_buf);
+		return false;
+	}
+
 	if (!strcmp(extension, ".pat")) {
 		node = rz_sign_flirt_parse_string_pattern_from_buffer(flirt_buf, RZ_FLIRT_NODE_OPTIMIZE_NONE, NULL);
 	} else {
@@ -1356,11 +1388,14 @@ RZ_API bool rz_sign_flirt_apply(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL cons
 
 	rz_buf_free(flirt_buf);
 	if (node) {
-		if (!node_match_functions(analysis, node)) {
+		char *lib_name = flirt_lib_name_from_path(flirt_file);
+		bool matched = node_match_functions(analysis, node, lib_name);
+		free(lib_name);
+		if (!matched) {
 			RZ_LOG_ERROR("FLIRT: Error while scanning the file %s\n", flirt_file);
 		}
 		rz_sign_flirt_node_free(node);
-		return true;
+		return matched;
 	}
 	RZ_LOG_ERROR("FLIRT: We encountered an error while parsing the file %s. Sorry.\n", flirt_file);
 	return false;
@@ -1711,7 +1746,9 @@ RZ_API bool rz_sign_flirt_write_compressed_pattern_to_buffer(RZ_NONNULL const Rz
 	rz_buf_append_string(buffer, options->libname);
 
 	if (!flirt_write_node(node, body, options->version)) {
-		rz_buf_free(body);
+		if (options->deflate) {
+			rz_buf_free(body);
+		}
 		return false;
 	}
 

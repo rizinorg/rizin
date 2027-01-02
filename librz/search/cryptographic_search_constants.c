@@ -1752,6 +1752,7 @@ typedef struct crypto_constants_index_t {
 	ut8 *owned_bufs[2 * RZ_ARRAY_SIZE(crypto_widen16_tables)];
 	size_t n_owned;
 	size_t min_len;
+	size_t max_len;
 } CryptoConstantsIndex;
 
 static void crypto_constants_index_free(CryptoConstantsIndex *idx) {
@@ -1769,6 +1770,8 @@ static void crypto_constants_index_insert(CryptoConstantsIndex *idx, size_t *cou
 	ut16 key = ((ut16)c->bytes[0] << 8) | c->bytes[1];
 	idx->b0b1_bits[key >> 6] |= 1ULL << (key & 63);
 	idx->min_len = RZ_MIN(idx->min_len, c->len);
+	size_t req_len = c->companion ? RZ_MAX(c->len, c->window) : c->len;
+	idx->max_len = RZ_MAX(idx->max_len, req_len);
 	// Insertion sort by (bytes[0] ASC, len DESC)
 	size_t j = (*count)++;
 	while (j > 0) {

@@ -204,6 +204,10 @@ typedef struct {
 
 	unsigned char *obuf;
 	int obuflen;
+	int obufsize; /* size of obuf */
+
+	/* set when the instruction cannot be encoded */
+	int error;
 
 	/* file (and macro) stack */
 	int sp;

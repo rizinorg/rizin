@@ -72,3 +72,36 @@ Reserved_30 = 0x00000000
 Reserved_31 = 0x00000000
 EOF
 RUN
+
+NAME=v810 truncated 1-byte input does not OOB read
+FILE=hex://00
+CMDS=<<EOF
+e asm.arch=v810
+b 1
+ao~size
+ao~type
+EOF
+EXPECT=<<EOF
+size: 0
+type: ill
+EOF
+RUN
+
+NAME=v810 br is an unconditional jump
+FILE=bins/v810/emulateme.v810
+CMDS=<<EOF
+ao @ 0x803a~^type
+ao @ 0x803a~^jump
+ao @ 0x803a~^fail
+ao @ 0x80d2~^type
+ao @ 0x80d2~^jump
+ao @ 0x80d2~^fail
+EOF
+EXPECT=<<EOF
+type: jmp
+jump: 0x000080bc
+type: cjmp
+jump: 0x000080d8
+fail: 0x000080d4
+EOF
+RUN

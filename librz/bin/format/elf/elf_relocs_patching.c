@@ -720,210 +720,545 @@ static ut32 mips16_jal_target_bits(ut32 target) {
 	return rz_bits_extract(target, 21, 5) << 16 | rz_bits_extract(target, 16, 5) << 21 | rz_bits_extract(target, 0, 16);
 }
 
+/// What patching a MIPS relocation needs besides the formula symbols.
+typedef struct {
+	bool is_64; ///< the file is ELFCLASS64: composed relocations and doubleword GOT entries
+	bool has_gp; ///< gp is known (the GOT and gp of a relocatable object, see elf_mips_got.c)
+	ut64 gp; ///< gp
+	ut64 gp0; ///< gp the object was assembled for, added to the gp-relative relocations against local symbols
+	ut64 got_entry; ///< address of the GOT entry of the relocation, or UT64_MAX
+	ut64 section; ///< start of the section of the symbol (R_MIPS_SCN_DISP), or UT64_MAX
+	bool local; ///< the symbol is local (set only for the gp-relative, GOT_OFST and TLS relocations, which need it)
+	bool gp_disp; ///< the symbol is _gp_disp, whose HI16 and LO16 give the distance to gp
+	bool is_rel; ///< the file is an object, whose TLS module and offsets are the ones that rizin defines
+	ut64 tls_offset; ///< offset of S + A in the TLS block of its module, or UT64_MAX
+} MipsRelocContext;
+
+/// How the value of a MIPS relocation is placed.
+typedef enum {
+	MIPS_FIELD_NONE, ///< nothing to patch
+	MIPS_FIELD_WORD, ///< the bits of mask of a 32-bit word
+	MIPS_FIELD_HALF, ///< a 16-bit halfword
+	MIPS_FIELD_DWORD, ///< a 64-bit doubleword
+	MIPS_FIELD_HALFWORDS, ///< the bits of mask of a microMIPS or MIPS16 instruction of two halfwords
+	MIPS_FIELD_MIPS16_IMM, ///< the 16-bit immediate of an extended MIPS16 instruction
+	MIPS_FIELD_SHORT, ///< the bits of mask of a 16-bit microMIPS instruction
+} MipsFieldKind;
+
+/// The value of a MIPS relocation and where it goes.
+typedef struct {
+	MipsFieldKind kind;
+	ut32 mask; ///< bits of MIPS_FIELD_WORD, MIPS_FIELD_HALFWORDS and MIPS_FIELD_SHORT
+	ut64 value; ///< the value, shifted into place by the field
+	ut8 signed_bits; ///< width of the signed value that must fit, or 0 when it is truncated
+	ut8 unsigned_bits; ///< width of the unsigned value that must fit, or 0
+} MipsField;
+
+/**
+ * \brief Sets \p field to the bits of \p mask of a 32-bit word.
+ *
+ * \param field The field.
+ * \param mask The bits of the word that the value replaces.
+ * \param value The value, shifted into place.
+ */
+static void mips_field_word(RZ_OUT MipsField *field, ut32 mask, ut64 value) {
+	field->kind = MIPS_FIELD_WORD;
+	field->mask = mask;
+	field->value = value;
+}
+
+/**
+ * \brief Sets \p field to the 16-bit immediate of a MIPS (\p type of the base
+ * ISA), microMIPS or MIPS16 instruction, which must hold \p value as a signed
+ * value of \p signed_bits when nonzero.
+ *
+ * \param field The field.
+ * \param type The type of the relocation, which tells the instruction encoding.
+ * \param value The value of the immediate.
+ * \param signed_bits Width of the signed value that must fit, or 0 when it is truncated.
+ */
+static void mips_field_imm16(RZ_OUT MipsField *field, ut32 type, ut64 value, ut8 signed_bits) {
+	field->value = value;
+	field->signed_bits = signed_bits;
+	if ((type >= R_MICROMIPS_26_S1 && type <= R_MICROMIPS_PC23_S2)) {
+		field->kind = MIPS_FIELD_HALFWORDS;
+		field->mask = 0xffff;
+	} else if (type >= R_MIPS16_26 && type <= R_MIPS16_PC16_S1) {
+		field->kind = MIPS_FIELD_MIPS16_IMM;
+	} else {
+		field->kind = MIPS_FIELD_WORD;
+		field->mask = 0xffff;
+	}
+}
+
+/**
+ * \brief Sets \p field to the value of a GOT relocation from G - gp.
+ *
+ * \param field The field.
+ * \param type The type of the GOT relocation.
+ * \param ctx The MIPS values of the relocation.
+ * \return false when the relocation has no GOT entry or gp is unknown.
+ */
+static bool mips_field_got(RZ_OUT MipsField *field, ut32 type, const MipsRelocContext *ctx) {
+	if (!ctx->has_gp || ctx->got_entry == UT64_MAX) {
+		return false;
+	}
+	ut64 offset = ctx->got_entry - ctx->gp;
+	switch (type) {
+	case R_MIPS_GOT_HI16:
+	case R_MIPS_CALL_HI16:
+	case R_MICROMIPS_GOT_HI16:
+	case R_MICROMIPS_CALL_HI16:
+		mips_field_imm16(field, type, (offset + 0x8000) >> 16, 0);
+		return true;
+	case R_MIPS_GOT_LO16:
+	case R_MIPS_CALL_LO16:
+	case R_MICROMIPS_GOT_LO16:
+	case R_MICROMIPS_CALL_LO16:
+		mips_field_imm16(field, type, offset, 0);
+		return true;
+	default:
+		mips_field_imm16(field, type, offset, 16);
+		return true;
+	}
+}
+
+/**
+ * \brief Calculates the value of a MIPS relocation of \p type and where it goes.
+ *
+ * The formulas are those of GNU ld (mips_elf_calculate_relocation): see
+ * elf_mips_got.c for the GOT and gp of an object.
+ *
+ * \param type The type of a single relocation (one of a composed n64 one).
+ * \param rel The relocation.
+ * \param ctx The MIPS values of the relocation.
+ * \param fs The formula symbols, whose S and A are the ones of this operation.
+ * \param field Set to the value and where it goes.
+ * \return MIPS_FIELD_NONE in \p field->kind and true when there is nothing to
+ * patch, false when the type is not handled.
+ */
+static bool mips_reloc_field(ut32 type, const RzBinElfReloc *rel, const MipsRelocContext *ctx, const RelocFormularSymbols *fs, RZ_OUT MipsField *field) {
+	memset(field, 0, sizeof(*field));
+	ut64 S = fs->S;
+	ut64 A = fs->A;
+	ut64 P = fs->P;
+	// gp-relative relocations of local symbols are relative to the gp the
+	// object was assembled for.
+	ut64 gp0 = ctx->local ? ctx->gp0 : 0;
+	switch (type) {
+	case R_MIPS_NONE:
+	case R_MIPS_JALR:
+	case R_MICROMIPS_JALR:
+		// R_MIPS_JALR only allows turning the call into a direct branch.
+	case R_MIPS_PJUMP:
+	case R_MIPS_INSERT_A:
+	case R_MIPS_INSERT_B:
+	case R_MIPS_DELETE:
+		// obsolete, GNU ld ignores them
+	case R_MIPS_GNU_VTINHERIT:
+	case R_MIPS_GNU_VTENTRY:
+		// C++ vtable garbage collection hints
+	case R_MIPS_COPY:
+		// the dynamic linker copies the data of the symbol in the executable
+		return true;
+	case R_MIPS_16:
+		field->kind = MIPS_FIELD_HALF;
+		field->value = S + A;
+		return true;
+	case R_MIPS_32:
+		mips_field_word(field, UT32_MAX, S + A);
+		return true;
+	case R_MIPS_REL32:
+		// Without a symbol, the word is rebased with the image.
+		mips_field_word(field, UT32_MAX, (rel->sym ? S : fs->B) + A);
+		return true;
+	case R_MIPS_RELATIVE:
+		field->kind = ctx->is_64 ? MIPS_FIELD_DWORD : MIPS_FIELD_WORD;
+		field->mask = UT32_MAX;
+		field->value = fs->B + A;
+		return true;
+	case R_MIPS_64:
+		field->kind = MIPS_FIELD_DWORD;
+		field->value = S + A;
+		return true;
+	case R_MIPS_SUB:
+	case R_MICROMIPS_SUB:
+		field->kind = MIPS_FIELD_DWORD;
+		field->value = S - A;
+		return true;
+	case R_MIPS_GLOB_DAT:
+	case R_MIPS_JUMP_SLOT:
+		// A GOT entry holds the address of its symbol.
+		field->kind = ctx->is_64 ? MIPS_FIELD_DWORD : MIPS_FIELD_WORD;
+		field->mask = UT32_MAX;
+		field->value = S;
+		return true;
+	case R_MIPS_26:
+		// The upper bits of the target come from the address of the delay slot.
+		mips_field_word(field, 0x3ffffff, (S + A) >> 2);
+		return true;
+	case R_MIPS_HI16:
+	case R_MICROMIPS_HI16:
+	case R_MIPS16_HI16:
+		if (ctx->gp_disp) {
+			// gp - t9: t9 holds the address of the function, which starts with
+			// the LUI, plus 1 in microMIPS, while MIPS16 adds to the PC of the
+			// ADDIUPC that follows the LI.
+			ut64 bias = type == R_MICROMIPS_HI16 ? 1 : type == R_MIPS16_HI16 ? 4
+											 : 0;
+			if (!ctx->has_gp) {
+				return true;
+			}
+			mips_field_imm16(field, type, (A + ctx->gp - P - bias + 0x8000) >> 16, 0);
+			return true;
+		}
+		// Rounded, as the LO16 half is added as a signed immediate.
+		mips_field_imm16(field, type, (S + A + 0x8000) >> 16, 0);
+		return true;
+	case R_MIPS_LO16:
+	case R_MICROMIPS_LO16:
+	case R_MICROMIPS_HI0_LO16:
+	case R_MIPS16_LO16:
+		if (ctx->gp_disp) {
+			// the lower half of the distance, from the LUI at 4 or 2 bytes before
+			ut64 bias = type == R_MIPS16_LO16 ? 0 : type == R_MIPS_LO16 ? 4
+										    : 3;
+			if (!ctx->has_gp) {
+				return true;
+			}
+			mips_field_imm16(field, type, A + ctx->gp - P + bias, 0);
+			return true;
+		}
+		mips_field_imm16(field, type, S + A, 0);
+		return true;
+	case R_MIPS_HIGHER:
+	case R_MICROMIPS_HIGHER:
+		mips_field_imm16(field, type, (S + A + 0x80008000ULL) >> 32, 0);
+		return true;
+	case R_MIPS_HIGHEST:
+	case R_MICROMIPS_HIGHEST:
+		mips_field_imm16(field, type, (S + A + 0x800080008000ULL) >> 48, 0);
+		return true;
+	case R_MIPS_SHIFT5:
+		// the sa field of a shift
+		mips_field_word(field, 0x7c0, (S + A) << 6);
+		return true;
+	case R_MIPS_SHIFT6:
+		// the sa field of a doubleword shift, whose bit 5 is in bit 2
+		mips_field_word(field, 0x7c4, (((S + A) & 0x1f) << 6) | (((S + A) & 0x20) >> 3));
+		return true;
+	case R_MIPS_SCN_DISP:
+	case R_MICROMIPS_SCN_DISP:
+		// the offset of the symbol in its section
+		if (ctx->section == UT64_MAX) {
+			return true;
+		}
+		mips_field_word(field, UT32_MAX, S + A - ctx->section);
+		return true;
+	case R_MIPS_PC16:
+	case R_MIPS_GNU_REL16_S2:
+		mips_field_word(field, 0xffff, (S + A - P) >> 2);
+		return true;
+	case R_MIPS_PC32:
+		mips_field_word(field, UT32_MAX, S + A - P);
+		return true;
+	case R_MIPS_PC21_S2:
+		mips_field_word(field, 0x1fffff, (S + A - P) >> 2);
+		return true;
+	case R_MIPS_PC26_S2:
+		mips_field_word(field, 0x3ffffff, (S + A - P) >> 2);
+		return true;
+	case R_MIPS_PC18_S3:
+		// LDPC loads from the doubleword-aligned PC.
+		mips_field_word(field, 0x3ffff, (S + A - (P & ~7ULL)) >> 3);
+		return true;
+	case R_MIPS_PC19_S2:
+		mips_field_word(field, 0x7ffff, (S + A - P) >> 2);
+		return true;
+	case R_MIPS_PCHI16:
+		mips_field_word(field, 0xffff, (S + A - P + 0x8000) >> 16);
+		return true;
+	case R_MIPS_PCLO16:
+		mips_field_word(field, 0xffff, S + A - P);
+		return true;
+	case R_MICROMIPS_26_S1:
+		field->kind = MIPS_FIELD_HALFWORDS;
+		field->mask = 0x3ffffff;
+		field->value = (S + A) >> 1;
+		return true;
+	case R_MICROMIPS_PC16_S1:
+		field->kind = MIPS_FIELD_HALFWORDS;
+		field->mask = 0xffff;
+		field->value = (S + A - P) >> 1;
+		return true;
+	case R_MICROMIPS_PC23_S2:
+		// ADDIUPC adds to the word-aligned PC.
+		field->kind = MIPS_FIELD_HALFWORDS;
+		field->mask = 0x7fffff;
+		field->value = (S + A - (P & ~3ULL)) >> 2;
+		return true;
+	case R_MICROMIPS_PC7_S1:
+	case R_MICROMIPS_PC10_S1:
+		field->kind = MIPS_FIELD_SHORT;
+		field->mask = type == R_MICROMIPS_PC7_S1 ? 0x7f : 0x3ff;
+		field->value = (S + A - P) >> 1;
+		return true;
+	case R_MIPS16_26:
+		field->kind = MIPS_FIELD_HALFWORDS;
+		field->mask = 0x3ffffff;
+		field->value = mips16_jal_target_bits((S + A) >> 2);
+		return true;
+	case R_MIPS16_PC16_S1:
+		field->kind = MIPS_FIELD_MIPS16_IMM;
+		field->value = (S + A - P) >> 1;
+		return true;
+	case R_MIPS_GPREL16:
+	case R_MIPS_LITERAL:
+	case R_MICROMIPS_GPREL16:
+	case R_MICROMIPS_LITERAL:
+	case R_MIPS16_GPREL:
+		// The literals of LITERAL are in .lit4 and .lit8, reached from gp too.
+		if (!ctx->has_gp) {
+			return true;
+		}
+		mips_field_imm16(field, type, S + A + gp0 - ctx->gp, 16);
+		return true;
+	case R_MICROMIPS_GPREL7_S2:
+		// LWGP: an unsigned word offset of 7 bits from gp
+		if (!ctx->has_gp) {
+			return true;
+		}
+		field->kind = MIPS_FIELD_SHORT;
+		field->mask = 0x7f;
+		field->value = (S + A + gp0 - ctx->gp) >> 2;
+		field->unsigned_bits = 7;
+		return true;
+	case R_MIPS_GPREL32:
+		if (!ctx->has_gp) {
+			return true;
+		}
+		mips_field_word(field, UT32_MAX, S + A + gp0 - ctx->gp);
+		field->signed_bits = 32;
+		return true;
+	case R_MIPS_GOT_OFST:
+	case R_MICROMIPS_GOT_OFST:
+		// the offset from the page of a local symbol, the addend for a global one
+		mips_field_imm16(field, type, ctx->local ? S + A : A, 0);
+		return true;
+	case R_MIPS_GOT16:
+	case R_MIPS_CALL16:
+	case R_MIPS_GOT_DISP:
+	case R_MIPS_GOT_PAGE:
+	case R_MIPS_GOT_HI16:
+	case R_MIPS_GOT_LO16:
+	case R_MIPS_CALL_HI16:
+	case R_MIPS_CALL_LO16:
+	case R_MICROMIPS_GOT16:
+	case R_MICROMIPS_CALL16:
+	case R_MICROMIPS_GOT_DISP:
+	case R_MICROMIPS_GOT_PAGE:
+	case R_MICROMIPS_GOT_HI16:
+	case R_MICROMIPS_GOT_LO16:
+	case R_MICROMIPS_CALL_HI16:
+	case R_MICROMIPS_CALL_LO16:
+	case R_MIPS16_GOT16:
+	case R_MIPS16_CALL16:
+	case R_MIPS_TLS_GD:
+	case R_MIPS_TLS_LDM:
+	case R_MIPS_TLS_GOTTPREL:
+	case R_MICROMIPS_TLS_GD:
+	case R_MICROMIPS_TLS_LDM:
+	case R_MICROMIPS_TLS_GOTTPREL:
+	case R_MIPS16_TLS_GD:
+	case R_MIPS16_TLS_LDM:
+	case R_MIPS16_TLS_GOTTPREL:
+		// Without its entry, the field keeps the offset of the object.
+		mips_field_got(field, type, ctx);
+		return true;
+	case R_MIPS_TLS_DTPREL_HI16:
+	case R_MICROMIPS_TLS_DTPREL_HI16:
+	case R_MIPS16_TLS_DTPREL_HI16:
+		if (ctx->tls_offset != UT64_MAX) {
+			mips_field_imm16(field, type, (ctx->tls_offset - MIPS_TLS_DTP_OFFSET + 0x8000) >> 16, 0);
+		}
+		return true;
+	case R_MIPS_TLS_DTPREL_LO16:
+	case R_MICROMIPS_TLS_DTPREL_LO16:
+	case R_MIPS16_TLS_DTPREL_LO16:
+		if (ctx->tls_offset != UT64_MAX) {
+			mips_field_imm16(field, type, ctx->tls_offset - MIPS_TLS_DTP_OFFSET, 0);
+		}
+		return true;
+	case R_MIPS_TLS_TPREL_HI16:
+	case R_MICROMIPS_TLS_TPREL_HI16:
+	case R_MIPS16_TLS_TPREL_HI16:
+		if (ctx->tls_offset != UT64_MAX) {
+			mips_field_imm16(field, type, (ctx->tls_offset - MIPS_TLS_TP_OFFSET + 0x8000) >> 16, 0);
+		}
+		return true;
+	case R_MIPS_TLS_TPREL_LO16:
+	case R_MICROMIPS_TLS_TPREL_LO16:
+	case R_MIPS16_TLS_TPREL_LO16:
+		if (ctx->tls_offset != UT64_MAX) {
+			mips_field_imm16(field, type, ctx->tls_offset - MIPS_TLS_TP_OFFSET, 0);
+		}
+		return true;
+	case R_MIPS_TLS_DTPREL32:
+	case R_MIPS_TLS_DTPREL64:
+		// i.e. the debug information of a TLS variable, or a GOT entry of a shared object
+		if (ctx->tls_offset != UT64_MAX) {
+			field->kind = type == R_MIPS_TLS_DTPREL64 ? MIPS_FIELD_DWORD : MIPS_FIELD_WORD;
+			field->mask = UT32_MAX;
+			field->value = ctx->tls_offset - MIPS_TLS_DTP_OFFSET;
+		}
+		return true;
+	case R_MIPS_TLS_TPREL32:
+	case R_MIPS_TLS_TPREL64:
+		// The TLS block of a shared object is placed by the dynamic linker.
+		if (ctx->is_rel && ctx->tls_offset != UT64_MAX) {
+			field->kind = type == R_MIPS_TLS_TPREL64 ? MIPS_FIELD_DWORD : MIPS_FIELD_WORD;
+			field->mask = UT32_MAX;
+			field->value = ctx->tls_offset - MIPS_TLS_TP_OFFSET;
+		}
+		return true;
+	case R_MIPS_TLS_DTPMOD32:
+	case R_MIPS_TLS_DTPMOD64:
+		// The module of a shared object is chosen by the dynamic linker.
+		if (ctx->is_rel) {
+			field->kind = type == R_MIPS_TLS_DTPMOD64 ? MIPS_FIELD_DWORD : MIPS_FIELD_WORD;
+			field->mask = UT32_MAX;
+			field->value = 1;
+		}
+		return true;
+	default:
+		// R_MIPS_REL16, R_MIPS_ADD_IMMEDIATE, R_MIPS_RELGOT and R_MIPS_EH,
+		// which GNU ld does not resolve either
+		return false;
+	}
+}
+
+/**
+ * \brief Whether the value of \p field fits it.
+ *
+ * \param field The field.
+ */
+static bool mips_field_fits(const MipsField *field) {
+	if (field->signed_bits && field->signed_bits < 64) {
+		st64 value = (st64)field->value;
+		st64 limit = (st64)1 << (field->signed_bits - 1);
+		if (value < -limit || value >= limit) {
+			return false;
+		}
+	}
+	if (field->unsigned_bits && field->value >> field->unsigned_bits) {
+		return false;
+	}
+	return true;
+}
+
+/**
+ * \brief Writes the value of \p field at \p patch_addr.
+ *
+ * \param buf_patched Buffer from which the instruction is read and the patched one is written to.
+ * \param patch_addr The address of the field.
+ * \param big_endian The endianness - true if BE, false if LE
+ * \param field The field.
+ */
+static void mips_field_write(RZ_INOUT RzBuffer *buf_patched, ut64 patch_addr, bool big_endian, const MipsField *field) {
+	ut8 buf[8] = { 0 };
+	switch (field->kind) {
+	case MIPS_FIELD_NONE:
+		return;
+	case MIPS_FIELD_WORD:
+		patch_val_over_mask_32(buf_patched, big_endian, patch_addr, field->mask, field->value);
+		return;
+	case MIPS_FIELD_HALF:
+		rz_write_ble16(buf, field->value, big_endian);
+		rz_buf_write_at(buf_patched, patch_addr, buf, 2);
+		return;
+	case MIPS_FIELD_DWORD:
+		rz_write_ble64(buf, field->value, big_endian);
+		rz_buf_write_at(buf_patched, patch_addr, buf, 8);
+		return;
+	case MIPS_FIELD_HALFWORDS:
+		patch_mips_halfwords(buf_patched, big_endian, patch_addr, field->mask, field->value);
+		return;
+	case MIPS_FIELD_MIPS16_IMM:
+		patch_mips_halfwords(buf_patched, big_endian, patch_addr, 0x7ff001f, mips16_extended_imm_bits(field->value));
+		return;
+	case MIPS_FIELD_SHORT: {
+		rz_buf_read_at(buf_patched, patch_addr, buf, 2);
+		ut16 insn = rz_read_ble16(buf, big_endian);
+		insn = (insn & ~field->mask) | (field->value & field->mask);
+		rz_write_ble16(buf, insn, big_endian);
+		rz_buf_write_at(buf_patched, patch_addr, buf, 2);
+		return;
+	}
+	}
+}
+
 /**
  * \brief Patches the field of a MIPS relocation.
  *
- * GP-relative, GOT and TLS fields are left alone, as an object has no layout
- * for them yet.
+ * A relocation of n64 composes up to three operations: each one after the first
+ * takes the value of the previous one as its addend and the special symbol of
+ * the relocation as its symbol, and only the last one is written, as in
+ * `%hi(%neg(%gp_rel(f)))` (GPREL16, SUB, HI16). A field whose value does not
+ * fit is left as it is.
  *
  * \param buf_patched Buffer from which the opcode is read and the patched opcode is written to.
  * \param patch_addr The address of the opcode being patched.
  * \param rel The relocation.
  * \param big_endian The endianness - true if BE, false if LE
+ * \param ctx The MIPS values of the relocation: gp, its GOT entry, ...
  * \param fs Formular values to calculate the new relocation value.
  */
-static void patch_reloc_mips(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_addr, const RzBinElfReloc *rel, bool big_endian, const RelocFormularSymbols *fs) {
-	rz_return_if_fail(buf_patched && rel && fs);
-	ut32 mask = UT32_MAX;
-	ut64 val;
+static void patch_reloc_mips(RZ_INOUT RzBuffer *buf_patched, const ut64 patch_addr, const RzBinElfReloc *rel, bool big_endian, const MipsRelocContext *ctx, const RelocFormularSymbols *fs) {
+	rz_return_if_fail(buf_patched && rel && ctx && fs);
+	ut32 types[3] = { rel->type, R_MIPS_NONE, R_MIPS_NONE };
+	ut64 ssym = RSS_UNDEF;
+	if (ctx->is_64) {
+		types[0] = ELF64_MIPS_R_TYPE(rel->type);
+		types[1] = ELF64_MIPS_R_TYPE2(rel->type);
+		types[2] = ELF64_MIPS_R_TYPE3(rel->type);
+		ssym = ELF64_MIPS_R_SSYM(rel->type);
+	}
+	size_t count = types[2] != R_MIPS_NONE ? 3 : types[1] != R_MIPS_NONE ? 2
+									     : 1;
 
-	switch (rel->type) {
-	default:
-		UNHANDL_DEF("MIPS", rel->type);
-		return;
-	case R_MIPS_NONE:
-	case R_MIPS_JALR:
-		// R_MIPS_JALR only allows turning the call into a direct branch.
-		return;
-	case R_MIPS_16: {
-		ut8 buf[2];
-		rz_write_ble16(buf, fs->S + fs->A, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, sizeof(buf));
-		return;
+	RelocFormularSymbols op_fs = *fs;
+	MipsRelocContext op_ctx = *ctx;
+	MipsField field;
+	for (size_t i = 0; i < count; i++) {
+		if (!mips_reloc_field(types[i], rel, &op_ctx, &op_fs, &field)) {
+			UNHANDL_DEF("MIPS", types[i]);
+			return;
+		}
+		if (i + 1 == count) {
+			break;
+		}
+		// The next operation adds the special symbol to this value.
+		op_fs.A = field.value;
+		switch (ssym) {
+		case RSS_GP:
+			op_fs.S = ctx->gp;
+			break;
+		case RSS_GP0:
+			op_fs.S = ctx->gp0;
+			break;
+		case RSS_LOC:
+			op_fs.S = fs->P;
+			break;
+		default:
+			op_fs.S = 0;
+			break;
+		}
+		op_ctx.local = false;
+		op_ctx.gp_disp = false;
 	}
-	case R_MIPS_32:
-		val = fs->S + fs->A;
-		break;
-	case R_MIPS_REL32:
-		// Without a symbol, the word is rebased with the image.
-		val = (rel->sym ? fs->S : fs->B) + fs->A;
-		break;
-	case R_MIPS_26:
-		// The upper bits of the target come from the address of the delay slot.
-		mask = 0x3ffffff;
-		val = (fs->S + fs->A) >> 2;
-		break;
-	case R_MIPS_HI16:
-		// Rounded, as the LO16 half is added as a signed immediate.
-		mask = 0xffff;
-		val = (fs->S + fs->A + 0x8000) >> 16;
-		break;
-	case R_MIPS_LO16:
-		mask = 0xffff;
-		val = fs->S + fs->A;
-		break;
-	case R_MIPS_PC16:
-		mask = 0xffff;
-		val = (fs->S + fs->A - fs->P) >> 2;
-		break;
-	case R_MIPS_PC32:
-		val = fs->S + fs->A - fs->P;
-		break;
-	case R_MIPS_PC21_S2:
-		mask = 0x1fffff;
-		val = (fs->S + fs->A - fs->P) >> 2;
-		break;
-	case R_MIPS_PC26_S2:
-		mask = 0x3ffffff;
-		val = (fs->S + fs->A - fs->P) >> 2;
-		break;
-	case R_MIPS_PC18_S3:
-		// LDPC loads from the doubleword-aligned PC.
-		mask = 0x3ffff;
-		val = (fs->S + fs->A - (fs->P & ~7ULL)) >> 3;
-		break;
-	case R_MIPS_PC19_S2:
-		mask = 0x7ffff;
-		val = (fs->S + fs->A - fs->P) >> 2;
-		break;
-	case R_MIPS_PCHI16:
-		mask = 0xffff;
-		val = (fs->S + fs->A - fs->P + 0x8000) >> 16;
-		break;
-	case R_MIPS_PCLO16:
-		mask = 0xffff;
-		val = fs->S + fs->A - fs->P;
-		break;
-	case R_MIPS_REL32 | (R_MIPS_64 << 8): {
-		// Composed with R_MIPS_64, R_MIPS_REL32 relocates a doubleword.
-		ut8 buf[8];
-		rz_write_ble64(buf, (rel->sym ? fs->S : fs->B) + fs->A, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, sizeof(buf));
-		return;
+	if (field.kind != MIPS_FIELD_NONE && mips_field_fits(&field)) {
+		mips_field_write(buf_patched, patch_addr, big_endian, &field);
 	}
-	case R_MICROMIPS_JALR:
-		return;
-	case R_MICROMIPS_26_S1:
-		patch_mips_halfwords(buf_patched, big_endian, patch_addr, 0x3ffffff, (fs->S + fs->A) >> 1);
-		return;
-	case R_MICROMIPS_HI16:
-		patch_mips_halfwords(buf_patched, big_endian, patch_addr, 0xffff, (fs->S + fs->A + 0x8000) >> 16);
-		return;
-	case R_MICROMIPS_LO16:
-		patch_mips_halfwords(buf_patched, big_endian, patch_addr, 0xffff, fs->S + fs->A);
-		return;
-	case R_MICROMIPS_PC16_S1:
-		patch_mips_halfwords(buf_patched, big_endian, patch_addr, 0xffff, (fs->S + fs->A - fs->P) >> 1);
-		return;
-	case R_MICROMIPS_PC23_S2:
-		// ADDIUPC adds to the word-aligned PC.
-		patch_mips_halfwords(buf_patched, big_endian, patch_addr, 0x7fffff, (fs->S + fs->A - (fs->P & ~3ULL)) >> 2);
-		return;
-	case R_MICROMIPS_PC7_S1:
-	case R_MICROMIPS_PC10_S1: {
-		ut16 field = rel->type == R_MICROMIPS_PC7_S1 ? 0x7f : 0x3ff;
-		ut8 buf[2] = { 0 };
-		rz_buf_read_at(buf_patched, patch_addr, buf, sizeof(buf));
-		ut16 insn = rz_read_ble16(buf, big_endian);
-		insn = (insn & ~field) | (((fs->S + fs->A - fs->P) >> 1) & field);
-		rz_write_ble16(buf, insn, big_endian);
-		rz_buf_write_at(buf_patched, patch_addr, buf, sizeof(buf));
-		return;
-	}
-	case R_MIPS16_26:
-		patch_mips_halfwords(buf_patched, big_endian, patch_addr, 0x3ffffff, mips16_jal_target_bits((fs->S + fs->A) >> 2));
-		return;
-	case R_MIPS16_HI16:
-		patch_mips_halfwords(buf_patched, big_endian, patch_addr, 0x7ff001f, mips16_extended_imm_bits((fs->S + fs->A + 0x8000) >> 16));
-		return;
-	case R_MIPS16_LO16:
-		patch_mips_halfwords(buf_patched, big_endian, patch_addr, 0x7ff001f, mips16_extended_imm_bits(fs->S + fs->A));
-		return;
-	case R_MIPS16_PC16_S1:
-		patch_mips_halfwords(buf_patched, big_endian, patch_addr, 0x7ff001f, mips16_extended_imm_bits((fs->S + fs->A - fs->P) >> 1));
-		return;
-	case R_MIPS_GPREL16: UNHANDL("R_MIPS_GPREL16");
-	case R_MIPS_LITERAL: UNHANDL("R_MIPS_LITERAL");
-	case R_MIPS_GOT16: UNHANDL("R_MIPS_GOT16");
-	case R_MIPS_CALL16: UNHANDL("R_MIPS_CALL16");
-	case R_MIPS_GPREL32: UNHANDL("R_MIPS_GPREL32");
-	case R_MIPS_SHIFT5: UNHANDL("R_MIPS_SHIFT5");
-	case R_MIPS_SHIFT6: UNHANDL("R_MIPS_SHIFT6");
-	case R_MIPS_64: UNHANDL("R_MIPS_64");
-	case R_MIPS_GOT_DISP: UNHANDL("R_MIPS_GOT_DISP");
-	case R_MIPS_GOT_PAGE: UNHANDL("R_MIPS_GOT_PAGE");
-	case R_MIPS_GOT_OFST: UNHANDL("R_MIPS_GOT_OFST");
-	case R_MIPS_GOT_HI16: UNHANDL("R_MIPS_GOT_HI16");
-	case R_MIPS_GOT_LO16: UNHANDL("R_MIPS_GOT_LO16");
-	case R_MIPS_SUB: UNHANDL("R_MIPS_SUB");
-	case R_MIPS_INSERT_A: UNHANDL("R_MIPS_INSERT_A");
-	case R_MIPS_INSERT_B: UNHANDL("R_MIPS_INSERT_B");
-	case R_MIPS_DELETE: UNHANDL("R_MIPS_DELETE");
-	case R_MIPS_HIGHER: UNHANDL("R_MIPS_HIGHER");
-	case R_MIPS_HIGHEST: UNHANDL("R_MIPS_HIGHEST");
-	case R_MIPS_CALL_HI16: UNHANDL("R_MIPS_CALL_HI16");
-	case R_MIPS_CALL_LO16: UNHANDL("R_MIPS_CALL_LO16");
-	case R_MIPS_SCN_DISP: UNHANDL("R_MIPS_SCN_DISP");
-	case R_MIPS_REL16: UNHANDL("R_MIPS_REL16");
-	case R_MIPS_ADD_IMMEDIATE: UNHANDL("R_MIPS_ADD_IMMEDIATE");
-	case R_MIPS_PJUMP: UNHANDL("R_MIPS_PJUMP");
-	case R_MIPS_RELGOT: UNHANDL("R_MIPS_RELGOT");
-	case R_MIPS_TLS_DTPMOD32: UNHANDL("R_MIPS_TLS_DTPMOD32");
-	case R_MIPS_TLS_DTPREL32: UNHANDL("R_MIPS_TLS_DTPREL32");
-	case R_MIPS_TLS_DTPMOD64: UNHANDL("R_MIPS_TLS_DTPMOD64");
-	case R_MIPS_TLS_DTPREL64: UNHANDL("R_MIPS_TLS_DTPREL64");
-	case R_MIPS_TLS_GD: UNHANDL("R_MIPS_TLS_GD");
-	case R_MIPS_TLS_LDM: UNHANDL("R_MIPS_TLS_LDM");
-	case R_MIPS_TLS_DTPREL_HI16: UNHANDL("R_MIPS_TLS_DTPREL_HI16");
-	case R_MIPS_TLS_DTPREL_LO16: UNHANDL("R_MIPS_TLS_DTPREL_LO16");
-	case R_MIPS_TLS_GOTTPREL: UNHANDL("R_MIPS_TLS_GOTTPREL");
-	case R_MIPS_TLS_TPREL32: UNHANDL("R_MIPS_TLS_TPREL32");
-	case R_MIPS_TLS_TPREL64: UNHANDL("R_MIPS_TLS_TPREL64");
-	case R_MIPS_TLS_TPREL_HI16: UNHANDL("R_MIPS_TLS_TPREL_HI16");
-	case R_MIPS_TLS_TPREL_LO16: UNHANDL("R_MIPS_TLS_TPREL_LO16");
-	case R_MIPS_GLOB_DAT: UNHANDL("R_MIPS_GLOB_DAT");
-	case R_MIPS_COPY: UNHANDL("R_MIPS_COPY");
-	case R_MIPS_JUMP_SLOT: UNHANDL("R_MIPS_JUMP_SLOT");
-	case R_MICROMIPS_GPREL16: UNHANDL("R_MICROMIPS_GPREL16");
-	case R_MICROMIPS_LITERAL: UNHANDL("R_MICROMIPS_LITERAL");
-	case R_MICROMIPS_GOT16: UNHANDL("R_MICROMIPS_GOT16");
-	case R_MICROMIPS_CALL16: UNHANDL("R_MICROMIPS_CALL16");
-	case R_MICROMIPS_GOT_DISP: UNHANDL("R_MICROMIPS_GOT_DISP");
-	case R_MICROMIPS_GOT_PAGE: UNHANDL("R_MICROMIPS_GOT_PAGE");
-	case R_MICROMIPS_GOT_OFST: UNHANDL("R_MICROMIPS_GOT_OFST");
-	case R_MICROMIPS_GOT_HI16: UNHANDL("R_MICROMIPS_GOT_HI16");
-	case R_MICROMIPS_GOT_LO16: UNHANDL("R_MICROMIPS_GOT_LO16");
-	case R_MICROMIPS_SUB: UNHANDL("R_MICROMIPS_SUB");
-	case R_MICROMIPS_HIGHER: UNHANDL("R_MICROMIPS_HIGHER");
-	case R_MICROMIPS_HIGHEST: UNHANDL("R_MICROMIPS_HIGHEST");
-	case R_MICROMIPS_CALL_HI16: UNHANDL("R_MICROMIPS_CALL_HI16");
-	case R_MICROMIPS_CALL_LO16: UNHANDL("R_MICROMIPS_CALL_LO16");
-	case R_MICROMIPS_SCN_DISP: UNHANDL("R_MICROMIPS_SCN_DISP");
-	case R_MICROMIPS_HI0_LO16: UNHANDL("R_MICROMIPS_HI0_LO16");
-	case R_MICROMIPS_TLS_GD: UNHANDL("R_MICROMIPS_TLS_GD");
-	case R_MICROMIPS_TLS_LDM: UNHANDL("R_MICROMIPS_TLS_LDM");
-	case R_MICROMIPS_TLS_DTPREL_HI16: UNHANDL("R_MICROMIPS_TLS_DTPREL_HI16");
-	case R_MICROMIPS_TLS_DTPREL_LO16: UNHANDL("R_MICROMIPS_TLS_DTPREL_LO16");
-	case R_MICROMIPS_TLS_GOTTPREL: UNHANDL("R_MICROMIPS_TLS_GOTTPREL");
-	case R_MICROMIPS_TLS_TPREL_HI16: UNHANDL("R_MICROMIPS_TLS_TPREL_HI16");
-	case R_MICROMIPS_TLS_TPREL_LO16: UNHANDL("R_MICROMIPS_TLS_TPREL_LO16");
-	case R_MICROMIPS_GPREL7_S2: UNHANDL("R_MICROMIPS_GPREL7_S2");
-	case R_MIPS_EH: UNHANDL("R_MIPS_EH");
-	case R_MIPS_GNU_REL16_S2: UNHANDL("R_MIPS_GNU_REL16_S2");
-	case R_MIPS_GNU_VTINHERIT: UNHANDL("R_MIPS_GNU_VTINHERIT");
-	case R_MIPS_GNU_VTENTRY: UNHANDL("R_MIPS_GNU_VTENTRY");
-	}
-	patch_val_over_mask_32(buf_patched, big_endian, patch_addr, mask, val);
 }
 
 // For arm group relocations related to ALU instructions
@@ -3903,6 +4238,88 @@ static bool patch_x86_tls_reloc(ELFOBJ *bin, const RzBinElfReloc *rel, ut64 patc
 	return true;
 }
 
+/**
+ * \brief The start of the allocated section that holds \p vaddr, or UT64_MAX.
+ *
+ * \param bin The ELF object.
+ * \param vaddr The address.
+ */
+static ut64 mips_section_start(RZ_NONNULL ELFOBJ *bin, ut64 vaddr) {
+	RzBinElfSection *section;
+	rz_bin_elf_foreach_sections(bin, section) {
+		if (section->is_valid && section->rva != UT64_MAX && (section->flags & SHF_ALLOC) &&
+			vaddr >= section->rva && vaddr - section->rva < RZ_MAX(section->size, 1)) {
+			return section->rva;
+		}
+	}
+	return UT64_MAX;
+}
+
+/**
+ * \brief Gathers the MIPS values that patching \p rel needs.
+ *
+ * \param bin The ELF object.
+ * \param rel The relocation.
+ * \param ctx Set to the values.
+ * \param fs The formula symbols: S becomes gp for __gnu_local_gp.
+ */
+static void mips_reloc_context(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL const RzBinElfReloc *rel, RZ_NONNULL RZ_OUT MipsRelocContext *ctx, RZ_NONNULL RZ_INOUT RelocFormularSymbols *fs) {
+	const RzBinElfMipsGot *got = bin->mips_got;
+	memset(ctx, 0, sizeof(*ctx));
+	ctx->is_64 = bin->ehdr.e_ident[EI_CLASS] == ELFCLASS64;
+	ctx->is_rel = bin->ehdr.e_type == ET_REL;
+	ctx->has_gp = got;
+	ctx->gp = got ? got->gp : 0;
+	ctx->gp0 = got ? got->gp0 : 0;
+	ctx->got_entry = Elf_(rz_bin_elf_mips_got_entry)(bin, rel);
+	ctx->section = UT64_MAX;
+	ctx->tls_offset = UT64_MAX;
+	ctx->gp_disp = got && rel->sym && rel->sym == got->gp_disp;
+	if (got && rel->sym && rel->sym == got->gnu_local_gp) {
+		// the gp of non-PIC code that uses abicalls
+		fs->S = got->gp;
+	}
+
+	// The symbol, its section and its TLS offset take a walk over the symbols
+	// or the sections: only for the types that use them.
+	ut32 type = ctx->is_64 ? ELF64_MIPS_R_TYPE((ut32)rel->type) : (ut32)rel->type;
+	bool is_tls = (type >= R_MIPS_TLS_DTPMOD32 && type <= R_MIPS_TLS_TPREL_LO16) ||
+		(type >= R_MIPS16_TLS_GD && type <= R_MIPS16_TLS_TPREL_LO16) ||
+		(type >= R_MICROMIPS_TLS_GD && type <= R_MICROMIPS_TLS_TPREL_LO16);
+	switch (type) {
+	case R_MIPS_SCN_DISP:
+	case R_MICROMIPS_SCN_DISP:
+		ctx->section = mips_section_start(bin, fs->S);
+		return;
+	case R_MIPS_GPREL16:
+	case R_MIPS_LITERAL:
+	case R_MIPS_GPREL32:
+	case R_MIPS_GOT_OFST:
+	case R_MICROMIPS_GPREL16:
+	case R_MICROMIPS_LITERAL:
+	case R_MICROMIPS_GPREL7_S2:
+	case R_MICROMIPS_GOT_OFST:
+	case R_MIPS16_GPREL:
+		break;
+	default:
+		if (!is_tls) {
+			return;
+		}
+		break;
+	}
+	RzBinElfSymbol *symbol = rel->sym ? Elf_(rz_bin_elf_get_symbol)(bin, rel->sym) : NULL;
+	ctx->local = symbol && RZ_STR_EQ(symbol->bind, RZ_BIN_BIND_LOCAL_STR);
+	if (!is_tls || !symbol || symbol->vaddr == UT64_MAX) {
+		return;
+	}
+	if (ctx->is_rel) {
+		ctx->tls_offset = Elf_(rz_bin_elf_mips_tls_offset)(bin, fs->S + fs->A);
+	} else if (RZ_STR_EQ(symbol->type, RZ_BIN_TYPE_TLS_STR)) {
+		// The value of a TLS symbol of a linked file is its offset in the TLS segment.
+		ctx->tls_offset = fs->S + fs->A;
+	}
+}
+
 void Elf_(rz_bin_elf_patch_relocation)(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL RzBinElfReloc *rel, ut64 S, ut64 Z, ut64 B, ut64 L, ut64 GOT) {
 	rz_return_if_fail(bin && rel);
 	ut16 e_machine = bin->ehdr.e_machine;
@@ -3943,9 +4360,17 @@ void Elf_(rz_bin_elf_patch_relocation)(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL RzBinE
 		/* fall-thru */
 	case EM_MIPS_RS3_LE:
 		/* fall-thru */
-	case EM_MIPS:
-		patch_reloc_mips(bin->buf_patched, patch_addr, rel, big_endian, &formular_sym);
+	case EM_MIPS: {
+		if (Elf_(rz_bin_elf_mips_got_is_entry)(bin, rel)) {
+			// An entry of the GOT of an object, which is not in the file.
+			Elf_(rz_bin_elf_mips_got_set)(bin, rel->vaddr, S + rel->addend);
+			break;
+		}
+		MipsRelocContext mips_ctx;
+		mips_reloc_context(bin, rel, &mips_ctx, &formular_sym);
+		patch_reloc_mips(bin->buf_patched, patch_addr, rel, big_endian, &mips_ctx, &formular_sym);
 		break;
+	}
 	case EM_386:
 		patch_reloc_x86_32(bin->buf_patched, patch_addr, rel, &formular_sym);
 		break;

@@ -1,0 +1,10 @@
+default.cc=v850
+
+v850=cc
+cc.v850.arg0=r6
+cc.v850.arg1=r7
+cc.v850.arg2=r8
+cc.v850.arg3=r9
+cc.v850.argn=stack
+cc.v850.maxargs=4
+cc.v850.ret=r10

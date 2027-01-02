@@ -127,7 +127,7 @@ typedef struct {
 	ut8 mark; ///< Byte, required to be zero.
 	ut32 timestamp; ///< File creation date in Microsoft’s ’fstat()’ format.
 	ut8 n; ///< Pathname length, n max 255, so name array len is 255
-	char pathname[MAX_NAME_LEN]; ///< specifies the Pathname of one file. In case of iTyp 4, more than one pathname may be specified.
+	char pathname[MAX_NAME_LEN_TERM]; ///< specifies the Pathname of one file. In case of iTyp 4, more than one pathname may be specified.
 } OMF_deplsts;
 
 /**
@@ -171,14 +171,14 @@ typedef struct {
 typedef struct {
 	ut16 index;
 	ut8 count;
-	ut32 sections[MAX_NAME_LEN];
+	ut32 sections[MAX_NAME_LEN_TERM];
 	ut32 vaddr;
 } OMF_group;
 
 typedef struct {
 	ut16 type_index;
 	ut8 n;
-	char name[MAX_NAME_LEN];
+	char name[MAX_NAME_LEN_TERM];
 	ut8 record_type;
 } OMF_extdef;
 
@@ -191,7 +191,7 @@ typedef struct {
 	OMF_segment **sections;
 	int SEC_INDEX;
 	ut32 nb_section;
-	char source_filename[MAX_NAME_LEN];
+	char source_filename[MAX_NAME_LEN_TERM];
 	OMF_record_handler *records;
 	RzPVector /*<OMF_lnames *>*/ *lnames_vec;
 	RzPVector /*<OMF_pes *>*/ *pe_vec;
@@ -234,11 +234,7 @@ bool rz_bin_format_omf96_post_init(RZ_NONNULL const void *target_obj);
 RzPVector /*<RzBinSection *>*/ *omf96_sections(RZ_NONNULL const void *target_obj);
 RzPVector /*<RzBinSection *>*/ *omf96_maps(RZ_NONNULL const void *target_obj);
 RzPVector /*<RzBinSection *>*/ *omf96_symbols(RZ_NONNULL const void *target_obj);
-
-const char *get_data_type(const ut8 data_type);
-ut8 fixup_location_bits(const ut8 type);
 ut64 omf_align_to_bytes(const ut8 seg_alignment);
-
 ut64 rz_bin_omf96_get_paddr_sym(RZ_NONNULL const void *target_obj, const ut16 symbol_seg_idx, const ut32 symbol_offset);
 
 #endif

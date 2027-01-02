@@ -5,6 +5,10 @@
 
 #include "pe.h"
 
+#define PE_MAX_EXPORTS 0xffff ///< limit of the functions and of the names, whose ordinals have 16 bits
+
+#define COFF_LONG_NAME_LENGTH 127 ///< longest name of a symbol read from the string table
+
 typedef struct {
 	char shortname[8];
 	ut32 value;
@@ -14,298 +18,289 @@ typedef struct {
 	ut8 numaux;
 } SymbolRecord;
 
-static void parse_symbol_record(SymbolRecord *record, const ut8 *buf, size_t index) {
-	memcpy(record->shortname, buf + index, sizeof(record->shortname));
-	index += sizeof(record->shortname);
-	record->value = rz_read_at_le32(buf, index);
-	index += sizeof(ut32);
-	record->secnum = rz_read_at_le16(buf, index);
-	index += sizeof(ut16);
-	record->symtype = rz_read_at_le16(buf, index);
-	index += sizeof(ut16);
-	record->symclass = buf[index];
-	index++;
-	record->numaux = buf[index];
+/**
+ * \brief Reads a record of the COFF symbol table
+ * \param b The buffer
+ * \param offset The offset of the record, moved past it
+ * \param record The record to fill
+ * \return true on success, false when the buffer ends before the record
+ */
+static bool read_symbol_record(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT SymbolRecord *record) {
+	return rz_buf_read_offset(b, offset, (ut8 *)record->shortname, sizeof(record->shortname)) &&
+		rz_buf_read_le32_offset(b, offset, &record->value) &&
+		rz_buf_read_le16_offset(b, offset, &record->secnum) &&
+		rz_buf_read_le16_offset(b, offset, &record->symtype) &&
+		rz_buf_read8_offset(b, offset, &record->symclass) &&
+		rz_buf_read8_offset(b, offset, &record->numaux);
 }
 
-static struct rz_bin_pe_export_t *parse_symbol_table(RzBinPEObj *bin, struct rz_bin_pe_export_t *exports, int sz) {
-	ut64 sym_tbl_off, num = 0;
-	const int srsz = COFF_SYMBOL_SIZE; // symbol record size
-	struct rz_bin_pe_section_t *sections = NULL;
-	struct rz_bin_pe_export_t *exp = NULL;
-	struct rz_bin_pe_export_t *new_exports = NULL;
-	const size_t export_t_sz = sizeof(struct rz_bin_pe_export_t);
-	int bufsz, i, shsz;
-	SymbolRecord sr;
-	ut64 text_off = 0LL;
-	ut64 text_rva = 0LL;
-	int textn = 0;
-	int exports_sz;
-	int symctr = 0;
-	ut8 *buf = NULL;
-
-	if (!bin || !bin->nt_headers) {
+/**
+ * \brief Adds the functions of the .text section of the COFF symbol table to the exports
+ * \param bin The PE object
+ * \param buf The buffer
+ * \param exports The exports, reallocated with the symbols after them; can be NULL
+ * \param nexports The number of exports, without the last one that ends them
+ * \return The exports, or NULL when there is no symbol table or on failure, in which
+ *         case exports is untouched
+ */
+static RZ_OWN struct pe_export_t *parse_symbol_table(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf, RZ_NULLABLE RZ_OWN struct pe_export_t *exports, size_t nexports) {
+	if (!bin->nt_headers) {
 		return NULL;
 	}
-
-	sym_tbl_off = bin->nt_headers->file_header.PointerToSymbolTable;
-	num = bin->nt_headers->file_header.NumberOfSymbols;
-	shsz = bufsz = num * srsz;
-	if (bufsz < 1 || bufsz > bin->size) {
+	const ut64 sym_tbl_off = bin->nt_headers->file_header.PointerToSymbolTable;
+	const ut64 num = bin->nt_headers->file_header.NumberOfSymbols;
+	const ut64 sym_tbl_size = num * COFF_SYMBOL_SIZE;
+	if (!sym_tbl_size || sym_tbl_size > bin->size) {
 		return NULL;
 	}
-	buf = calloc(num, srsz);
-	if (!buf) {
+	struct pe_export_t *new_exports = realloc(exports, (nexports + num + 1) * sizeof(struct pe_export_t));
+	if (!new_exports) {
 		return NULL;
 	}
-	exports_sz = export_t_sz * num;
-	if (exports) {
-		int osz = sz;
-		sz += exports_sz;
-		new_exports = realloc(exports, sz + export_t_sz);
-		if (!new_exports) {
-			free(buf);
-			return NULL;
-		}
-		exports = new_exports;
-		new_exports = NULL;
-		exp = (struct rz_bin_pe_export_t *)(((const ut8 *)exports) + osz);
-	} else {
-		sz = exports_sz;
-		exports = malloc(sz + export_t_sz);
-		exp = exports;
-	}
+	exports = new_exports;
+	struct pe_export_t *exp = exports + nexports;
 
-	sections = bin->sections;
-	for (i = 0; i < bin->num_sections; i++) {
+	ut64 text_off = 0;
+	ut64 text_rva = 0;
+	ut32 textn = 0;
+	for (ut32 i = 0; i < bin->num_sections; i++) {
 		// XXX search by section with +x permission since the section can be left blank
-		if (!strcmp((char *)sections[i].name, ".text")) {
-			text_rva = sections[i].vaddr;
-			text_off = sections[i].paddr;
+		if (!strcmp((char *)bin->sections[i].name, ".text")) {
+			text_rva = bin->sections[i].vaddr;
+			text_off = bin->sections[i].paddr;
 			textn = i + 1;
 		}
 	}
-	symctr = 0;
-	if (rz_buf_read_at(bin->b, sym_tbl_off, (ut8 *)buf, bufsz) > 0) {
-		for (i = 0; i < shsz; i += srsz) {
-			// sr = (SymbolRecord*) (buf + i);
-			if (i + sizeof(sr) >= bufsz) {
-				break;
+
+	size_t symctr = 0;
+	ut64 offset = sym_tbl_off;
+	for (ut64 i = 0; i < num; i++) {
+		ut64 record_offset = offset;
+		SymbolRecord sr;
+		if (!read_symbol_record(buf, &offset, &sr)) {
+			break;
+		}
+		if (sr.secnum != textn || sr.symtype != 32) {
+			continue;
+		}
+		struct pe_export_t *e = &exp[symctr];
+		if (sr.shortname[0]) {
+			// the name has 8 bytes at most and ends with a null byte only when it is shorter
+			memcpy(e->name, sr.shortname, sizeof(sr.shortname));
+			e->name[sizeof(sr.shortname)] = '\0';
+		} else {
+			// the name is in the string table, which follows the symbol table
+			ut64 index_offset = record_offset + 4;
+			ut32 index = 0;
+			char *name = NULL;
+			if (rz_buf_read_le32_offset(buf, &index_offset, &index) && sym_tbl_off + sym_tbl_size + index < bin->size) {
+				name = rz_buf_get_nstring(buf, sym_tbl_off + sym_tbl_size + index, COFF_LONG_NAME_LENGTH, false);
 			}
-			parse_symbol_record(&sr, buf, i);
-			// RZ_LOG_INFO("SECNUM %d\n", sr.secnum);
-			if (sr.secnum == textn) {
-				if (sr.symtype == 32) {
-					char shortname[9];
-					memcpy(shortname, sr.shortname, 8);
-					shortname[8] = 0;
-					if (*shortname) {
-						strncpy((char *)exp[symctr].name, shortname, PE_NAME_LENGTH - 1);
-					} else {
-						char *longname, name[128];
-						ut32 idx = rz_read_le32(buf + i + 4);
-						if (rz_buf_read_at(bin->b, sym_tbl_off + idx + shsz, (ut8 *)name, 128)) { // == 128) {
-							longname = name;
-							name[sizeof(name) - 1] = 0;
-							strncpy((char *)exp[symctr].name, longname, PE_NAME_LENGTH - 1);
-						} else {
-							sprintf((char *)exp[symctr].name, "unk_%d", symctr);
-						}
-					}
-					exp[symctr].name[PE_NAME_LENGTH] = '\0';
-					exp[symctr].libname[0] = '\0';
-					exp[symctr].vaddr = PE_(bin_pe_rva_to_va)(bin, text_rva + sr.value);
-					exp[symctr].paddr = text_off + sr.value;
-					exp[symctr].ordinal = symctr;
-					exp[symctr].forwarder[0] = 0;
-					exp[symctr].last = 0;
-					symctr++;
-				}
+			if (name) {
+				pe_copy_name(e->name, name, COFF_LONG_NAME_LENGTH);
+				free(name);
+			} else {
+				snprintf((char *)e->name, sizeof(e->name), "unk_%" PFMTSZu, symctr);
 			}
-		} // for
-	} // if read ok
+		}
+		e->name[PE_NAME_LENGTH] = '\0';
+		e->libname[0] = '\0';
+		e->vaddr = PE_(bin_pe_rva_to_va)(bin, text_rva + sr.value);
+		e->paddr = text_off + sr.value;
+		e->ordinal = symctr;
+		e->forwarder[0] = '\0';
+		e->last = 0;
+		symctr++;
+	}
 	exp[symctr].last = 1;
-	free(buf);
 	return exports;
 }
 
-static int read_image_export_directory(RzBuffer *b, ut64 addr, PE_(image_export_directory) * export_dir) {
-	st64 o_addr = rz_buf_tell(b);
-	if (rz_buf_seek(b, addr, RZ_BUF_SET) < 0) {
-		return -1;
-	}
-	ut8 buf[sizeof(PE_(image_export_directory))];
-	rz_buf_read(b, buf, sizeof(buf));
-	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), Characteristics, 32);
-	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), TimeDateStamp, 32);
-	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), MajorVersion, 16);
-	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), MinorVersion, 16);
-	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), Name, 32);
-	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), Base, 32);
-	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), NumberOfFunctions, 32);
-	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), NumberOfNames, 32);
-	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), AddressOfFunctions, 32);
-	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), AddressOfNames, 32);
-	PE_READ_STRUCT_FIELD(export_dir, PE_(image_export_directory), AddressOfOrdinals, 32);
-	rz_buf_seek(b, o_addr, RZ_BUF_SET);
-	return sizeof(PE_(image_export_directory));
+/**
+ * \brief Reads the export directory
+ * \param b The buffer
+ * \param offset The offset of the directory, moved past it
+ * \param export_dir The directory to fill
+ * \return true on success, false when the buffer ends before the directory
+ */
+static bool read_image_export_directory(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT PE_(image_export_directory) * export_dir) {
+	return rz_buf_read_le32_offset(b, offset, &export_dir->Characteristics) &&
+		rz_buf_read_le32_offset(b, offset, &export_dir->TimeDateStamp) &&
+		rz_buf_read_le16_offset(b, offset, &export_dir->MajorVersion) &&
+		rz_buf_read_le16_offset(b, offset, &export_dir->MinorVersion) &&
+		rz_buf_read_le32_offset(b, offset, &export_dir->Name) &&
+		rz_buf_read_le32_offset(b, offset, &export_dir->Base) &&
+		rz_buf_read_le32_offset(b, offset, &export_dir->NumberOfFunctions) &&
+		rz_buf_read_le32_offset(b, offset, &export_dir->NumberOfNames) &&
+		rz_buf_read_le32_offset(b, offset, &export_dir->AddressOfFunctions) &&
+		rz_buf_read_le32_offset(b, offset, &export_dir->AddressOfNames) &&
+		rz_buf_read_le32_offset(b, offset, &export_dir->AddressOfOrdinals);
 }
 
-int PE_(bin_pe_init_exports)(RzBinPEObj *bin) {
-	PE_(image_data_directory) *data_dir_export = &bin->data_directory[PE_IMAGE_DIRECTORY_ENTRY_EXPORT];
-	PE_DWord export_dir_paddr = PE_(bin_pe_rva_to_paddr)(bin, data_dir_export->VirtualAddress);
-	if (!export_dir_paddr) {
-		// This export-dir-paddr should only appear in DLL files
-		// RZ_LOG_INFO("Warning: Cannot find the paddr of the export directory\n");
+/**
+ * \brief Reads the export directory, which DLLs have
+ * \param bin The PE object
+ * \param buf The buffer
+ * \return true when the file has an export directory, false otherwise
+ */
+RZ_IPI bool PE_(bin_pe_init_exports)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	rz_return_val_if_fail(bin && bin->data_directory, false);
+	const PE_(image_data_directory) *data_dir_export = &bin->data_directory[PE_IMAGE_DIRECTORY_ENTRY_EXPORT];
+	ut64 offset = PE_(bin_pe_rva_to_paddr)(bin, data_dir_export->VirtualAddress);
+	if (!offset) {
 		return false;
 	}
-	// sdb_setn (DB, "hdr.exports_directory", export_dir_paddr);
-	// RZ_LOG_INFO("Pexports paddr at 0x%"PFMT64x"\n", export_dir_paddr);
-	if (!(bin->export_directory = malloc(sizeof(PE_(image_export_directory))))) {
-		rz_sys_perror("malloc (export directory)");
+	bin->export_directory = RZ_NEW0(PE_(image_export_directory));
+	if (!bin->export_directory) {
 		return false;
 	}
-	if (read_image_export_directory(bin->b, export_dir_paddr, bin->export_directory) < 0) {
-		RZ_LOG_INFO("read (export directory)\n");
+	if (!read_image_export_directory(buf, &offset, bin->export_directory)) {
+		RZ_LOG_INFO("pe: cannot read the export directory\n");
 		RZ_FREE(bin->export_directory);
 		return false;
 	}
 	return true;
 }
 
-struct rz_bin_pe_export_t *PE_(rz_bin_pe_get_exports)(RzBinPEObj *bin) {
-	rz_return_val_if_fail(bin, NULL);
-	struct rz_bin_pe_export_t *exp, *exports = NULL;
-	PE_Word function_ordinal = 0;
-	PE_VWord functions_paddr, names_paddr, ordinals_paddr, function_rva, name_vaddr, name_paddr;
-	char function_name[PE_NAME_LENGTH + 1], forwarder_name[PE_NAME_LENGTH + 1];
-	char dll_name[PE_NAME_LENGTH + 1];
-	PE_(image_data_directory) * data_dir_export;
-	PE_VWord export_dir_rva;
-	int n, i, export_dir_size;
-	st64 exports_sz = 0;
-
+/**
+ * \brief Reads the exports of the export directory and the functions of the COFF symbol table
+ * \param bin The PE object
+ * \param buf The buffer
+ * \return The exports, ended by one whose `last` is set, or NULL when there are none
+ */
+static RZ_OWN struct pe_export_t *read_exports(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
 	if (!bin->data_directory) {
 		return NULL;
 	}
-	data_dir_export = &bin->data_directory[PE_IMAGE_DIRECTORY_ENTRY_EXPORT];
-	export_dir_rva = data_dir_export->VirtualAddress;
-	export_dir_size = data_dir_export->Size;
+	const PE_(image_data_directory) *data_dir_export = &bin->data_directory[PE_IMAGE_DIRECTORY_ENTRY_EXPORT];
+	const PE_VWord export_dir_rva = data_dir_export->VirtualAddress;
+	const PE_VWord export_dir_size = data_dir_export->Size;
+	const PE_(image_export_directory) *dir = bin->export_directory;
+	struct pe_export_t *exports = NULL;
 	PE_VWord *func_rvas = NULL;
 	PE_Word *ordinals = NULL;
-	if (bin->export_directory) {
-		if (bin->export_directory->NumberOfFunctions + 1 <
-			bin->export_directory->NumberOfFunctions) {
-			// avoid integer overflow
+	char *dll_name = NULL;
+	size_t nexports = 0;
+	if (dir) {
+		// pe_export_t is more than 768 bytes, so the counts are limited to avoid huge
+		// allocations on broken files
+		if (dir->NumberOfFunctions >= PE_MAX_EXPORTS || dir->NumberOfNames > PE_MAX_EXPORTS) {
+			RZ_LOG_INFO("pe: too many exports\n");
 			return NULL;
 		}
-		exports_sz = (bin->export_directory->NumberOfFunctions + 1) * sizeof(struct rz_bin_pe_export_t);
-		// we cant exit with export_sz > bin->size, us rz_bin_pe_export_t is 256+256+8+8+8+4 bytes is easy get over file size
-		// to avoid fuzzing we can abort on export_directory->NumberOfFunctions>0xffff
-		if (exports_sz < 0 || bin->export_directory->NumberOfFunctions + 1 > 0xffff) {
-			return NULL;
-		}
-		if (!(exports = malloc(exports_sz))) {
-			return NULL;
-		}
-		if (rz_buf_read_at(bin->b, PE_(bin_pe_rva_to_paddr)(bin, bin->export_directory->Name), (ut8 *)dll_name, PE_NAME_LENGTH) < 1) {
-			// we dont stop if dll name cant be read, we set dllname to null and continue
-			RZ_LOG_INFO("read (dll name)\n");
-			dll_name[0] = '\0';
-		}
-		functions_paddr = PE_(bin_pe_rva_to_paddr)(bin, bin->export_directory->AddressOfFunctions);
-		names_paddr = PE_(bin_pe_rva_to_paddr)(bin, bin->export_directory->AddressOfNames);
-		ordinals_paddr = PE_(bin_pe_rva_to_paddr)(bin, bin->export_directory->AddressOfOrdinals);
-
-		const size_t names_sz = bin->export_directory->NumberOfNames * sizeof(PE_Word);
-		const size_t funcs_sz = bin->export_directory->NumberOfFunctions * sizeof(PE_VWord);
-		ordinals = malloc(names_sz);
-		func_rvas = malloc(funcs_sz);
-		if (!ordinals || !func_rvas) {
+		exports = RZ_NEWS(struct pe_export_t, dir->NumberOfFunctions + 1);
+		ordinals = RZ_NEWS(PE_Word, RZ_MAX(dir->NumberOfNames, 1));
+		func_rvas = RZ_NEWS(PE_VWord, RZ_MAX(dir->NumberOfFunctions, 1));
+		if (!exports || !ordinals || !func_rvas) {
 			goto beach;
 		}
-		int r = rz_buf_read_at(bin->b, ordinals_paddr, (ut8 *)ordinals, names_sz);
-		if (r != names_sz) {
+		ut64 dll_name_offset = PE_(bin_pe_rva_to_paddr)(bin, dir->Name);
+		dll_name = dll_name_offset < bin->size ? rz_buf_get_nstring(buf, dll_name_offset, PE_NAME_LENGTH, false) : NULL;
+		if (!dll_name) {
+			// the exports are read even without the name of the library
+			RZ_LOG_INFO("pe: cannot read the name of the library of the exports\n");
+		}
+		const ut64 names_paddr = PE_(bin_pe_rva_to_paddr)(bin, dir->AddressOfNames);
+		ut64 offset = PE_(bin_pe_rva_to_paddr)(bin, dir->AddressOfOrdinals);
+		if (!rz_buf_read_ble16_array_offset(buf, &offset, ordinals, dir->NumberOfNames, bin->big_endian)) {
 			goto beach;
 		}
-		r = rz_buf_read_at(bin->b, functions_paddr, (ut8 *)func_rvas, funcs_sz);
-		if (r != funcs_sz) {
+		offset = PE_(bin_pe_rva_to_paddr)(bin, dir->AddressOfFunctions);
+		if (!rz_buf_read_ble32_array_offset(buf, &offset, func_rvas, dir->NumberOfFunctions, bin->big_endian)) {
 			goto beach;
 		}
-		for (i = 0; i < bin->export_directory->NumberOfFunctions; i++) {
-			// get vaddr from AddressOfFunctions array
-			function_rva = rz_read_at_ble32((ut8 *)func_rvas, i * sizeof(PE_VWord), bin->big_endian);
-			// have exports by name?
-			if (bin->export_directory->NumberOfNames > 0) {
-				// search for value of i into AddressOfOrdinals
-				name_vaddr = 0;
-				for (n = 0; n < bin->export_directory->NumberOfNames; n++) {
-					PE_Word fo = rz_read_at_ble16((ut8 *)ordinals, n * sizeof(PE_Word), bin->big_endian);
-					// if exist this index into AddressOfOrdinals
-					if (i == fo) {
-						function_ordinal = fo;
-						// get the VA of export name  from AddressOfNames
-						if (!rz_buf_read_le32_at(bin->b, names_paddr + n * sizeof(PE_VWord), &name_vaddr)) {
-							goto beach;
-						}
-						break;
-					}
+		for (ut32 i = 0; i < dir->NumberOfFunctions; i++) {
+			const PE_VWord function_rva = func_rvas[i];
+			PE_Word function_ordinal = i;
+			char *function_name = NULL;
+			// the export has a name when its index is in AddressOfOrdinals
+			for (ut32 n = 0; n < dir->NumberOfNames; n++) {
+				if (ordinals[n] != i) {
+					continue;
 				}
-				// have an address into name_vaddr?
-				if (name_vaddr) {
-					// get the name of the Export
-					name_paddr = PE_(bin_pe_rva_to_paddr)(bin, name_vaddr);
-					if (rz_buf_read_at(bin->b, name_paddr, (ut8 *)function_name, PE_NAME_LENGTH) < 1) {
-						RZ_LOG_INFO("read (function name)\n");
-						exports[i].last = 1;
-						free(ordinals);
-						free(func_rvas);
-						return exports;
-					}
-				} else { // No name export, get the ordinal
-					function_ordinal = i;
-					snprintf(function_name, PE_NAME_LENGTH, "Ordinal_%i", i + bin->export_directory->Base);
+				ut64 name_rva_offset = names_paddr + (ut64)n * sizeof(PE_VWord);
+				PE_VWord name_rva = 0;
+				if (!rz_buf_read_le32_offset(buf, &name_rva_offset, &name_rva)) {
+					goto beach;
 				}
-			} else { // if export by name dont exist, get the ordinal taking in mind the Base value.
-				snprintf(function_name, PE_NAME_LENGTH, "Ordinal_%i", i + bin->export_directory->Base);
-			}
-			// check if VA are into export directory, this mean a forwarder export
-			if (function_rva >= export_dir_rva && function_rva < (export_dir_rva + export_dir_size)) {
-				// if forwarder, the VA point to Forwarded name
-				if (rz_buf_read_at(bin->b, PE_(bin_pe_rva_to_paddr)(bin, function_rva), (ut8 *)forwarder_name, PE_NAME_LENGTH) < 1) {
+				if (!name_rva) {
+					break;
+				}
+				ut64 name_offset = PE_(bin_pe_rva_to_paddr)(bin, name_rva);
+				function_name = name_offset < bin->size ? rz_buf_get_nstring(buf, name_offset, PE_NAME_LENGTH, false) : NULL;
+				if (!function_name) {
+					RZ_LOG_INFO("pe: cannot read the name of the export %" PFMT32u "\n", i);
 					exports[i].last = 1;
-					free(ordinals);
-					free(func_rvas);
-					return exports;
+					goto end;
 				}
-			} else { // no forwarder export
-				snprintf(forwarder_name, PE_NAME_LENGTH, "NONE");
+				break;
 			}
-			dll_name[PE_NAME_LENGTH] = '\0';
-			function_name[PE_NAME_LENGTH] = '\0';
+			if (!function_name) {
+				function_name = rz_str_newf("Ordinal_%" PFMT32u, i + dir->Base);
+			}
+			// the RVA of a forwarder points to the name of the forwarded function, in the export directory
+			char *forwarder_name = NULL;
+			if (function_rva >= export_dir_rva && function_rva < (ut64)export_dir_rva + export_dir_size) {
+				ut64 forwarder_offset = PE_(bin_pe_rva_to_paddr)(bin, function_rva);
+				forwarder_name = forwarder_offset < bin->size ? rz_buf_get_nstring(buf, forwarder_offset, PE_NAME_LENGTH, false) : NULL;
+				if (!forwarder_name) {
+					free(function_name);
+					exports[i].last = 1;
+					goto end;
+				}
+			}
 			exports[i].vaddr = PE_(bin_pe_rva_to_va)(bin, function_rva);
 			exports[i].paddr = PE_(bin_pe_rva_to_paddr)(bin, function_rva);
-			exports[i].ordinal = function_ordinal + bin->export_directory->Base;
-			memcpy(exports[i].forwarder, forwarder_name, PE_NAME_LENGTH);
-			exports[i].forwarder[PE_NAME_LENGTH] = '\0';
-			memcpy(exports[i].name, function_name, PE_NAME_LENGTH);
-			exports[i].name[PE_NAME_LENGTH] = '\0';
-			memcpy(exports[i].libname, dll_name, PE_NAME_LENGTH);
-			exports[i].libname[PE_NAME_LENGTH] = '\0';
+			exports[i].ordinal = function_ordinal + dir->Base;
+			pe_copy_name(exports[i].forwarder, forwarder_name ? forwarder_name : "NONE", PE_NAME_LENGTH);
+			pe_copy_name(exports[i].name, function_name ? function_name : "", PE_NAME_LENGTH);
+			pe_copy_name(exports[i].libname, dll_name ? dll_name : "", PE_NAME_LENGTH);
 			exports[i].last = 0;
+			free(function_name);
+			free(forwarder_name);
 		}
-		exports[i].last = 1;
-		free(ordinals);
-		free(func_rvas);
+		nexports = dir->NumberOfFunctions;
+		exports[nexports].last = 1;
+		RZ_FREE(ordinals);
+		RZ_FREE(func_rvas);
+		RZ_FREE(dll_name);
 	}
-	exp = parse_symbol_table(bin, exports, exports_sz - sizeof(struct rz_bin_pe_export_t));
+	struct pe_export_t *exp = parse_symbol_table(bin, buf, exports, nexports);
 	if (exp) {
 		exports = exp;
 	}
 	return exports;
+
+end:
+	free(ordinals);
+	free(func_rvas);
+	free(dll_name);
+	return exports;
+
 beach:
 	free(exports);
 	free(ordinals);
 	free(func_rvas);
+	free(dll_name);
 	return NULL;
+}
+
+/**
+ * \brief Reads the exports of the file into the object
+ * \param bin The PE object, with its export directory
+ * \param buf The buffer
+ */
+RZ_IPI void PE_(bin_pe_parse_exports)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	rz_return_if_fail(bin && buf);
+	bin->exports = read_exports(bin, buf);
+}
+
+/**
+ * \brief Returns the exports of the file
+ * \param bin The PE object
+ * \return The exports, ended by one whose `last` is set, or NULL when there are none
+ */
+RZ_BORROW const struct pe_export_t *PE_(bin_pe_get_exports)(RZ_NONNULL const PeObj *bin) {
+	rz_return_val_if_fail(bin, NULL);
+	return bin->exports;
 }

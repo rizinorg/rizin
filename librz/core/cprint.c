@@ -46,17 +46,16 @@ RZ_API RZ_OWN char *rz_core_hex_of_assembly(RzCore *core, const char *assembly) 
 		return NULL;
 	}
 	rz_asm_set_pc(core->rasm, core->offset);
-	RzAsmCode *acode = rz_asm_massemble(core->rasm, assembly);
+	RzAssemblerOutput *acode = rz_asm_assemble_source(core->rasm, assembly);
 	if (!acode) {
-		RZ_LOG_ERROR("Fail to assemble by rz_asm_massemble()\n");
+		RZ_LOG_ERROR("Fail to assemble by rz_asm_assemble_source()\n");
 		rz_strbuf_free(buf);
 		return NULL;
 	}
-	for (int i = 0; i < acode->len; i++) {
-		ut8 b = acode->bytes[i]; // core->print->big_endian? (bytes - 1 - i): i ];
-		rz_strbuf_appendf(buf, "%02x", b);
+	for (size_t i = 0; i < acode->size; i++) {
+		rz_strbuf_appendf(buf, "%02x", acode->bytes[i]);
 	}
-	rz_asm_code_free(acode);
+	rz_assembler_output_free(acode);
 	return rz_strbuf_drain(buf);
 }
 
@@ -73,31 +72,31 @@ RZ_API RZ_OWN char *rz_core_esil_of_assembly(RzCore *core, const char *assembly)
 		return NULL;
 	}
 	rz_asm_set_pc(core->rasm, core->offset);
-	RzAsmCode *acode = rz_asm_massemble(core->rasm, assembly);
+	RzAssemblerOutput *acode = rz_asm_assemble_source(core->rasm, assembly);
 	if (!acode) {
-		RZ_LOG_ERROR("Fail to assemble by rz_asm_massemble()\n");
+		RZ_LOG_ERROR("Fail to assemble by rz_asm_assemble_source()\n");
 		rz_strbuf_free(buf);
 		return NULL;
 	}
-	int printed = 0, bufsz = acode->len;
+	size_t printed = 0, bufsz = acode->size;
 	RzAnalysisOp aop = { 0 };
 	while (printed < bufsz) {
 		aop.size = 0;
 		rz_analysis_op_init(&aop);
 		if (rz_analysis_op(core->analysis, &aop, core->offset,
-			    (const ut8 *)acode->bytes + printed, bufsz - printed, RZ_ANALYSIS_OP_MASK_ESIL) <= 0 ||
+			    acode->bytes + printed, (int)RZ_MIN(bufsz - printed, (size_t)INT_MAX), RZ_ANALYSIS_OP_MASK_ESIL) <= 0 ||
 			aop.size < 1) {
 			RZ_LOG_ERROR("Cannot decode instruction\n");
 			rz_analysis_op_fini(&aop);
 			rz_strbuf_free(buf);
-			rz_asm_code_free(acode);
+			rz_assembler_output_free(acode);
 			return NULL;
 		}
 		rz_strbuf_appendf(buf, "%s\n", RZ_STRBUF_SAFEGET(&aop.esil));
 		printed += aop.size;
 		rz_analysis_op_fini(&aop);
 	}
-	rz_asm_code_free(acode);
+	rz_assembler_output_free(acode);
 	return rz_strbuf_drain(buf);
 }
 
@@ -115,14 +114,14 @@ RZ_API RZ_OWN char *rz_core_assembly_of_hex(RzCore *core, ut8 *hex, int len) {
 		return NULL;
 	}
 	rz_asm_set_pc(core->rasm, core->offset);
-	RzAsmCode *acode = rz_asm_mdisassemble(core->rasm, hex, len);
-	if (!acode) {
+	char *assembly = len >= 0 ? rz_asm_mdisassemble(core->rasm, hex, len) : NULL;
+	if (!assembly) {
 		RZ_LOG_ERROR("Invalid hexstr\n");
 		rz_strbuf_free(buf);
 		return NULL;
 	}
-	rz_strbuf_append(buf, acode->assembly);
-	rz_asm_code_free(acode);
+	rz_strbuf_append(buf, assembly);
+	free(assembly);
 	return rz_strbuf_drain(buf);
 }
 
@@ -260,18 +259,20 @@ static inline void len_fixup(RzCore *core, ut64 *addr, int *len) {
 		return;
 	}
 	bool is_positive = *len > 0;
-	if (RZ_ABS(*len) > core->blocksize_max) {
+	ut32 abs_len = is_positive ? (ut32)*len : (ut32)(-(st64)*len);
+	const ut32 max_len = RZ_MIN(core->blocksize_max, (ut32)INT_MAX);
+	if (abs_len > max_len) {
 		RZ_LOG_ERROR("this <len> is too big (0x%" PFMT32x
 			     " < 0x%" PFMT32x ").",
-			*len, core->blocksize_max);
-		*len = (int)core->blocksize_max;
+			abs_len, max_len);
+		abs_len = max_len;
 	}
+	*len = (int)abs_len;
 	if (is_positive) {
 		return;
 	}
-	*len = RZ_ABS(*len);
 	if (addr) {
-		*addr = *addr - *len;
+		*addr = *addr - abs_len;
 	}
 }
 
@@ -419,12 +420,12 @@ static inline char *ut64_to_hex(const ut64 x, const ut8 width) {
  */
 RZ_API RZ_OWN char *rz_core_print_hexdump_byline_str(RZ_NONNULL RzCore *core, bool hex_offset,
 	ut64 addr, int len, ut8 size) {
-	rz_return_val_if_fail(core, false);
+	rz_return_val_if_fail(core && (size == 1 || size == 2 || size == 4 || size == 8), NULL);
 	if (!len) {
 		return NULL;
 	}
 	len_fixup(core, &addr, &len);
-	ut8 *buffer = malloc(len);
+	ut8 *buffer = RZ_NEWS0(ut8, len);
 	if (!buffer) {
 		return NULL;
 	}
@@ -475,6 +476,45 @@ RZ_IPI bool rz_core_print_hexdump_byline(RZ_NONNULL RzCore *core, bool hexoffset
 	}
 	rz_cons_print(core->cons, string);
 	free(string);
+	return true;
+}
+
+/**
+ * \brief Add the words at \p addr to \p pj, as the objects of an array
+ * \param len Dump bytes length
+ * \param size Word size by bytes (1,2,4,8)
+ *
+ * Each object holds the address and the value of a word, and the flag that
+ * the value points to when there is one, as `pxW` prints them.
+ */
+RZ_IPI bool rz_core_print_hexdump_byline_json(RZ_NONNULL RzCore *core, RZ_NONNULL PJ *pj, ut64 addr, int len, ut8 size) {
+	rz_return_val_if_fail(core && pj && (size == 1 || size == 2 || size == 4 || size == 8), false);
+	if (!len) {
+		RZ_LOG_ERROR("fail to print hexdump by line at 0x%" PFMT64x "\n", addr);
+		return false;
+	}
+	len_fixup(core, &addr, &len);
+	ut8 *buffer = RZ_NEWS0(ut8, len);
+	if (!buffer) {
+		return false;
+	}
+	rz_io_read_at_mapped(core->io, addr, buffer, len);
+	const int round_len = len - (len % size);
+	pj_a(pj);
+	for (int i = 0; i < round_len; i += size) {
+		ut64 v = rz_read_ble(buffer + i, core->print->big_endian, size * 8);
+		char *fn = rz_core_addr_get_flag_offset(core->flags, v);
+		pj_o(pj);
+		pj_kn(pj, "addr", addr + i);
+		pj_kn(pj, "value", v);
+		if (fn) {
+			pj_ks(pj, "flag", fn);
+		}
+		pj_end(pj);
+		free(fn);
+	}
+	pj_end(pj);
+	free(buffer);
 	return true;
 }
 

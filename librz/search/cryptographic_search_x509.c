@@ -8,6 +8,7 @@
  **/
 
 #define X509_SEARCH_MIN_LENGTH 9
+#define X509_SEARCH_MAX_LENGTH 0x4000
 
 // marker A0 0302 01
 #define X509_ASN1_VERSION(b, o) (b[o] == 0xa0 && b[o + 1] == 3 && b[o + 2] == 2 && b[o + 3] == 1)

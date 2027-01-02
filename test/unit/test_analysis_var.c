@@ -94,6 +94,12 @@ bool test_rz_analysis_var() {
 	succ = rz_analysis_var_rename(b, "var_a", false);
 	mu_assert("rename failed", !succ);
 	mu_assert_streq(b->name, "random_name", "var name after failed rename");
+	succ = rz_analysis_var_rename(b, "\xce\xb5", false);
+	mu_assert("rename to a non-ASCII name", succ);
+	mu_assert_streq(b->name, "\xce\xb5", "var name after rename");
+	succ = rz_analysis_var_rename(b, "4var", false);
+	mu_assert("rename to a name starting with a digit", !succ);
+	mu_assert_streq(b->name, "\xce\xb5", "var name after failed rename");
 	succ = rz_analysis_var_rename(b, "var_b", false);
 	mu_assert("rename success", succ);
 	mu_assert_streq(b->name, "var_b", "var name after rename");
@@ -643,10 +649,331 @@ static bool test_x86_stack_var_recovery(void) {
 	mu_end;
 }
 
+static bool test_x86_chkstk_stack_delta(void) {
+	// 1. x86-64 MSVC/MinGW/Rust prologue: push rdi; mov eax, 0x2000; call chkstk; sub rsp, rax; mov [rsp+0x40], ecx; add rsp, 0x2000; pop rdi; ret
+	{
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core");
+		rz_config_set(core->config, "asm.arch", "x86");
+		rz_config_set_i(core->config, "asm.bits", 64);
+		mu_assert_true(rz_core_file_open_load(core, "malloc://128", 0, RZ_PERM_RWX, true), "file");
+		// 0x00: 57 (push rdi)
+		// 0x01: b8 00 20 00 00 (mov eax, 0x2000)
+		// 0x06: e8 35 00 00 00 (call 0x40)
+		// 0x0b: 48 29 c4 (sub rsp, rax)
+		// 0x0e: 89 4c 24 40 (mov [rsp+0x40], ecx)
+		// 0x12: 48 81 c4 00 20 00 00 (add rsp, 0x2000)
+		// 0x19: 5f (pop rdi)
+		// 0x1a: c3 (ret)
+		rz_core_cmd0(core, "wx 57b800200000e8350000004829c4894c24404881c4002000005fc3 @ 0");
+		rz_core_cmd0(core, "wx c3 @ 0x40");
+		rz_core_cmd0(core, "af @ 0");
+		RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, 0);
+		mu_assert_notnull(fcn, "x64 chkstk function");
+		mu_assert_eq(fcn->maxstack, 0x2008, "x64 chkstk maxstack");
+		for (int pass = 0; pass < 2; pass++) {
+			RzAnalysisVar *local = rz_analysis_function_get_stack_var_at(fcn, -0x1fc8);
+			mu_assert_notnull(local, "x64 local var after chkstk");
+			mu_assert_false(rz_analysis_var_is_arg(local), "x64 var is local not arg");
+			mu_assert_null(rz_analysis_function_get_stack_var_at(fcn, 0x38), "no bogus positive arg");
+			assert_sane(core->analysis);
+			if (!pass) {
+				rz_core_cmd0(core, "afva @ 0");
+			}
+		}
+		RzAnalysisBlock *bb = rz_analysis_get_block_at(core->analysis, 0);
+		mu_assert_notnull(bb, "entry bb");
+		rz_analysis_block_analyze_ops(bb);
+		mu_assert_eq(rz_analysis_block_get_sp_at(bb, 0x0e), -0x2008, "block analyze_ops tracks chkstk sp");
+		rz_core_free(core);
+	}
+
+	// 2. x86-32 chkstk prologue: mov eax, 0x1000; call chkstk; sub esp, eax; mov [esp+0x20], ecx; add esp, 0x1000; ret
+	{
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core");
+		rz_config_set(core->config, "asm.arch", "x86");
+		rz_config_set_i(core->config, "asm.bits", 32);
+		mu_assert_true(rz_core_file_open_load(core, "malloc://128", 0, RZ_PERM_RWX, true), "file");
+		// 0x00: b8 00 10 00 00 (mov eax, 0x1000)
+		// 0x05: e8 36 00 00 00 (call 0x40)
+		// 0x0a: 29 c4 (sub esp, eax)
+		// 0x0c: 89 4c 24 20 (mov [esp+0x20], ecx)
+		// 0x10: 81 c4 00 10 00 00 (add esp, 0x1000)
+		// 0x16: c3 (ret)
+		rz_core_cmd0(core, "wx b800100000e83600000029c4894c242081c400100000c3 @ 0");
+		rz_core_cmd0(core, "wx c3 @ 0x40");
+		rz_core_cmd0(core, "af @ 0");
+		RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, 0);
+		mu_assert_notnull(fcn, "x86-32 chkstk function");
+		mu_assert_eq(fcn->maxstack, 0x1000, "x86-32 chkstk maxstack");
+		RzAnalysisVar *local = rz_analysis_function_get_stack_var_at(fcn, -0xfe0);
+		mu_assert_notnull(local, "x86-32 local var after chkstk");
+		mu_assert_false(rz_analysis_var_is_arg(local), "x86-32 var is local");
+		rz_core_free(core);
+	}
+
+	// 3. Direct mov rax, 0x200; sub rsp, rax (no call) + negative guards (non-chkstk call clobber, small frame across call, overwritten reg)
+	{
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core");
+		rz_config_set(core->config, "asm.arch", "x86");
+		rz_config_set_i(core->config, "asm.bits", 64);
+		mu_assert_true(rz_core_file_open_load(core, "malloc://256", 0, RZ_PERM_RWX, true), "file");
+		// 3a. Direct mov eax, 0x200; sub rsp, rax; mov [rsp+0x10], ecx; ret
+		rz_core_cmd0(core, "wx b8000200004829c4894c2410c3 @ 0");
+		rz_core_cmd0(core, "af @ 0");
+		RzAnalysisFunction *f_direct = rz_analysis_get_function_at(core->analysis, 0);
+		mu_assert_notnull(f_direct, "direct sub rsp, rax fcn");
+		mu_assert_eq(f_direct->maxstack, 0x200, "direct mov+sub maxstack");
+		mu_assert_notnull(rz_analysis_function_get_stack_var_at(f_direct, -0x1f0), "direct local var");
+
+		// 3b. Negative guards:
+		//   mov eax, 0x2000; call 0x80; mov rbx, rax; sub rsp, rax (intervening mov cancels after_call)
+		//   mov eax, 0x100; call 0x80; sub rsp, rax (frame < 0x1000 across call ignored)
+		//   mov ecx, 0x2000; call 0x80; sub rsp, rcx (non-acc reg across call ignored)
+		//   mov eax, 0x2000; xor eax, eax; sub rsp, rax (clobbered reg ignored)
+		//   mov rax, 0x2000; mov eax, ecx; sub rsp, rax (32-bit clobber of 64-bit reg clears tracker)
+		//   mov eax, 0x2000; call 0x80; call 0x80; sub rsp, rax (second call cancels after_call)
+		//   mov eax, 0x20000000; sub rsp, rax (> 256 MiB cap ignored)
+		rz_core_cmd0(core, "wx c3 @ 0xc0");
+		rz_core_cmd0(
+			core,
+			"wx b800200000e8960000004889c34829c4" // mov eax, 0x2000; call 0xc0; mov rbx, rax; sub rsp, rax
+			"b800010000e8860000004829c4" // mov eax, 0x100; call 0xc0; sub rsp, rax
+			"b900200000e8790000004829cc" // mov ecx, 0x2000; call 0xc0; sub rsp, rcx
+			"b80020000031c04829c4" // mov eax, 0x2000; xor eax, eax; sub rsp, rax
+			"48c7c00020000089c84829c4" // mov rax, 0x2000; mov eax, ecx; sub rsp, rax
+			"b800200000e854000000e84f0000004829c4" // mov eax, 0x2000; call 0xc0; call 0xc0; sub rsp, rax
+			"b8000000204829c4" // mov eax, 0x20000000; sub rsp, rax
+			"c3 @ 0x20");
+		rz_core_cmd0(core, "af @ 0x20");
+		RzAnalysisFunction *f_neg = rz_analysis_get_function_at(core->analysis, 0x20);
+		mu_assert_notnull(f_neg, "negative guard fcn");
+		mu_assert_eq(f_neg->maxstack, 0, "none of the guarded sequences should adjust sp");
+
+		// 3c. 64-bit mov rax, 0x2000; call 0xc0; sub rsp, rax; ret
+		rz_core_cmd0(core, "wx 48c7c000200000e8340000004829c4c3 @ 0x80");
+		rz_core_cmd0(core, "af @ 0x80");
+		RzAnalysisFunction *f_rax = rz_analysis_get_function_at(core->analysis, 0x80);
+		mu_assert_notnull(f_rax, "64-bit mov rax chkstk fcn");
+		mu_assert_eq(f_rax->maxstack, 0x2000, "64-bit mov rax chkstk maxstack");
+
+		// Direct API edge cases: NULL track, RZ_STACK_ADDR_INVALID, and 16-bit x86
+		RzAnalysisOp op = { 0 };
+		rz_analysis_op_init(&op);
+		op.stackop = RZ_ANALYSIS_STACK_INC;
+		op.stackptr = 16;
+		mu_assert_eq(rz_analysis_op_apply_sp_effect_tracked(core->analysis, &op, -8, NULL), -24, "null track inc");
+		rz_analysis_op_fini(&op);
+
+		rz_analysis_op_init(&op);
+		const ut8 sub_rsp_rax[] = { 0x48, 0x29, 0xc4 };
+		rz_analysis_op(core->analysis, &op, 0, sub_rsp_rax, sizeof(sub_rsp_rax), RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
+		mu_assert_eq(rz_analysis_op_apply_sp_effect_tracked(core->analysis, &op, -8, NULL), -8, "null track non-stackop");
+		RzAnalysisSpTrack sp_track = { .valid = true, .after_call = false, .val = 0x2000, .reg = "rax" };
+		mu_assert_eq(rz_analysis_op_apply_sp_effect_tracked(core->analysis, &op, RZ_STACK_ADDR_INVALID, &sp_track), RZ_STACK_ADDR_INVALID, "invalid sp unchanged");
+		rz_config_set_i(core->config, "asm.bits", 16);
+		sp_track = (RzAnalysisSpTrack){ .valid = true, .after_call = false, .val = 0x2000, .reg = "rax" };
+		mu_assert_eq(rz_analysis_op_apply_sp_effect_tracked(core->analysis, &op, -8, &sp_track), -8, "16-bit x86 ignored");
+		rz_analysis_op_fini(&op);
+		rz_core_free(core);
+	}
+	mu_end;
+}
+
+typedef enum {
+	TAKEOVER_STACK_KNOWN,
+	TAKEOVER_STACK_UNKNOWN_SUCCESSOR,
+	TAKEOVER_STACK_UNKNOWN_ENTRY,
+} TakeoverStack;
+
+static bool test_x86_takeover_stack_vars(void) {
+	// fcn.0000000a falls through into fcn.0000000f, which takes over its blocks
+	// when the call at 5 is analyzed after it.
+	// 0x00: e8 05 00 00 00 (call 0xa)
+	// 0x05: e8 05 00 00 00 (call 0xf)
+	// 0x0a: 56 (push esi)
+	// 0x0b: 85 c0 (test eax, eax)
+	// 0x0d: 75 1a (jne 0x29)
+	// 0x0f: 55 (push ebp)
+	// 0x10: 89 e5 (mov ebp, esp)
+	// 0x12: 8b 45 0c (mov eax, [ebp + 0xc])  0xa: arg_4h, 0xf: arg_8h
+	// 0x15: 8b 4d 04 (mov ecx, [ebp + 4])    0xa: var_4h, 0xf: the return address
+	// 0x18: 89 45 fc (mov [ebp - 4], eax)    0xa: var_ch, 0xf: var_8h
+	// 0x1b: 85 c0 (test eax, eax)
+	// 0x1d: 74 04 (je 0x23)
+	// 0x1f: 8b 44 24 0c (mov eax, [esp + 0xc])  0xa: arg_4h, 0xf: arg_8h
+	// 0x23: 8b 54 24 10 (mov edx, [esp + 0x10]) 0xa: arg_8h, 0xf: arg_ch
+	// 0x27: 5d (pop ebp)
+	// 0x28: c3 (ret)
+	// 0x29: 5e (pop esi)
+	// 0x2a: c3 (ret)
+	const char *bytes = "e805000000e8050000005685c0751a5589e58b450c8b4d048945fc85c074048b44240c8b5424105dc35ec3";
+	const TakeoverStack modes[] = { TAKEOVER_STACK_KNOWN, TAKEOVER_STACK_UNKNOWN_SUCCESSOR, TAKEOVER_STACK_UNKNOWN_ENTRY };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(modes); i++) {
+		RzCore *core = rz_core_new();
+		mu_assert_notnull(core, "core");
+		rz_config_set(core->config, "asm.arch", "x86");
+		rz_config_set_i(core->config, "asm.bits", 32);
+		mu_assert_true(rz_core_file_open_load(core, "malloc://64", 0, RZ_PERM_RWX, true), "file");
+		rz_core_cmdf(core, "wx %s", bytes);
+		rz_core_cmd0(core, "af @ 0xa");
+		RzAnalysisFunction *other = rz_analysis_get_function_at(core->analysis, 0xa);
+		mu_assert_notnull(other, "function taken over");
+		RzAnalysisVar *var = rz_analysis_function_get_stack_var_at(other, 4);
+		mu_assert_notnull(var, "argument of the function taken over");
+		mu_assert_streq(var->name, "arg_4h", "name of the argument of the function taken over");
+		mu_assert_true(rz_analysis_var_rename(var, "myarg", false), "rename the argument");
+		mu_assert_notnull(rz_analysis_function_get_stack_var_at(other, -4), "var_4h of the function taken over");
+
+		RzAnalysisBlock *block = NULL;
+		if (modes[i] == TAKEOVER_STACK_UNKNOWN_SUCCESSOR) {
+			block = rz_analysis_get_block_at(core->analysis, 0x23);
+		} else if (modes[i] == TAKEOVER_STACK_UNKNOWN_ENTRY) {
+			block = rz_analysis_get_block_at(core->analysis, 0xf);
+		}
+		if (block) {
+			block->sp_entry = RZ_STACK_ADDR_INVALID;
+		}
+
+		rz_config_set_b(core->config, "analysis.calls", true);
+		rz_core_cmd0(core, "af @ 0");
+		RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, 0xf);
+		mu_assert_notnull(fcn, "function taking over");
+		mu_assert_eq(rz_pvector_len(&other->vars), 0, "all the variables are taken over");
+		mu_assert_null(rz_analysis_function_get_stack_var_at(fcn, 0), "no variable at the return address");
+		mu_assert_null(rz_analysis_function_get_stack_var_at(fcn, RZ_STACK_ADDR_INVALID), "no variable at an unknown offset");
+		var = rz_analysis_function_get_var_byname(fcn, "myarg");
+		mu_assert_notnull(var, "the name from the user is kept");
+
+		// the stack of the first block is the one at the entry of the function, even when it is unknown in the other one
+		mu_assert_eq(fcn->bp_off, 4, "frame pointer of the blocks taken over");
+		mu_assert_eq(var->storage.stack_off, 8, "offset of the argument renamed by the user");
+		var = rz_analysis_function_get_stack_var_at(fcn, -8);
+		mu_assert_notnull(var, "local variable taken over");
+		mu_assert_streq(var->name, "var_8h", "the name from rizin follows the offset");
+		block = rz_analysis_get_block_at(core->analysis, 0xf);
+		mu_assert_notnull(block, "first block");
+		mu_assert_eq(block->sp_entry, 0, "stack of the first block");
+		block = rz_analysis_get_block_at(core->analysis, 0x23);
+		mu_assert_notnull(block, "successor block");
+		var = rz_analysis_function_get_stack_var_at(fcn, 0xc);
+		if (modes[i] == TAKEOVER_STACK_KNOWN) {
+			mu_assert_eq(block->sp_entry, -4, "stack of the successor block");
+			mu_assert_notnull(var, "argument accessed by the stack pointer");
+			mu_assert_streq(var->name, "arg_ch", "name of the argument accessed by the stack pointer");
+		} else {
+			mu_assert_eq(block->sp_entry, RZ_STACK_ADDR_INVALID, "the stack of the successor block stays unknown");
+			mu_assert_null(var, "no variable from an unknown stack pointer");
+		}
+		if (modes[i] == TAKEOVER_STACK_UNKNOWN_ENTRY) {
+			block = rz_analysis_get_block_at(core->analysis, 0x1f);
+			mu_assert_notnull(block, "other successor block");
+			mu_assert_eq(block->sp_entry, RZ_STACK_ADDR_INVALID, "the stack after the first block stays unknown");
+		}
+		assert_sane(core->analysis);
+		rz_core_free(core);
+	}
+	mu_end;
+}
+
+static bool test_x86_takeover_same_fcn_var_overlap(void) {
+	// Regression test for block takeover when a successor block is already attached to our_fcn:
+	// 1. Shifting a non-atomic stack var's offset triggers rz_analysis_var_resolve_overlaps(),
+	//    which can delete other_var (and invalidate its access pointer) inside set_var().
+	// 2. Keeping a var at an unchanged offset (our_var == other_var) must not remove its access.
+	// Build the CFG manually so future analysis changes cannot silently make the test ineffective.
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 32);
+	mu_assert_true(rz_core_file_open_load(core, "malloc://64", 0, RZ_PERM_RWX, true), "file");
+
+	// Write `push ebp; mov ebp, esp` at 0x10 so block_update_bp_off() sets fcn->bp_off = 4.
+	const ut8 prologue[] = { 0x55, 0x89, 0xe5 };
+	mu_assert_true(rz_io_write_at(core->io, 0x10, prologue, sizeof(prologue)), "write prologue");
+
+	RzAnalysisFunction *other = rz_analysis_create_function(core->analysis, "other", 0x0, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(other, "other function");
+	RzAnalysisBlock *bb_other = rz_analysis_create_block(core->analysis, 0x0, 0x10);
+	mu_assert_notnull(bb_other, "other entry block");
+	bb_other->jump = 0x10;
+	rz_analysis_function_add_block(other, bb_other);
+	rz_analysis_block_unref(bb_other);
+
+	RzAnalysisBlock *bb_start = rz_analysis_create_block(core->analysis, 0x10, sizeof(prologue));
+	mu_assert_notnull(bb_start, "takeover start block");
+	bb_start->ninstr = 2;
+	rz_analysis_block_set_op_offset(bb_start, 0, 0);
+	rz_analysis_block_set_op_offset(bb_start, 1, 1);
+	rz_analysis_block_set_op_sp_delta(bb_start, 0, -4);
+	rz_analysis_block_set_op_sp_delta(bb_start, 1, -4);
+	bb_start->sp_entry = -4;
+	bb_start->jump = 0x20;
+	rz_analysis_function_add_block(other, bb_start);
+	rz_analysis_block_unref(bb_start);
+
+	RzAnalysisBlock *bb_succ = rz_analysis_create_block(core->analysis, 0x20, 4);
+	mu_assert_notnull(bb_succ, "successor block");
+	bb_succ->ninstr = 1;
+	rz_analysis_block_set_op_offset(bb_succ, 0, 0);
+	rz_analysis_block_set_op_sp_delta(bb_succ, 0, 0);
+	bb_succ->sp_entry = -8;
+	rz_analysis_function_add_block(other, bb_succ);
+
+	// fcn starts at 0x10 (not yet owning bb_start) and already shares bb_succ with other.
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "fcn.00000010", 0x10, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "taking-over function");
+	rz_analysis_function_add_block(fcn, bb_succ);
+	rz_analysis_block_unref(bb_succ);
+
+	// Non-atomic stack var at -0x8 with an ebp access at reg_addend = -0x8.
+	// Once takeover discovers fcn->bp_off == 4, takeover_stack_off() shifts it to -0xc,
+	// so the 8-byte array at [-0xc, -0x4) overlaps and deletes the old var at -0x8.
+	RzAnalysisVarStorage stor_overlap = {
+		.type = RZ_ANALYSIS_VAR_STORAGE_STACK,
+		.stack_off = -0x8,
+	};
+	RzAnalysisVar *overlap = set_var_str(fcn, &stor_overlap, "uint8_t[8]", 8, "var_8h");
+	mu_assert_notnull(overlap, "overlap var");
+	rz_analysis_var_set_access(overlap, "ebp", 0x20, RZ_ANALYSIS_VAR_ACCESS_TYPE_READ, -0x8);
+
+	// Stack var at -0x20 whose sp-relative offset stays -0x20 (our_var == other_var):
+	// stack_diff = 0 - (-4) = +4, so bb_succ sp_entry becomes -8 + 4 = -4, and -4 + (-0x1c) = -0x20.
+	RzAnalysisVarStorage stor_keep = {
+		.type = RZ_ANALYSIS_VAR_STORAGE_STACK,
+		.stack_off = -0x20,
+	};
+	RzAnalysisVar *keep = set_var_str(fcn, &stor_keep, "int32_t", 4, "keep_var");
+	mu_assert_notnull(keep, "keep var");
+	rz_analysis_var_set_access(keep, "esp", 0x20, RZ_ANALYSIS_VAR_ACCESS_TYPE_READ, -0x1c);
+
+	rz_analysis_fcn(core->analysis, fcn, 0x10, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL);
+
+	mu_assert_eq(fcn->bp_off, 4, "takeover updated fcn->bp_off");
+	mu_assert_true(rz_list_contains(bb_start->fcns, fcn), "fcn owns start block");
+	mu_assert_false(rz_list_contains(bb_start->fcns, other), "other lost start block");
+	mu_assert_true(rz_list_contains(bb_succ->fcns, fcn), "fcn owns successor block");
+	mu_assert_false(rz_list_contains(bb_succ->fcns, other), "other lost successor block");
+	RzAnalysisVar *moved = rz_analysis_function_get_stack_var_at(fcn, -0xc);
+	mu_assert_notnull(moved, "shifted overlap var created at -0xc");
+	mu_assert_notnull(rz_analysis_var_get_access_at(moved, 0x20), "shifted var kept its access");
+	RzAnalysisVar *kept = rz_analysis_function_get_var_byname(fcn, "keep_var");
+	mu_assert_notnull(kept, "unchanged var not deleted when our_var == other_var");
+	mu_assert_notnull(rz_analysis_var_get_access_at(kept, 0x20), "unchanged var kept its access");
+	assert_sane(core->analysis);
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_extract_vars_stack_pointer);
 	mu_run_test(test_arm_frame_pointer_vars);
 	mu_run_test(test_x86_stack_var_recovery);
+	mu_run_test(test_x86_chkstk_stack_delta);
+	mu_run_test(test_x86_takeover_stack_vars);
+	mu_run_test(test_x86_takeover_same_fcn_var_overlap);
 #if !ASAN
 	mu_run_test(test_rz_analysis_var);
 #endif

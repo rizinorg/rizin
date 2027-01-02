@@ -242,6 +242,7 @@ static char *ppc_get_reg_profile(RzAnalysis *analysis) {
 	if (analysis->bits == 64) {
 		p =
 			"=PC	pc\n"
+			"=LR	lr\n"
 			"=SP	r1\n"
 			"=BP	r31\n"
 			"=SN	r3\n" // also for ret
@@ -498,11 +499,32 @@ static char *ppc_get_reg_profile(RzAnalysis *analysis) {
 			"flg	so	.1	2584	0	# Summary Overflow\n"
 			"flg	ov	.1	2585	0	# Overflow\n"
 			"flg	ca	.1	2586	0	# Carry\n"
-			"gpr	0	.64	2587	0	# The zero register.\n";
+			"gpr	0	.64	2587	0	# The zero register.\n"
+			"ctr	dec	.64	2595	0	# Decrementer\n"
+			"ctr	hdec	.64	2603	0	# Hypervisor Decrementer\n"
+			"ctr	amr	.64	2611	0	# Authority Mask Register\n"
+			"ctr	iamr	.64	2619	0	# Instruction Authority Mask Register\n"
+			"ctr	uamor	.64	2627	0	# User Authority Mask Override Register\n"
+			"ctr	hid0	.64	2635	0	# Hardware Implementation Register 0\n"
+			"ctr	hid1	.64	2643	0	# Hardware Implementation Register 1\n"
+			"ctr	spr_1011	.64	2651	0	# Implementation dependent register 1011\n"
+			"ctr	spr_1012	.64	2659	0	# Implementation dependent register 1012\n"
+			"ctr	spr_1013	.64	2667	0	# Implementation dependent register 1013\n"
+			"ctr	spr_1014	.64	2675	0	# Implementation dependent register 1014\n"
+			"ctr	spr_1017	.64	2683	0	# Implementation dependent register 1017\n"
+			"ctr	tbl	.32	2691	0	# Time Base Lower\n"
+			"ctr	tbu	.32	2695	0	# Time Base Upper\n"
+			"ctr	pmc1	.32	2699	0	# Performance Monitor Counter 1\n"
+			"ctr	pmc2	.32	2703	0	# Performance Monitor Counter 2\n"
+			"ctr	pmc3	.32	2707	0	# Performance Monitor Counter 3\n"
+			"ctr	pmc4	.32	2711	0	# Performance Monitor Counter 4\n"
+			"ctr	pmc5	.32	2715	0	# Performance Monitor Counter 5\n"
+			"ctr	pmc6	.32	2719	0	# Performance Monitor Counter 6\n";
 		return rz_str_dup(p);
 	} else {
 		p =
 			"=PC	pc\n"
+			"=LR	lr\n"
 			"=SP	r1\n"
 			"=BP	r31\n"
 			"=SN	r3\n" // also for ret
@@ -759,7 +781,68 @@ static char *ppc_get_reg_profile(RzAnalysis *analysis) {
 			"flg	so	.1	2584	0	# Summary Overflow\n"
 			"flg	ov	.1	2585	0	# Overflow\n"
 			"flg	ca	.1	2586	0	# Carry\n"
-			"gpr	0	.32	2587	0	# The zero register.\n";
+			"gpr	0	.32	2587	0	# The zero register.\n"
+			"ctr	dec	.32	2595	0	# Decrementer\n"
+			"ctr	sdr1	.32	2599	0	# Page Table Base Register\n"
+			"ctr	ear	.32	2603	0	# External Access Register\n"
+			"ctr	tbl	.32	2607	0	# Time Base Lower\n"
+			"ctr	tbu	.32	2611	0	# Time Base Upper\n"
+			"ctr	pmc1	.32	2615	0	# Performance Monitor Counter 1\n"
+			"ctr	pmc2	.32	2619	0	# Performance Monitor Counter 2\n"
+			"ctr	pmc3	.32	2623	0	# Performance Monitor Counter 3\n"
+			"ctr	pmc4	.32	2627	0	# Performance Monitor Counter 4\n"
+			"ctr	ibat0u	.32	2631	0	# Instruction Block Address Translation 0 Upper\n"
+			"ctr	ibat0l	.32	2635	0	# Instruction Block Address Translation 0 Lower\n"
+			"ctr	ibat1u	.32	2639	0	# Instruction Block Address Translation 1 Upper\n"
+			"ctr	ibat1l	.32	2643	0	# Instruction Block Address Translation 1 Lower\n"
+			"ctr	ibat2u	.32	2647	0	# Instruction Block Address Translation 2 Upper\n"
+			"ctr	ibat2l	.32	2651	0	# Instruction Block Address Translation 2 Lower\n"
+			"ctr	ibat3u	.32	2655	0	# Instruction Block Address Translation 3 Upper\n"
+			"ctr	ibat3l	.32	2659	0	# Instruction Block Address Translation 3 Lower\n"
+			"ctr	dbat0u	.32	2663	0	# Data Block Address Translation 0 Upper\n"
+			"ctr	dbat0l	.32	2667	0	# Data Block Address Translation 0 Lower\n"
+			"ctr	dbat1u	.32	2671	0	# Data Block Address Translation 1 Upper\n"
+			"ctr	dbat1l	.32	2675	0	# Data Block Address Translation 1 Lower\n"
+			"ctr	dbat2u	.32	2679	0	# Data Block Address Translation 2 Upper\n"
+			"ctr	dbat2l	.32	2683	0	# Data Block Address Translation 2 Lower\n"
+			"ctr	dbat3u	.32	2687	0	# Data Block Address Translation 3 Upper\n"
+			"ctr	dbat3l	.32	2691	0	# Data Block Address Translation 3 Lower\n"
+			"ctr	hid0	.32	2695	0	# Hardware Implementation Register 0\n"
+			"ctr	hid1	.32	2699	0	# Hardware Implementation Register 1\n"
+			"ctr	spr_912	.32	2703	0	# Implementation dependent register 912\n"
+			"ctr	spr_913	.32	2707	0	# Implementation dependent register 913\n"
+			"ctr	spr_914	.32	2711	0	# Implementation dependent register 914\n"
+			"ctr	spr_915	.32	2715	0	# Implementation dependent register 915\n"
+			"ctr	spr_916	.32	2719	0	# Implementation dependent register 916\n"
+			"ctr	spr_917	.32	2723	0	# Implementation dependent register 917\n"
+			"ctr	spr_918	.32	2727	0	# Implementation dependent register 918\n"
+			"ctr	spr_919	.32	2731	0	# Implementation dependent register 919\n"
+			"ctr	spr_920	.32	2735	0	# Implementation dependent register 920\n"
+			"ctr	spr_921	.32	2739	0	# Implementation dependent register 921\n"
+			"ctr	spr_922	.32	2743	0	# Implementation dependent register 922\n"
+			"ctr	spr_923	.32	2747	0	# Implementation dependent register 923\n"
+			"ctr	spr_1010	.32	2751	0	# Implementation dependent register 1010\n"
+			"ctr	spr_1011	.32	2755	0	# Implementation dependent register 1011\n"
+			"ctr	spr_1012	.32	2759	0	# Implementation dependent register 1012\n"
+			"ctr	spr_1013	.32	2763	0	# Implementation dependent register 1013\n"
+			"ctr	spr_1014	.32	2767	0	# Implementation dependent register 1014\n"
+			"ctr	spr_1017	.32	2771	0	# Implementation dependent register 1017\n"
+			"ctr	hid2	.32	2775	0	# Hardware Implementation Register 2 (Gekko, Broadway)\n"
+			"ctr	hid4	.32	2779	0	# Hardware Implementation Register 4 (Gekko, Broadway)\n"
+			"ctr	iabr	.32	2783	0	# Instruction Address Breakpoint Register (Gekko, Broadway)\n"
+			"ctr	dabr	.32	2787	0	# Data Address Breakpoint Register (Gekko, Broadway)\n"
+			"ctr	l2cr	.32	2791	0	# L2 Cache Control Register (Gekko, Broadway)\n"
+			"ctr	gqr0	.32	2795	0	# Graphics Quantization Register 0 (Gekko, Broadway)\n"
+			"ctr	gqr1	.32	2799	0	# Graphics Quantization Register 1 (Gekko, Broadway)\n"
+			"ctr	gqr2	.32	2803	0	# Graphics Quantization Register 2 (Gekko, Broadway)\n"
+			"ctr	gqr3	.32	2807	0	# Graphics Quantization Register 3 (Gekko, Broadway)\n"
+			"ctr	gqr4	.32	2811	0	# Graphics Quantization Register 4 (Gekko, Broadway)\n"
+			"ctr	gqr5	.32	2815	0	# Graphics Quantization Register 5 (Gekko, Broadway)\n"
+			"ctr	gqr6	.32	2819	0	# Graphics Quantization Register 6 (Gekko, Broadway)\n"
+			"ctr	gqr7	.32	2823	0	# Graphics Quantization Register 7 (Gekko, Broadway)\n"
+			"ctr	wpar	.32	2827	0	# Write Gather Pipe Address Register (Gekko, Broadway)\n"
+			"ctr	dmau	.32	2831	0	# DMA Upper Register (Gekko, Broadway)\n"
+			"ctr	dmal	.32	2835	0	# DMA Lower Register (Gekko, Broadway)\n";
 		return rz_str_dup(p);
 	}
 }
@@ -993,7 +1076,7 @@ static int ppc_analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		op->il_op = rz_il_op_new_empty();
 	} else {
-		op->il_op = rz_ppc_cs_get_il_op(ctx->handle, insn, mode);
+		op->il_op = rz_ppc_cs_get_il_op(ctx->handle, insn, mode, cpu);
 		if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
 			op->mnemonic = rz_str_dup(insn->mnemonic);
 		}

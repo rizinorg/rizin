@@ -1,0 +1,90 @@
+name: Cancel stale merge queue runs
+
+# The merge queue deletes a group's temporary branch when the group is rebuilt
+# or its pull request leaves the queue, but the workflow runs started for it
+# keep going and hold runners that the live groups are waiting for. The
+# concurrency groups of the other workflows do not help, as every merge group
+# has a ref of its own.
+
+on:
+  merge_group:
+    types: [checks_requested]
+  pull_request_target:
+    types: [dequeued]
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  cancel-stale-runs:
+    name: Cancel runs of deleted merge groups
+    if: >-
+      github.event_name != 'pull_request_target' ||
+      (!github.event.pull_request.merged &&
+       github.event.reason != 'MERGE' &&
+       github.event.reason != 'merged')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Cancel stale runs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # List the runs first and the branches second, so that a group created
+          # in between is never taken for a deleted one.
+          runs=""
+          for status in queued in_progress waiting pending requested; do
+            runs+=$(gh api --paginate \
+              "repos/$REPO/actions/runs?event=merge_group&status=$status&per_page=100" \
+              --jq '.workflow_runs[] | "\(.id) \(.head_sha) \(.head_branch)"')$'\n'
+          done
+          live=$(gh api --paginate \
+            "repos/$REPO/git/matching-refs/heads/gh-readonly-queue/" --jq '.[].ref')
+
+          declare -A seen_runs=()
+          declare -A relations=()
+          err_file=$(mktemp)
+          trap 'rm -f "$err_file"' EXIT
+
+          while read -r id sha branch; do
+            if [[ -z "$id" || "$id" == "$GITHUB_RUN_ID" || -n "${seen_runs[$id]:-}" ]]; then
+              continue
+            fi
+            seen_runs[$id]=1
+            if [[ "$branch" != gh-readonly-queue/*/pr-* ]] || \
+              grep -qxF "refs/heads/$branch" <<< "$live"; then
+              continue
+            fi
+            # Merged groups lose their branch too. Their commit is now on the
+            # target branch, so leave their checks alone.
+            base=${branch#gh-readonly-queue/}
+            base=${base%/pr-*}
+            key="$base:$sha"
+            if [[ -z "${relations[$key]+x}" ]]; then
+              if relation=$(gh api "repos/$REPO/compare/$base...$sha" \
+                --jq .status 2>"$err_file"); then
+                relations[$key]=$relation
+              elif grep -q "HTTP 404" "$err_file"; then
+                relations[$key]="not_found"
+              else
+                echo "Could not compare $base...$sha: $(tr '\n' ' ' < "$err_file")" >&2
+                relations[$key]="error"
+              fi
+            fi
+            relation=${relations[$key]}
+            if [[ "$relation" == "behind" || "$relation" == "identical" || \
+              "$relation" == "error" ]]; then
+              continue
+            fi
+            echo "Cancelling run $id of deleted merge group $branch"
+            gh api -X POST "repos/$REPO/actions/runs/$id/cancel" --silent || \
+              echo "Could not cancel run $id"
+          done <<< "$runs"

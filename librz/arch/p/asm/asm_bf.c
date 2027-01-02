@@ -121,7 +121,16 @@ static bool _write_asm(RzAsmOp *op, int value, int n) {
 	return false;
 }
 
-static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
+/**
+ * \brief Assembles one instruction.
+ *
+ * \param a     The RzAsm in use
+ * \param op    The output op (op->buf and op->size are set on success)
+ * \param buf   The instruction
+ * \param error Set to the failure reason, when not NULL
+ * \return The assemble status.
+ */
+static RzAsmAssembleStatus assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error) {
 	int n = 0;
 	if (buf[0] && buf[1] == ' ') {
 		buf += 2;
@@ -133,6 +142,9 @@ static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
 		n = atoi(arg + 1);
 	} else {
 		n = 1;
+	}
+	if (n < 1) {
+		return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_INVALID_OPERANDS, "bf: invalid repeat count %d", n);
 	}
 	if (!strncmp(buf, "trap", 4)) {
 		write_err = _write_asm(op, 0xcc, n);
@@ -163,12 +175,13 @@ static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
 	} else if (!strncmp(buf, "out", 3)) {
 		write_err = _write_asm(op, '.', n);
 	} else {
-		n = 0;
+		return RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION;
 	}
 	if (write_err) {
-		return 0;
+		return RZ_ASM_ASSEMBLE_INTERNAL_ERROR;
 	}
-	return n;
+	op->size = n;
+	return RZ_ASM_ASSEMBLE_OK;
 }
 
 static bool bf_init(void **user) {

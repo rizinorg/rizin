@@ -161,6 +161,32 @@ static void set_src_dst_3_reg_or_imm(RzAnalysis *analysis, RzAnalysisOp *op, csh
 	}
 }
 
+/**
+ * \brief Fills the operands of a move: rd = rs, rd = imm (li, lui) or the 3 operands alias (addi rd, rs, imm).
+ *
+ * \param analysis The current RzAnalysis.
+ * \param op The operation to fill.
+ * \param handle The capstone handle.
+ * \param insn The decoded instruction.
+ */
+static void set_src_dst_mov(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisOp *op, csh handle, RZ_NONNULL cs_insn *insn) {
+	if (!riscv_operand_is(insn, 0, RISCV_OP_REG)) {
+		return;
+	}
+	if (riscv_operand_is(insn, 1, RISCV_OP_IMM)) {
+		create_src_dst_2(op);
+		op->dst->reg = riscv_reg_get(analysis->reg, riscv_reg_name(handle, insn, 0), RZ_REG_TYPE_GPR);
+		op->src[0]->type = RZ_ANALYSIS_VAL_IMM;
+		op->src[0]->imm = riscv_imm(insn, 1);
+		return;
+	}
+	if (riscv_operand_count(insn) == 2 && riscv_operand_is(insn, 1, RISCV_OP_REG)) {
+		set_src_dst_2_regs(analysis, op, handle, insn);
+		return;
+	}
+	set_src_dst_3_reg_or_imm(analysis, op, handle, insn);
+}
+
 static RzStructuredData *riscv_opex(csh handle, cs_insn *insn) {
 	if (!insn->detail) {
 		return NULL;
@@ -182,10 +208,12 @@ static RzStructuredData *riscv_opex(csh handle, cs_insn *insn) {
 		const cs_riscv_op *op = riscv_operand(insn, i);
 		RzStructuredData *operand = rz_structured_data_array_add_map(operands);
 		switch (op->type) {
-		case RISCV_OP_REG:
+		case RISCV_OP_REG: {
 			rz_structured_data_map_add_string(operand, "type", "reg");
-			rz_structured_data_map_add_string(operand, "value", cs_reg_name(handle, op->reg));
+			const char *reg_name = cs_reg_name(handle, op->reg);
+			rz_structured_data_map_add_string(operand, "value", reg_name ? reg_name : "<unknown>");
 			break;
+		}
 		case RISCV_OP_IMM:
 			rz_structured_data_map_add_string(operand, "type", "imm");
 			rz_structured_data_map_add_signed(operand, "value", op->imm);
@@ -265,7 +293,7 @@ static void op_fillval(RzAnalysis *analysis, RzAnalysisOp *op, csh *handle, cs_i
 		set_src_dst_3_reg_or_imm(analysis, op, *handle, insn);
 		break;
 	case RZ_ANALYSIS_OP_TYPE_MOV:
-		set_src_dst_3_reg_or_imm(analysis, op, *handle, insn);
+		set_src_dst_mov(analysis, op, *handle, insn);
 		break;
 	case RZ_ANALYSIS_OP_TYPE_DIV: // UDIV
 		if (riscv_operand_is(insn, 0, RISCV_OP_REG) && riscv_operand_is(insn, 1, RISCV_OP_REG) && riscv_operand_is(insn, 2, RISCV_OP_REG)) {
@@ -1014,7 +1042,9 @@ int analyze_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 
 	case RISCV_INS_C_MV:
 	case RISCV_INS_LUI:
+	case RISCV_INS_C_LUI:
 	case RISCV_INS_LI:
+	case RISCV_INS_C_LI:
 	case RISCV_INS_LA:
 		op->type = RZ_ANALYSIS_OP_TYPE_MOV;
 		break;
@@ -2095,6 +2125,8 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 			"gpr	ft10	.64	368	0\n" // =f30
 			"gpr	ft11	.64	376	0\n" // =f31
 			"gpr	fcsr	.32	384	0\n"
+			"gpr	vl	.32	388	0\n"
+			"gpr	vtype	.32	392	0\n"
 			"flg	nx	.1	3072	0\n"
 			"flg	uf	.1	3073	0\n"
 			"flg	of	.1	3074	0\n"
@@ -2221,6 +2253,8 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 			"gpr	ft10	.64	496	0\n" // =f30
 			"gpr	ft11	.64	504	0\n" // =f31
 			"gpr	fcsr	.32	512	0\n"
+			"gpr	vl	.64	520	0\n"
+			"gpr	vtype	.64	528	0\n"
 			// vector registers
 			// assume each register is 512 bits (64 bytes) for maximum compatibility
 			// TODO: make the width accurately reflect the exact width defined in the binary

@@ -1013,6 +1013,7 @@ RZ_API RZ_OWN RzStrBuf *rz_histogram_interactive_horizontal(RZ_NONNULL RzHistogr
 	if (visible_span > histogramwidth) {
 		visible_span = histogramwidth;
 	}
+	hist->visible_span = visible_span;
 
 	// Show the minimap when opts->minimap is set and there are rows to spare.
 	// Not gated on (visible_span < histogramwidth): if the user enables it they

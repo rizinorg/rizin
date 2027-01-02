@@ -209,7 +209,10 @@ static void rz_hash_show_algorithms(RzHashContext *ctx) {
 
 #define rz_hash_ctx_set_signed(x, k, i) \
 	do { \
-		(x)->k = strtoll((i), NULL, 0); \
+		if (!rz_num_is_valid_input(NULL, (i))) { \
+			rz_hash_error(x, RZ_HASH_OP_UNKNOWN, "invalid number '%s'\n", (i)); \
+		} \
+		(x)->k = (st64)rz_num_math(NULL, (i)); \
 		if ((x)->k < 1) { \
 			rz_hash_error(x, RZ_HASH_OP_UNKNOWN, "argument must be > 0\n"); \
 		} \
@@ -217,7 +220,10 @@ static void rz_hash_show_algorithms(RzHashContext *ctx) {
 
 #define rz_hash_ctx_set_unsigned(x, k, i) \
 	do { \
-		(x)->k = strtoull((i), NULL, 0); \
+		if (!rz_num_is_valid_input(NULL, (i))) { \
+			rz_hash_error(x, RZ_HASH_OP_UNKNOWN, "invalid number '%s'\n", (i)); \
+		} \
+		(x)->k = rz_num_math(NULL, (i)); \
 		if ((x)->k < 1) { \
 			rz_hash_error(x, RZ_HASH_OP_UNKNOWN, "argument must be > 0\n"); \
 		} \
@@ -705,10 +711,12 @@ static void hash_print_crypto(RzHashContext *ctx, const char *hname, const ut8 *
 
 	switch (ctx->mode) {
 	case RZ_HASH_MODE_JSON:
+		pj_o(ctx->pj);
 		pj_kn(ctx->pj, "from", from);
 		pj_kn(ctx->pj, "to", to);
 		pj_ks(ctx->pj, "name", hname);
 		pj_ks(ctx->pj, "value", value);
+		pj_end(ctx->pj);
 		break;
 	case RZ_HASH_MODE_RANDOMART:
 	case RZ_HASH_MODE_STANDARD:

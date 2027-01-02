@@ -152,6 +152,8 @@ EXPECT=<<EOF
 n32
 n64
 o32
+o64
+p32
 reg
 EOF
 RUN
@@ -164,6 +166,7 @@ EXPECT=<<EOF
 n32
 n64
 o32
+o64
 reg
 EOF
 RUN

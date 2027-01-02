@@ -500,20 +500,17 @@ EOF
 EXPECT=<<EOF
 afvR
 afvW
-var int32_t var_8h @ stack - 0x4
-arg int32_t var_4h @ stack + 0x0
-arg int32_t arg_4h @ stack + 0x8
-arg int32_t arg_8h @ stack + 0xc
+var int32_t var_8h @ stack - 0x8
+arg int32_t arg_4h @ stack + 0x4
+arg int32_t arg_8h @ stack + 0x8
 afvR
     arg_4h  0x16
     arg_8h  0x19
-    var_4h  0x24,0x2d
-    var_8h
+    var_8h  0x24,0x2d
 afvW
     arg_4h
     arg_8h
-    var_4h  0x27
-    var_8h  0x1c
+    var_8h  0x1c,0x27
 EOF
 RUN
 
@@ -677,15 +674,11 @@ e asm.comments=0
 pdf
 EOF
 EXPECT=<<EOF
-            ;-- fn1:
-/ dbg.fn1 (int a, char *g, double q, struct Some *gg, some_t **out);
-|           ; var int16_t var_20h @ stack - 0x20
-|           ; arg some_t **out @ stack - 0x1e
-|           ; arg struct Some *gg @ stack - 0x1a
-|           ; arg double q @ stack - 0x16
-|           ; arg char *g @ stack - 0xe
-|           ; arg int a @ stack - 0xa
-|           0x000005e0      push  {r7, lr}
+/ _Bool fn1(int a @ stack - 0xa, char *g @ stack - 0xe, double q @ stack - 0x16, struct Some *gg @ stack - 0x1a, some_t **out @ stack - 0x1e)
+|           ; var int16_t arg1 @ r0
+|           ; var int16_t arg2 @ r1
+|           ; var int16_t arg3 @ r2
+|           0x000005e0      push  {r7, lr}                             ; float_ex1.c:15
 |           0x000005e2      sub   sp, 0x18
 |           0x000005e4      add   r7, sp, 0
 |           0x000005e6      str   r0, [r7, 0x14]
@@ -693,52 +686,51 @@ EXPECT=<<EOF
 |           0x000005ea      vstr  d0, [r7, 8]
 |           0x000005ee      str   r2, [r7, 4]
 |           0x000005f0      str   r3, [r7]
-|           0x000005f2      ldr   r3, [r7, 4]
+|           0x000005f2      ldr   r3, [r7, 4]                          ; float_ex1.c:16
 |           0x000005f4      cmp   r3, 0
 |       ,=< 0x000005f6      beq   0x5fe
 |       |   0x000005f8      ldr   r3, [r7]
 |       |   0x000005fa      cmp   r3, 0
 |      ,==< 0x000005fc      bne   0x602
-|      |`-> 0x000005fe      movs  r3, 0
+|      |`-> 0x000005fe      movs  r3, 0                                ; float_ex1.c:17
 |      |,=< 0x00000600      b     0x642
-|      `--> 0x00000602      movs  r0, 0x14
+|      `--> 0x00000602      movs  r0, 0x14                             ; float_ex1.c:19
 |       |   0x00000604      blx   sym.imp.malloc
 |       |   0x00000608      mov   r3, r0
 |       |   0x0000060a      mov   r2, r3
 |       |   0x0000060c      ldr   r3, [r7]
 |       |   0x0000060e      str   r2, [r3]
-|       |   0x00000610      ldr   r3, [r7]
+|       |   0x00000610      ldr   r3, [r7]                             ; float_ex1.c:20
 |       |   0x00000612      ldr   r3, [r3]
 |       |   0x00000614      ldr   r2, [r7, 0x14]
+|       |   ;-- aav.0x00000616:
 |       |   0x00000616      str   r2, [r3]
-|       |   0x00000618      ldr   r3, [r7]
+|       |   0x00000618      ldr   r3, [r7]                             ; float_ex1.c:21
 |       |   0x0000061a      ldr   r3, [r3]
 |       |   0x0000061c      adds  r3, 4
 |       |   0x0000061e      movs  r2, 5
 |       |   0x00000620      ldr   r1, [r7, 0x10]
 |       |   0x00000622      mov   r0, r3
 |       |   0x00000624      blx   sym.imp.strncpy
-|       |   0x00000628      ldr   r3, [r7]
+|       |   0x00000628      ldr   r3, [r7]                             ; float_ex1.c:22
 |       |   0x0000062a      ldr   r3, [r3]
 |       |   0x0000062c      vldr  d7, [r7, 8]
 |       |   0x00000630      vcvt.f32.f64 s15, d7
 |       |   0x00000634      vstr  s15, [r3, 0xc]
-|       |   0x00000638      ldr   r3, [r7]
+|       |   0x00000638      ldr   r3, [r7]                             ; float_ex1.c:23
 |       |   0x0000063a      ldr   r3, [r3]
 |       |   0x0000063c      ldr   r2, [r7, 4]
 |       |   0x0000063e      str   r2, [r3, 0x10]
-|       |   0x00000640      movs  r3, 1
-|       `-> 0x00000642      mov   r0, r3
+|       |   0x00000640      movs  r3, 1                                ; float_ex1.c:24
+|       `-> 0x00000642      mov   r0, r3                               ; float_ex1.c:25
 |           0x00000644      adds  r7, 0x18
 |           0x00000646      mov   sp, r7
 \           0x00000648      pop   {r7, pc}
 EOF
-BROKEN=1
 RUN
 
 NAME=Function arguments from DWARF (arm_nodebug)
 FILE=bins/elf/float_ex1/float_ex1_arm_nodebug
-BROKEN=1
 CMDS=<<EOF
 aaa
 s sym.fn1
@@ -746,12 +738,7 @@ e asm.comments=0
 pdf
 EOF
 EXPECT=<<EOF
-/ sym.fn1 (int16_t arg1, int16_t arg2, int16_t arg3, int16_t arg4);
-|           ; arg int16_t arg1 @ r0
-|           ; arg int16_t arg2 @ r1
-|           ; arg int16_t arg3 @ r2
-|           ; arg int16_t arg4 @ r3
-|           ; var int16_t var_20h @ stack - 0x20
+/ sym.fn1(int16_t arg1 @ r0, int16_t arg2 @ r1, int16_t arg3 @ r2);
 |           0x000005e0      push  {r7, lr}
 |           0x000005e2      sub   sp, 0x18
 |           0x000005e4      add   r7, sp, 0
@@ -777,6 +764,7 @@ EXPECT=<<EOF
 |       |   0x00000610      ldr   r3, [r7]
 |       |   0x00000612      ldr   r3, [r3]
 |       |   0x00000614      ldr   r2, [r7, 0x14]
+|       |   ;-- aav.0x00000616:
 |       |   0x00000616      str   r2, [r3]
 |       |   0x00000618      ldr   r3, [r7]
 |       |   0x0000061a      ldr   r3, [r3]
@@ -804,7 +792,6 @@ RUN
 
 NAME=Function arguments from DWARF (arm_stripped)
 FILE=bins/elf/float_ex1/float_ex1_arm_stripped
-BROKEN=1
 CMDS=<<EOF
 aaa
 s 0x5e0
@@ -812,12 +799,7 @@ e asm.comments=0
 pdf
 EOF
 EXPECT=<<EOF
-/ fcn.000005e0 (int16_t arg1, int16_t arg2, int16_t arg3, int16_t arg4);
-|           ; arg int16_t arg1 @ r0
-|           ; arg int16_t arg2 @ r1
-|           ; arg int16_t arg3 @ r2
-|           ; arg int16_t arg4 @ r3
-|           ; var int16_t var_20h @ stack - 0x20
+/ fcn.000005e0(int16_t arg1 @ r0, int16_t arg2 @ r1, int16_t arg3 @ r2);
 |           0x000005e0      push  {r7, lr}
 |           0x000005e2      sub   sp, 0x18
 |           0x000005e4      add   r7, sp, 0
@@ -935,6 +917,7 @@ var int32_t arg6 @ a5
 var int32_t arg7 @ a6
 var int a_normal_exp @ d15
 var int b_normal_exp @ d2
+var int32_t arg4 @ d7
 var fractype a_fraction @ COMPOSITE
 var intfrac tfraction @ COMPOSITE
 var fractype b_fraction @ COMPOSITE
@@ -948,6 +931,7 @@ false  arg6         int32_t                      rizin  a5
 false  arg7         int32_t                      rizin  a6
 false  a_normal_exp int                          DWARF  loclist: [(0x80003cbc, 144): d15,	(0x80003d4c, 6): a4+8,	(0x80003d52, 54): d15,	(0x80003d88, 16): a15+8,	(0x80003dc6, 10): d15,	(0x80003dd0, 6): a15+8]
 false  b_normal_exp int                          DWARF  loclist: [(0x80003cc0, 32): d2,	(0x80003ce0, 9): <evaluation waiting>,	(0x80003d10, 13): d2,	(0x80003d46, 16): d2]
+false  arg4         int32_t                      rizin  d7
 false  a_fraction   fractype                     DWARF  loclist: [(0x80003cd4, 104): composite: [(.0, 32): d10,	(.0, 32): d11],	(0x80003d44, 12): composite: [(.0, 32): d10,	(.0, 32): d11],	(0x80003d50, 2): a4+12,	(0x80003d52, 176): composite: [(.0, 32): d10,	(.0, 32): d11]]
 false  tfraction    intfrac                      DWARF  composite: [(.0, 32): d2,	(.0, 32): d3]
 false  b_fraction   fractype                     DWARF  loclist: [(0x80003cd8, 48): composite: [(.0, 32): d8,	(.0, 32): d9],	(0x80003d0e, 244): composite: [(.0, 32): d8,	(.0, 32): d9]]
@@ -958,6 +942,7 @@ const fp_number_type * _fpadd_parts(fp_number_type *a @ a13, fp_number_type *b @
 |           ; var int32_t arg5 @ a4
 |           ; var int32_t arg6 @ a5
 |           ; var int32_t arg7 @ a6
+|           ; var int32_t arg4 @ d7
 |           ; var intfrac tfraction @ COMPOSITE
 |           ; var int a_normal_exp @ d15
 |           ; var int b_normal_exp @ d2
@@ -1028,19 +1013,16 @@ int feraiseexcept(int except @ d4);
 / int feraiseexcept(int except @ d4)
 |           0x800037d8      mov   d2, #0                               ; feraiseexcept.c:173
 ---------
-var size_t size_arg @ a0
 var Ppvoidfn newfuns @ a12
 var size_t inc @ d15
-is_arg name     type     constraints origin addr                                                    
-----------------------------------------------------------------------------------------------------
-false  size_arg size_t               rizin  a0
-false  newfuns  Ppvoidfn             DWARF  loclist: [(0x800019aa, 14): a2,	(0x800019b8, 100): a12]
-false  inc      size_t               DWARF  d15
+is_arg name    type     constraints origin addr                                                    
+---------------------------------------------------------------------------------------------------
+false  newfuns Ppvoidfn             DWARF  loclist: [(0x800019aa, 14): a2,	(0x800019b8, 100): a12]
+false  inc     size_t               DWARF  d15
 int _Atrealloc();
             ; CALL XREF from dbg.atexit @ 0x80001a4c
             ; CALL XREF from dbg._Atexit @ 0x800033b8
 / int _Atrealloc()
-|           ; var size_t size_arg @ a0
 |           ; var size_t inc @ d15
 |           ; var Ppvoidfn newfuns @ a12
 |           0x80001994      movh.a a15, #0xd000                        ; exit.c:22
@@ -1050,28 +1032,28 @@ arg struct Some *gg @ stack - 0x14
 arg double q @ stack - 0x10
 arg char *g @ stack - 0x8
 arg int a @ stack - 0x4
-var size_t size_arg @ a0
 var int32_t arg5 @ a4
 var int32_t arg6 @ a5
 var int32_t arg7 @ a6
-is_arg name     type          constraints origin addr   
---------------------------------------------------------
-true   out      some_t **                 DWARF  a14-24
-true   gg       struct Some *             DWARF  a14-20
-true   q        double                    DWARF  a14-16
-true   g        char *                    DWARF  a14-8
-true   a        int                       DWARF  a14-4
-false  size_arg size_t                    rizin  a0
-false  arg5     int32_t                   rizin  a4
-false  arg6     int32_t                   rizin  a5
-false  arg7     int32_t                   rizin  a6
+var int32_t arg1 @ d4
+is_arg name type          constraints origin addr   
+----------------------------------------------------
+true   out  some_t **                 DWARF  a14-24
+true   gg   struct Some *             DWARF  a14-20
+true   q    double                    DWARF  a14-16
+true   g    char *                    DWARF  a14-8
+true   a    int                       DWARF  a14-4
+false  arg5 int32_t                   rizin  a4
+false  arg6 int32_t                   rizin  a5
+false  arg7 int32_t                   rizin  a6
+false  arg1 int32_t                   rizin  d4
 void dbg.fn1(int a @ stack - 0x4, char *g @ stack - 0x8, double q @ stack - 0x10, struct Some *gg @ stack - 0x14, some_t **out @ stack - 0x18);
             ; CALL XREF from dbg.main @ 0x8000059e
 / _Bool fn1(int a @ stack - 0x4, char *g @ stack - 0x8, double q @ stack - 0x10, struct Some *gg @ stack - 0x14, some_t **out @ stack - 0x18)
+|           ; var int32_t arg1 @ d4
 |           ; var int32_t arg5 @ a4
 |           ; var int32_t arg6 @ a5
 |           ; var int32_t arg7 @ a6
-|           ; var size_t size_arg @ a0
 |           0x8000041c      mov.aa a14, sp                             ; float_ex1.c:15
 ---------
 EOF
@@ -1086,7 +1068,7 @@ e asm.comments=0
 pdf
 EOF
 EXPECT=<<EOF
-/ sym.fn1(size_t nbytes @ a0, int32_t arg5 @ a4, int32_t arg6 @ a5, int32_t arg7 @ a6);
+/ sym.fn1(int32_t arg1 @ d4, int32_t arg5 @ a4, int32_t arg6 @ a5, int32_t arg7 @ a6);
 |           0x800004ce      mov.aa a14, sp
 |           0x800004d0      sub.a sp, #0x18
 |           0x800004d2      st.w  [a14]#-4, d4
@@ -1153,7 +1135,7 @@ pd 1
 EOF
 EXPECT=<<EOF
 offset: 0x0040bbe0
-name: sym.variable_expand_for_file
+name: dbg.variable_expand_for_file
 size: 129
 is-pure: false
 realsz: 120
@@ -1189,7 +1171,7 @@ arg const char *line @ rdi
 arg struct file *file @ rsi
             ; CALL XREF from dbg.expand_deps @ 0x40cc17
             ; CALL XREF from dbg.pattern_search @ 0x412775
-/ char *sym.variable_expand_for_file(const char *line @ rdi, struct file *file @ rsi);
+/ char * variable_expand_for_file(const char *line @ rdi, struct file *file @ rsi)
 |           ; var char *result @ rax
 |           ; var struct variable_set_list *savev @ rbp
 |           ; var const floc *savef @ rbx
@@ -1201,7 +1183,7 @@ arg const char *line @ rdi
 arg struct file *file @ rsi
             ; CALL XREF from dbg.expand_deps @ 0x40cc17
             ; CALL XREF from dbg.pattern_search @ 0x412775
-/ char *sym.variable_expand_for_file(const char *line @ rdi, struct file *file @ rsi);
+/ char * variable_expand_for_file(const char *line @ rdi, struct file *file @ rsi)
 |           ; var char *result @ rax
 |           ; var struct variable_set_list *savev @ rbp
 |           ; var const floc *savef @ rbx
@@ -1213,7 +1195,7 @@ arg const char *line @ rdi
 arg struct file *file @ rsi
             ; CALL XREF from dbg.expand_deps @ 0x40cc17
             ; CALL XREF from dbg.pattern_search @ 0x412775
-/ char *sym.variable_expand_for_file(const char *line @ rdi, struct file *file @ rsi);
+/ char * variable_expand_for_file(const char *line @ rdi, struct file *file @ rsi)
 |           ; var char *result @ rax
 |           ; var struct variable_set_list *savev @ rbp
 |           ; var const floc *savef @ rbx

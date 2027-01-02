@@ -256,7 +256,7 @@ static ut8 r32_high(ut8 x) {
 
 #define IMPL_APPEND_OPERAND(name, F, T) \
 	static void append_##name(H8300Instruction *cmd, ut8 reg) { \
-		if (cmd->cpu_type == CPU_H8300H) { \
+		if (h8300_cpu_has_er(cmd->cpu_type)) { \
 			INS_OP(cmd->ops_count).width = H8300Operand_32; \
 			OPS_ADD(T, F, r32_low(reg)); \
 		} else { \
@@ -270,7 +270,7 @@ IMPL_APPEND_OPERAND(rpostinc, reg, H8300_OP_RPOSTINC);
 IMPL_APPEND_OPERAND(rpredec, reg, H8300_OP_RPREDEC);
 
 static void append_rd(H8300Instruction *cmd, ut8 reg, st32 disp) {
-	if (cmd->cpu_type == CPU_H8300H) {
+	if (h8300_cpu_has_er(cmd->cpu_type)) {
 		INS_OP(cmd->ops_count).width = H8300Operand_32;
 		OPS_ADD_EXT2(H8300_OP_RD, rd, reg, disp, r32_low(reg), disp);
 	} else {
@@ -392,7 +392,7 @@ static int decode_sr16_32(const ut8 *bytes, H8300Instruction *cmd) {
 	}
 
 	OPS_ADD(H8300_OP_IMM, imm, val);
-	if (cmd->cpu_type == CPU_H8300H) {
+	if (h8300_cpu_has_er(cmd->cpu_type)) {
 		cmd->fmt = H8300_INSN_FORMAT_IMMR32;
 		OPS_ADD(H8300_OP_R32, reg, r32_low(bytes[1]));
 	} else {
@@ -858,7 +858,7 @@ static int decode_r32rdec_4(const ut8 *bytes, H8300Instruction *cmd) {
 
 static int h8300_decode_10(const ut8 *instr, H8300Instruction *cmd) {
 	ut64 x7 = rz_read_be64(instr) >> 8;
-	if (cmd->cpu_type == CPU_H8300H) {
+	if (h8300_cpu_has_er(cmd->cpu_type)) {
 		switch (x7 & 0xffffff8ffff8ff) {
 			CASE_F_F(decode_rd3224r32_10, 0x010078006b2000, MOV_L);
 			CASE_F_F(decode_r32rd3224_10, 0x010078806ba000, MOV_L);
@@ -876,7 +876,7 @@ static int h8300_decode_10(const ut8 *instr, H8300Instruction *cmd) {
 }
 static int h8300_decode_8(const ut8 *instr, H8300Instruction *cmd) {
 	ut64 x5 = rz_read_be64(instr) >> 24;
-	if (cmd->cpu_type == CPU_H8300H) {
+	if (h8300_cpu_has_er(cmd->cpu_type)) {
 		switch (x5 & 0xfffffff8ff) {
 			CASE_F_F(decode_abs24r32_8, 0x01006b2000, MOV_L);
 			CASE_F_F(decode_r32abs24_8, 0x01006ba000, MOV_L);
@@ -902,7 +902,7 @@ static int h8300_decode_8(const ut8 *instr, H8300Instruction *cmd) {
 static int h8300_decode_6(const ut8 *instr, H8300Instruction *cmd) {
 	ut32 x2 = rz_read_be16(instr);
 	ut32 x4 = rz_read_be32(instr);
-	if (cmd->cpu_type == CPU_H8300H) {
+	if (h8300_cpu_has_er(cmd->cpu_type)) {
 		switch (x2 & 0xfff8) {
 			CASE_F_F(decode_i32r32_6, 0x7a10, ADD_L);
 			CASE_F_F(decode_i32r32_6, 0x7a30, SUB_L);
@@ -952,11 +952,11 @@ static int h8300_decode_4(const ut8 *instr, H8300Instruction *cmd) {
 		/* Absolute branch targets are unsigned, unlike absolute data addresses. */
 		cmd->id = instr[0] == 0x5a ? H8300_INSN_JMP : H8300_INSN_JSR;
 		cmd->fmt = H8300_INSN_FORMAT_ABS;
-		OPS_ADD(H8300_OP_ABS, imm, x4 & (cmd->cpu_type == CPU_H8300H ? 0xffffff : 0xffff));
+		OPS_ADD(H8300_OP_ABS, imm, x4 & h8300_cpu_address_mask(cmd->cpu_type));
 		return 4;
 	}
 
-	if (cmd->cpu_type == CPU_H8300H) {
+	if (h8300_cpu_has_er(cmd->cpu_type)) {
 		if (x2 == 0x5c00) {
 			cmd->id = H8300_INSN_BSR;
 			return decode_pc_rel16(instr, cmd);
@@ -1122,7 +1122,7 @@ static int h8300_decode_4(const ut8 *instr, H8300Instruction *cmd) {
 static int h8300_decode_2(const ut8 *instr, H8300Instruction *cmd) {
 	ut32 x2 = rz_read_be16(instr);
 
-	if (cmd->cpu_type == CPU_H8300H) {
+	if (h8300_cpu_has_er(cmd->cpu_type)) {
 		switch (x2 & 0xff88) {
 			CASE_F_F(decode_r32r32_2, 0x0a80, ADD_L);
 			CASE_F_F(decode_r32r32_2, 0x1a80, SUB_L);
@@ -1424,7 +1424,40 @@ H8300CpuType h8300_cpu_type(const char *cpu) {
 	if (RZ_STR_EQ(cpu, "h8300h") || RZ_STR_EQ(cpu, "H8300H")) {
 		return CPU_H8300H;
 	}
+	if (RZ_STR_EQ(cpu, "h8300hn") || RZ_STR_EQ(cpu, "H8300HN")) {
+		return CPU_H8300HN;
+	}
 	return CPU_H8300;
+}
+
+/**
+ * \brief Tells whether the CPU has the instructions and the 32-bit registers of the H8/300H
+ * \param cpu The CPU type
+ * \return true for the H8/300H, in advanced and in normal mode
+ */
+RZ_IPI bool h8300_cpu_has_er(H8300CpuType cpu) {
+	return cpu == CPU_H8300H || cpu == CPU_H8300HN;
+}
+
+/**
+ * \brief Returns the mask of the effective addresses of the CPU
+ *
+ * Only the advanced mode of the H8/300H has 24-bit addresses: in normal mode
+ * only the lower 16 bits of an effective address are used.
+ * \param cpu The CPU type
+ * \return 0xffffff in advanced mode, 0xffff otherwise
+ */
+RZ_IPI ut32 h8300_cpu_address_mask(H8300CpuType cpu) {
+	return cpu == CPU_H8300H ? 0xffffff : 0xffff;
+}
+
+/**
+ * \brief Returns how many bytes a subroutine call pushes on the stack for the PC
+ * \param cpu The CPU type
+ * \return 4 in advanced mode (the PC is stored in a longword), 2 otherwise
+ */
+RZ_IPI ut8 h8300_cpu_pc_size(H8300CpuType cpu) {
+	return cpu == CPU_H8300H ? 4 : 2;
 }
 
 int h8300_decode_command(const ut8 *instr, ut64 len, H8300Instruction *cmd, ut64 pc, const char *cpu) {

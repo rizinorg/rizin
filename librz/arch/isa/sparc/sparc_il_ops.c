@@ -11,6 +11,18 @@
 #include "sparc_il.h"
 
 #if CS_API_MAJOR >= 6
+/**
+ * \brief Returns true when one of the operands of a tagged instruction has a tag (bits 0 and 1) which is not 0.
+ *
+ * \param a The first operand.
+ * \param b The second operand, as wide as the first one.
+ *
+ * \return The condition.
+ */
+static RZ_OWN RzILOpBool *tagged_operands(RZ_OWN RZ_NONNULL RzILOpBitVector *a, RZ_OWN RZ_NONNULL RzILOpBitVector *b) {
+	return NON_ZERO(UNSIGNED(2, LOGOR(a, b)));
+}
+
 static RzILOpEffect *arithmetic_int_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
 	RzILOpPure *src0 = CAST_UA(rz_sparc_cs_get_operand(handle, insn, mode, 0, 0));
@@ -30,12 +42,12 @@ static RzILOpEffect *arithmetic_int_op(const csh handle, const cs_insn *insn, co
 		if (insn->id == SPARC_INS_ADDCC) {
 			return arith_op;
 		} else if (insn->id == SPARC_INS_TADDCC) {
-			RzILOpPure *tagged_overflow = ITE(OR(OR(NON_ZERO(LOGAND(DUP(src0), UA(3))), NON_ZERO(LOGAND(DUP(src1), UA(3)))), ICC_V()), IL_TRUE, IL_FALSE);
+			// the destination can be one of the sources, so the saved operands are used
+			RzILOpPure *tagged_overflow = OR(tagged_operands(UNSIGNED(32, VARL("arg0")), UNSIGNED(32, VARL("arg1"))), VARL("overflow32"));
 			return SEQ2(arith_op, rz_sparc_set_ccr_flags(NULL, tagged_overflow, NULL, NULL, NULL, NULL, NULL, NULL));
 		}
-		RzILOpPure *tagged_overflow = ITE(OR(OR(NON_ZERO(LOGAND(DUP(src0), UA(3))), NON_ZERO(LOGAND(DUP(src1), UA(3)))),
-							  add_overflow(UNSIGNED(32, DUP(src0)), UNSIGNED(32, DUP(src1)), ADD(DUP(src0), DUP(src0)))),
-			IL_TRUE, IL_FALSE);
+		RzILOpPure *tagged_overflow = OR(tagged_operands(DUP(src0), DUP(src1)),
+			add_overflow(UNSIGNED(32, DUP(src0)), UNSIGNED(32, DUP(src1)), UNSIGNED(32, ADD(DUP(src0), DUP(src1)))));
 		return BRANCH(tagged_overflow, GOTO("trap"), arith_op);
 	}
 	case SPARC_INS_TSUBCC:
@@ -45,12 +57,12 @@ static RzILOpEffect *arithmetic_int_op(const csh handle, const cs_insn *insn, co
 		if (insn->id == SPARC_INS_SUBCC) {
 			return arith_op;
 		} else if (insn->id == SPARC_INS_TSUBCC) {
-			RzILOpPure *tagged_overflow = ITE(OR(OR(NON_ZERO(LOGAND(DUP(src0), UA(3))), NON_ZERO(LOGAND(DUP(src1), UA(3)))), ICC_V()), IL_TRUE, IL_FALSE);
+			// the destination can be one of the sources, so the saved operands are used
+			RzILOpPure *tagged_overflow = OR(tagged_operands(UNSIGNED(32, VARL("arg0")), UNSIGNED(32, VARL("arg1"))), VARL("overflow32"));
 			return SEQ2(arith_op, rz_sparc_set_ccr_flags(NULL, tagged_overflow, NULL, NULL, NULL, NULL, NULL, NULL));
 		}
-		RzILOpPure *tagged_overflow = ITE(OR(OR(NON_ZERO(LOGAND(DUP(src0), UA(3))), NON_ZERO(LOGAND(DUP(src1), UA(3)))),
-							  sub_overflow(UNSIGNED(32, DUP(src0)), UNSIGNED(32, DUP(src1)), SUB(DUP(src0), DUP(src0)))),
-			IL_TRUE, IL_FALSE);
+		RzILOpPure *tagged_overflow = OR(tagged_operands(DUP(src0), DUP(src1)),
+			sub_overflow(UNSIGNED(32, DUP(src0)), UNSIGNED(32, DUP(src1)), UNSIGNED(32, SUB(DUP(src0), DUP(src1)))));
 		return BRANCH(tagged_overflow, GOTO("trap"), arith_op);
 	}
 	case SPARC_INS_ADDX: // a.k.a ADDC
@@ -68,38 +80,31 @@ static RzILOpEffect *arithmetic_int_op(const csh handle, const cs_insn *insn, co
 	case SPARC_INS_UDIV:
 	case SPARC_INS_UDIVCC: {
 		RzILOpPure *dividend = APPEND(UNSIGNED(32, VARG("y")), UNSIGNED(32, src0));
-		RzILOpPure *divisor = UNSIGNED(64, src1);
-		RzILOpEffect *quotient = NULL;
-		RzILOpEffect *set_dst = NULL;
-		set_dst = SSETG(dst, ITE(SGE(VARL("res128"), UN(128, 0x80000000)), UA(0x7fffffff), CAST_UA(VARL("res128"))));
-
+		RzILOpPure *divisor = UNSIGNED(64, UNSIGNED(32, src1));
 		if (insn->id == SPARC_INS_UDIV) {
-			quotient = SETL("res128", UNSIGNED(128, DIV(dividend, divisor)));
-			return SEQ3(quotient, SSETG(dst, CAST_UA(VARL("res128"))), set_dst);
+			return SEQ2(SETL("res128", UNSIGNED(128, DIV(dividend, divisor))),
+				SSETG(dst, CAST_UA(rz_sparc_saturate_quotient("res128", false))));
 		}
 		bits.icc_c = RZ_SPARC_CC_UNSET;
 		bits.xcc_v = RZ_SPARC_CC_UNSET;
 		bits.xcc_c = RZ_SPARC_CC_UNSET;
-		quotient = rz_sparc_2args_ccr(RZ_SPARC_CCR_OP_UDIV, dividend, divisor, NULL, &bits);
-		return SEQ2(quotient, set_dst);
+		return SEQ2(rz_sparc_2args_ccr(RZ_SPARC_CCR_OP_UDIV, dividend, divisor, NULL, &bits),
+			SSETG(dst, CAST_UA(VARL("res128"))));
 	}
 	case SPARC_INS_SDIV:
 	case SPARC_INS_SDIVCC: {
 		RzILOpPure *dividend = APPEND(UNSIGNED(32, VARG("y")), UNSIGNED(32, src0));
 		RzILOpPure *divisor = SIGNED(64, UNSIGNED(32, src1));
-		RzILOpEffect *quotient = NULL;
-		RzILOpEffect *set_dst = NULL;
-		set_dst = SSETG(dst, ITE(SGE(VARL("res128"), SN(128, 0x80000000)), UA(0x7fffffff), ITE(SLE(VARL("res128"), SN(128, -0x7fffffff)), UA(0xffffffff80000000ull), CAST_SA(VARL("res128")))));
-
-		if (insn->id == SPARC_INS_UDIV || insn->id == SPARC_INS_SDIV) {
-			quotient = SETL("res128", SIGNED(128, SDIV(dividend, divisor)));
-			return SEQ3(quotient, SSETG(dst, CAST_SA(VARL("res128"))), set_dst);
+		if (insn->id == SPARC_INS_SDIV) {
+			// 128 bits, because -0x8000000000000000 / -1 does not fit in 64 bits
+			return SEQ2(SETL("res128", SDIV(SIGNED(128, dividend), SIGNED(128, divisor))),
+				SSETG(dst, CAST_UA(rz_sparc_saturate_quotient("res128", true))));
 		}
 		bits.icc_c = RZ_SPARC_CC_UNSET;
 		bits.xcc_v = RZ_SPARC_CC_UNSET;
 		bits.xcc_c = RZ_SPARC_CC_UNSET;
-		quotient = rz_sparc_2args_ccr(RZ_SPARC_CCR_OP_SDIV, dividend, divisor, NULL, &bits);
-		return SEQ2(quotient, set_dst);
+		return SEQ2(rz_sparc_2args_ccr(RZ_SPARC_CCR_OP_SDIV, dividend, divisor, NULL, &bits),
+			SSETG(dst, CAST_UA(VARL("res128"))));
 	}
 	case SPARC_INS_UMUL:
 	case SPARC_INS_UMULCC:
@@ -1067,9 +1072,9 @@ static RzILOpEffect *save_op(const csh handle, const cs_insn *insn, const cs_mod
 
 	RzILOpEffect *operand_add = SETL("add_result", ADD(src0, src1));
 
-	RzILOpEffect *backup_regs = SETL("reg_window_base", MUL(VARG("cwp"), UA(SPARC_REG_WINDOW_SIZE)));
+	RzILOpEffect *backup_regs = SETL("wbase", MUL(VARG("cwp"), UA(SPARC_REG_WINDOW_SIZE)));
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(backed_up_regs); ++i) {
-		RzILOpEffect *store_reg = STOREWI(asi, ADD(VARL("reg_window_base"), UA(i * SPARC_ARCH_BITS)), VARG(backed_up_regs[i]));
+		RzILOpEffect *store_reg = STOREWI(asi, ADD(VARL("wbase"), UA(i * SPARC_ARCH_BITS)), VARG(backed_up_regs[i]));
 		backup_regs = SEQ2(backup_regs, store_reg);
 	}
 	RzILOpEffect *update_cwp = IN_64BIT_MODE ? SETG("cwp", MOD(ADD(VARG("cwp"), UA(1)), UA(SPARC_NWINDOWS))) : SETG("cwp", MOD(SUB(VARG("cwp"), UA(1)), UA(SPARC_NWINDOWS)));
@@ -1111,9 +1116,9 @@ static RzILOpEffect *restore_op(const csh handle, const cs_insn *insn, const cs_
 		copy_in_to_out = copy_in_to_out ? SEQ2(copy_in_to_out, copy_reg) : copy_reg;
 	}
 
-	RzILOpEffect *restore_regs = SETL("reg_window_base", MUL(VARG("cwp"), UA(SPARC_REG_WINDOW_SIZE)));
+	RzILOpEffect *restore_regs = SETL("wbase", MUL(VARG("cwp"), UA(SPARC_REG_WINDOW_SIZE)));
 	for (size_t i = 0; i < RZ_ARRAY_SIZE(backed_up_regs); ++i) {
-		RzILOpPure *reg_val = LOADWI(asi, SPARC_ARCH_BITS, ADD(VARL("reg_window_base"), UA(i * SPARC_ARCH_BITS)));
+		RzILOpPure *reg_val = LOADWI(asi, SPARC_ARCH_BITS, ADD(VARL("wbase"), UA(i * SPARC_ARCH_BITS)));
 		restore_regs = SEQ2(restore_regs, SETG(backed_up_regs[i], reg_val));
 	}
 
@@ -2120,9 +2125,9 @@ static RzILOpEffect *store_op(const csh handle, const cs_insn *insn, const cs_mo
 			}
 			RzILOpPure *rval = NULL;
 			if (is_v8_register && (insn->id == SPARC_INS_STD || insn->id == SPARC_INS_STDA)) {
-				rval = UNSIGNED(32, VARG(reg));
+				rval = UNSIGNED(32, SVARG(reg));
 			} else {
-				rval = VARG(reg);
+				rval = SVARG(reg);
 			}
 			val = !val ? rval : APPEND(rval, val);
 		}
@@ -2157,7 +2162,8 @@ static RzILOpEffect *shift_op(const csh handle, const cs_insn *insn, const cs_mo
 		return SSETG(dst, CAST_UA(SHIFTR0(UNSIGNED(32, src), sh)));
 	case SPARC_INS_SRA:
 		sh = UNSIGNED(5, sh);
-		return SSETG(dst, CAST_UA(SHIFTRA(UNSIGNED(32, src), sh)));
+		// the sign is extended also to the upper 32 bits
+		return SSETG(dst, CAST_SA(SHIFTRA(UNSIGNED(32, src), sh)));
 	case SPARC_INS_SLLX:
 		sh = UNSIGNED(6, sh);
 		return SSETG(dst, CAST_UA(SHIFTL0(src, sh)));
@@ -2173,8 +2179,8 @@ static RzILOpEffect *shift_op(const csh handle, const cs_insn *insn, const cs_mo
 
 static RzILOpEffect *sethi_op(const csh handle, const cs_insn *insn, const cs_mode mode) {
 	rz_return_val_if_fail(insn, NULL);
-	if ((INSOP(0).type == SPARC_OP_REG && INSOP(0).reg == SPARC_REG_G0) ||
-		(INSOP(0).type == SPARC_OP_IMM && INSOP(0).imm == 0)) {
+	if (INSOP(1).type == SPARC_OP_REG && INSOP(1).reg == SPARC_REG_G0) {
+		// g0 is always 0
 		return NOP();
 	}
 	RzILOpPure *imm22 = rz_sparc_cs_get_operand(handle, insn, mode, 0, 0);
@@ -2206,7 +2212,7 @@ static RzILOpEffect *swap_op(const csh handle, const cs_insn *insn, const cs_mod
 			rz_il_op_pure_free(ea);
 			return NULL;
 		}
-		return SEQ3(SETL("mem_val", LOADWI(asi, SPARC_WORD, DUP(ea))), STOREWI(asi, ea, UNSIGNED(32, VARG(dst))), SSETG(dst, CAST_UA(VARL("mem_val"))));
+		return SEQ3(SETL("mem_val", LOADWI(asi, SPARC_WORD, DUP(ea))), STOREWI(asi, ea, UNSIGNED(32, SVARG(dst))), SSETG(dst, CAST_UA(VARL("mem_val"))));
 	}
 	case SPARC_INS_CASA:
 	case SPARC_INS_CASXA: {
@@ -2217,12 +2223,12 @@ static RzILOpEffect *swap_op(const csh handle, const cs_insn *insn, const cs_mod
 		}
 		if (insn->id == SPARC_INS_CASA) {
 			RzILOpPure *rs = UNSIGNED(32, rz_sparc_cs_get_operand(handle, insn, mode, 2, 0));
-			RzILOpEffect *swap = SEQ2(STOREWI(asi, ea, UNSIGNED(32, VARG(dst))), SSETG(dst, CAST_UA(VARL("mem_val"))));
+			RzILOpEffect *swap = SEQ2(STOREWI(asi, ea, UNSIGNED(32, SVARG(dst))), SSETG(dst, CAST_UA(VARL("mem_val"))));
 			RzILOpEffect *set = SSETG(dst, CAST_UA(VARL("mem_val")));
 			return SEQ2(SETL("mem_val", LOADWI(asi, SPARC_WORD, DUP(ea))), BRANCH(EQ(VARL("mem_val"), rs), swap, set));
 		}
 		RzILOpPure *rs = rz_sparc_cs_get_operand(handle, insn, mode, 2, 0);
-		RzILOpEffect *swap = SEQ2(STOREWI(asi, ea, VARG(dst)), SSETG(dst, VARL("mem_val")));
+		RzILOpEffect *swap = SEQ2(STOREWI(asi, ea, SVARG(dst)), SSETG(dst, VARL("mem_val")));
 		RzILOpEffect *set = SSETG(dst, VARL("mem_val"));
 		return SEQ2(SETL("mem_val", LOADWI(asi, SPARC_DOUBLE_WORD, DUP(ea))), BRANCH(EQ(VARL("mem_val"), rs), swap, set));
 	}

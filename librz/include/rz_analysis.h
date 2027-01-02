@@ -95,6 +95,7 @@ typedef enum rz_analysis_arch_info_type_t {
 	RZ_ANALYSIS_ARCHINFO_TEXT_ALIGN, ///< Opcode memory alignment
 	RZ_ANALYSIS_ARCHINFO_DATA_ALIGN, ///< Data memory alignment
 	RZ_ANALYSIS_ARCHINFO_CAN_USE_POINTERS, ///< Defines if the architecture has the concept of memory pointers
+	RZ_ANALYSIS_ARCHINFO_BYTE_BITS, ///< Size in bits of one byte, i.e. of one data memory address (8 on most archs, 16 on the word addressed DSPs such as the TMS320C55x, where sizeof(char) is 16 bits)
 	/* The value below is used for runtime checks */
 	RZ_ANALYSIS_ARCHINFO_ENUM_SIZE,
 } RzAnalysisInfoType;
@@ -174,7 +175,9 @@ typedef struct rz_analysis_function_t {
 	bool has_debuginfo : 1; ///< true if function has debug informations
 	bool bp_frame : 1;
 	bool is_noreturn : 1; // true if function does not return
+	bool is_lib : 1; ///< true if function is identified as a library function (e.g. via FLIRT)
 	int argnum; // number of arguments;
+	const char *lib_name; ///< library signature source name, interned in RzAnalysis.constpool
 	RzPVector /*<RzAnalysisBlock *>*/ *bbs;
 	RzAnalysisFcnMeta meta;
 	RzList /*<char *>*/ *imports; // maybe bound to class?
@@ -401,7 +404,7 @@ typedef struct rz_analysis_switch_obj_t {
 	ut64 min_val;
 	ut64 def_val;
 	ut64 max_val;
-	RzList /*<RzAnalysisCaseOp *>*/ *cases;
+	RzPVector /*<RzAnalysisCaseOp *>*/ *cases; ///< Owned cases in insertion order, including shared targets.
 	RzType *enum_type;
 } RzAnalysisSwitchOp;
 
@@ -750,7 +753,7 @@ typedef struct rz_analysis_var_t {
 	struct {
 		RzAnalysisVarOriginKind kind; ///< Kind of origin
 		union {
-			RzAnalysisDwarfVariable *dw_var; ///< Variable description from DWARF
+			ut64 dw_var_off; ///< DIE offset of the variable description from DWARF
 		};
 	} origin; ///< Origin of the variable, i.e. DWARF, PDB, OMF
 } RzAnalysisVar;
@@ -1366,6 +1369,7 @@ RZ_API void rz_analysis_block_analyze_ops(RzAnalysisBlock *block);
 
 RZ_API RzAnalysisFunction *rz_analysis_function_new(RzAnalysis *analysis);
 RZ_API void rz_analysis_function_free(void *fcn);
+RZ_API void rz_analysis_function_set_lib(RZ_NONNULL RzAnalysisFunction *fcn, bool is_lib, RZ_NULLABLE const char *lib_name);
 
 // Add a function created with rz_analysis_function_new() to anal
 RZ_API bool rz_analysis_add_function(RzAnalysis *analysis, RzAnalysisFunction *fcn);
@@ -1533,8 +1537,20 @@ RZ_API void rz_analysis_purge_imports(RzAnalysis *analysis);
 RZ_API int rz_analysis_get_address_bits(RzAnalysis *analysis);
 
 /* op.c */
+typedef struct rz_analysis_sp_track_t {
+	bool valid;
+	bool after_call;
+	ut64 val;
+	char reg[16];
+} RzAnalysisSpTrack;
+
 RZ_API const char *rz_analysis_stackop_tostring(int s);
 RZ_API RzStackAddr rz_analysis_op_apply_sp_effect(RzAnalysisOp *op, RzStackAddr sp);
+RZ_API RzStackAddr rz_analysis_op_apply_sp_effect_tracked(
+	RZ_NONNULL RzAnalysis *analysis,
+	RZ_NONNULL RzAnalysisOp *op,
+	RzStackAddr sp,
+	RZ_NULLABLE RzAnalysisSpTrack *track);
 RZ_API RZ_NULLABLE RZ_OWN char *rz_analysis_op_describe_sp_effect(RzAnalysisOp *op);
 RZ_API RzAnalysisOp *rz_analysis_op_new(void);
 RZ_API void rz_analysis_op_free(void *op);
@@ -1695,6 +1711,9 @@ RZ_API void rz_analysis_var_clear_accesses(RzAnalysisVar *var);
 RZ_API void rz_analysis_var_add_constraint(RzAnalysisVar *var, RZ_BORROW RzTypeConstraint *constraint);
 RZ_API void rz_analysis_var_clear_constraints(RZ_NONNULL RzAnalysisVar *var);
 RZ_API char *rz_analysis_var_get_constraints_readable(RZ_NONNULL RzAnalysisVar *var);
+RZ_API RZ_NULLABLE RZ_BORROW RzAnalysisDwarfVariable *rz_analysis_var_get_dwarf(
+	RZ_NONNULL const RzAnalysis *analysis,
+	RZ_NONNULL const RzAnalysisVar *var);
 
 RZ_API int rz_analysis_var_storage_cmp(
 	RZ_NONNULL const RzAnalysisVarStorage *a,
@@ -2078,9 +2097,9 @@ RZ_API int rz_analysis_hint_bits_at(RzAnalysis *analysis, ut64 addr, RZ_NULLABLE
 RZ_API RzAnalysisHint *rz_analysis_hint_get(RzAnalysis *analysis, ut64 addr); // accumulate all available hints affecting the given address
 
 /* switch.c APIs */
-RZ_API RzAnalysisSwitchOp *rz_analysis_switch_op_new(ut64 addr, ut64 min_val, ut64 max_val, ut64 def_val);
-RZ_API void rz_analysis_switch_op_free(RzAnalysisSwitchOp *swop);
-RZ_API RzAnalysisCaseOp *rz_analysis_switch_op_add_case(RzAnalysisSwitchOp *swop, ut64 addr, ut64 value, ut64 jump);
+RZ_API RZ_OWN RzAnalysisSwitchOp *rz_analysis_switch_op_new(ut64 addr, ut64 min_val, ut64 max_val, ut64 def_val);
+RZ_API void rz_analysis_switch_op_free(RZ_NULLABLE RZ_OWN RzAnalysisSwitchOp *swop);
+RZ_API RZ_BORROW RzAnalysisCaseOp *rz_analysis_switch_op_add_case(RZ_NONNULL RZ_BORROW RzAnalysisSwitchOp *swop, ut64 addr, ut64 value, ut64 jump);
 
 /* cycles.c */
 RZ_API RzAnalysisCycleFrame *rz_analysis_cycle_frame_new(void);
@@ -2238,6 +2257,9 @@ RZ_API RzAnalysisClassErr rz_analysis_class_vtable_set(RzAnalysis *analysis, con
 RZ_API RzAnalysisClassErr rz_analysis_class_vtable_delete(RzAnalysis *analysis, const char *class_name, const char *vtable_id);
 
 RZ_API RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_analysis_class_get_inheritance_graph(RzAnalysis *analysis);
+RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *
+rz_analysis_class_get_inheritance_graph_by_name(
+	RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const char *class_name);
 
 RZ_API RZ_OWN RzPVector /*<RzAnalysisVar *>*/ *rz_analysis_function_args(RzAnalysis *a, RzAnalysisFunction *fcn);
 RZ_API RZ_OWN RzPVector /*<RzAnalysisVar *>*/ *rz_analysis_function_vars(RZ_NONNULL RzAnalysis *a, RZ_NONNULL RzAnalysisFunction *fcn);

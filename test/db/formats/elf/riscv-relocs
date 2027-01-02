@@ -578,7 +578,7 @@ EXPECT=<<EOF
             ;-- .L0 :
             ;-- .text:
             ;-- main:
-/ loc._xrv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_v1p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0_zca1p0_zcd1p0_zve32f1p0_zve32x1p0_zve64d1p0_zve64f1p0_zve64x1p0_zvl128b1p0_zvl32b1p0_zvl64b1p0(int64_t arg6 @ a5);
+/ loc._xrv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_v1p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0_zca1p0_zcd1p0_zve32f1p0_zve32x1p0_zve64d1p0_zve64f1p0_zve64x1p0_zvl128b1p0_zvl32b1p0_zvl64b1p0();
 |           ; var int64_t var_10h @ stack - 0x10
 |           ; var int64_t var_8h @ stack - 0x8
 |           0x08000040      addi  sp, sp, -0x10                        ; RELOC TARGET 0 .L0  @ 0x08000040 ; [01] -r-x section size 42 named .text
@@ -590,17 +590,17 @@ EXPECT=<<EOF
 |           0x08000048      lui   a5, 0x8000                           ; 0x8000000
 |                                                                      ; segment.ehdr; RELOC 0 
 |           ;-- reloc.ptr.800004c:
-|           0x0800004c      ld    a5, 0x80(a5)                         ; RELOC 0  ; arg6
-|           0x08000050      lw    a4, 0(a5)                            ; arg6
+|           0x0800004c      ld    a5, 0x80(a5)                         ; RELOC 0 
+|           0x08000050      lw    a4, 0(a5)
 |           ;-- reloc.ptr32:
 |           0x08000052      lui   a5, 0x8000                           ; 0x8000000
 |                                                                      ; segment.ehdr; RELOC 0 
 |           ;-- reloc.ptr32.8000056:
-|           0x08000056      ld    a5, 0x78(a5)                         ; RELOC 0  ; arg6
-|           0x0800005a      lw    a5, 0(a5)                            ; arg6
-|           0x0800005c      addw  a5, a5, a4                           ; arg6
-|           0x0800005e      sext.w a5, a5                              ; arg6
-|           0x08000060      mv    a0, a5                               ; arg6
+|           0x08000056      ld    a5, 0x78(a5)                         ; RELOC 0 
+|           0x0800005a      lw    a5, 0(a5)
+|           0x0800005c      addw  a5, a5, a4
+|           0x0800005e      sext.w a5, a5
+|           0x08000060      mv    a0, a5
 |           0x08000062      ld    ra, 8(sp)
 |           ;-- .L0 :
 |           0x08000064      ld    s0, 0(sp)                            ; RELOC TARGET 0 .L0  @ 0x08000064
@@ -658,13 +658,13 @@ EOF
 EXPECT=<<EOF
             ;-- section..text:
             ;-- test:
-/ loc._x.0();
+/ loc._x.0(int32_t arg1 @ a0);
 |           ; var int32_t var_8h @ stack - 0x8
 |           ; var int32_t var_4h @ stack - 0x4
 |           0x08000034      addi  sp, sp, -0x10                        ; [02] -r-x section size 36 named .text
 |           0x08000036      sw    ra, 0xc(sp)
 |           0x08000038      sw    s0, 8(sp)
-|           0x0800003a      mv    s0, a0
+|           0x0800003a      mv    s0, a0                               ; arg1
 |           0x0800003c      li    a1, 0x2a
 |           ;-- reloc.__mulsi3:
 |           0x08000040      auipc ra, 0                                ; RELOC 0 
@@ -675,7 +675,7 @@ EXPECT=<<EOF
 |       |   ;-- reloc..LBB0_3:
 |      ,==< 0x0800004c      j     loc..LBB0_3                          ; RELOC 0 .LBB0_3 @ 0x08000050
 |      ||   ;-- .LBB0_2:
-|      |`-> 0x0800004e      addi  a0, a0, 0xf                          ; RELOC TARGET 0 .LBB0_2 @ 0x0800004e
+|      |`-> 0x0800004e      addi  a0, a0, 0xf                          ; RELOC TARGET 0 .LBB0_2 @ 0x0800004e ; arg1
 |      |    ; CODE XREF from loc._x.0 @ 0x800004c
 |      |    ;-- .LBB0_3:
 |      `--> 0x08000050      lw    ra, 0xc(sp)                          ; RELOC TARGET 0 .LBB0_3 @ 0x08000050

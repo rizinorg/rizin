@@ -751,11 +751,15 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 				dst, width, src, width, dst);
 		}
 		break;
-	// comiss
+	// comiss, comisd
 	case X86_INS_COMISS:
 	case X86_INS_UCOMISS:
 	case X86_INS_VCOMISS:
 	case X86_INS_VUCOMISS:
+	case X86_INS_COMISD:
+	case X86_INS_UCOMISD:
+	case X86_INS_VCOMISD:
+	case X86_INS_VUCOMISD:
 		op->type = RZ_ANALYSIS_OP_TYPE_SIMD | RZ_ANALYSIS_OP_TYPE_CMP;
 		break;
 	// mov
@@ -3255,11 +3259,13 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 	op->family = RZ_ANALYSIS_OP_FAMILY_CPU; // Almost everything is CPU by default
 	op->prefix = 0;
 	op->cond = cond_x862r2(zydx->zydecode->mnemonic);
-	if (zydx->zydecode->raw.prefixes[0].value == 0xF2) {
+	const ZydisInstructionAttributes attrs = zydx->zydecode->attributes;
+	if (attrs & ZYDIS_ATTRIB_HAS_REPNE) {
 		op->prefix |= RZ_ANALYSIS_OP_PREFIX_REPNE;
-	} else if (zydx->zydecode->raw.prefixes[0].value == 0xF3) {
+	} else if (attrs & (ZYDIS_ATTRIB_HAS_REP | ZYDIS_ATTRIB_HAS_REPE)) {
 		op->prefix |= RZ_ANALYSIS_OP_PREFIX_REP;
-	} else if (zydx->zydecode->raw.prefixes[0].value == 0xF0) {
+	}
+	if (attrs & ZYDIS_ATTRIB_HAS_LOCK) {
 		op->prefix |= RZ_ANALYSIS_OP_PREFIX_LOCK;
 		op->family = RZ_ANALYSIS_OP_FAMILY_THREAD; // XXX ?
 	}

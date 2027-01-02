@@ -11,7 +11,7 @@
 #include "omf/omf166.h"
 #include "omf/omf_common.h"
 
-static bool load_buffer(RZ_UNUSED RzBinFile *bf, RzBinObject *obj, RzBuffer *b, RZ_UNUSED Sdb *sdb) {
+static bool omf_load_buffer(RZ_UNUSED RzBinFile *bf, RzBinObject *obj, RzBuffer *b, RZ_UNUSED Sdb *sdb) {
 	if (!obj) {
 		return false;
 	}
@@ -115,11 +115,7 @@ static bool load_buffer(RZ_UNUSED RzBinFile *bf, RzBinObject *obj, RzBuffer *b, 
 	return true;
 }
 
-bool omf_load_buffer(RZ_UNUSED RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, RZ_UNUSED Sdb *sdb) {
-	return load_buffer(bf, obj, buf, sdb);
-}
-
-static void destroy(RzBinFile *bf) {
+static void omf_destroy(RzBinFile *bf) {
 	if (!bf || !bf->o || !bf->o->bin_obj) {
 		return;
 	}
@@ -140,11 +136,7 @@ static void destroy(RzBinFile *bf) {
 	RZ_FREE(bf->o->bin_obj);
 }
 
-static bool check_buffer(RzBuffer *b) {
-	return omf_check_buffer(b);
-}
-
-static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *bf) {
+static RzPVector /*<RzBinAddr *>*/ *omf_entries(RzBinFile *bf) {
 	const rz_bin_omf_base_obj *base_obj = bf->o->bin_obj;
 	if (!base_obj->get_entry) {
 		return NULL;
@@ -162,7 +154,7 @@ static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *bf) {
 	return ret;
 }
 
-static RzPVector /*<RzBinMap *>*/ *maps(RzBinFile *bf) {
+static RzPVector /*<RzBinMap *>*/ *omf_maps(RzBinFile *bf) {
 	if (!bf || !bf->o || !bf->o->bin_obj) {
 		return NULL;
 	}
@@ -174,7 +166,7 @@ static RzPVector /*<RzBinMap *>*/ *maps(RzBinFile *bf) {
 	return NULL;
 }
 
-static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
+static RzPVector /*<RzBinSection *>*/ *omf_sections(RzBinFile *bf) {
 	if (!bf || !bf->o || !bf->o->bin_obj) {
 		return NULL;
 	}
@@ -186,7 +178,7 @@ static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 	return NULL;
 }
 
-static RzPVector /*<RzBinSymbol *>*/ *symbols(RzBinFile *bf) {
+static RzPVector /*<RzBinSymbol *>*/ *omf_symbols(RzBinFile *bf) {
 	if (!bf || !bf->o || !bf->o->bin_obj) {
 		return NULL;
 	}
@@ -197,7 +189,7 @@ static RzPVector /*<RzBinSymbol *>*/ *symbols(RzBinFile *bf) {
 	return NULL;
 }
 
-static RzBinInfo *info(RzBinFile *bf) {
+static RzBinInfo *omf_info(RzBinFile *bf) {
 	if (!bf || !bf->o || !bf->o->bin_obj) {
 		return NULL;
 	}
@@ -210,7 +202,7 @@ static RzBinInfo *info(RzBinFile *bf) {
 	return NULL;
 }
 
-static ut64 get_vaddr(RzBinFile *bf, ut64 baddr, ut64 paddr, ut64 vaddr) {
+static ut64 omf_get_vaddr(RzBinFile *bf, ut64 baddr, ut64 paddr, ut64 vaddr) {
 	(void)bf;
 	(void)baddr;
 	(void)paddr;
@@ -237,7 +229,7 @@ static ut64 omf_baddr(RzBinFile *bf) {
 	return 0U;
 }
 
-static RzBinAddr *binsym(RzBinFile *bf, RzBinSpecialSymbol type) {
+static RzBinAddr *omf_binsym(RzBinFile *bf, RzBinSpecialSymbol type) {
 	const rz_bin_omf_base_obj *base_obj = bf->o->bin_obj;
 	if (type == RZ_BIN_SPECIAL_SYMBOL_ENTRY) {
 		///< entrypoint is always RESET vector (base_addr)
@@ -273,17 +265,17 @@ RzBinPlugin rz_bin_plugin_omf = {
 	.desc = "OMF (Object Module Format)",
 	.license = "LGPL3",
 	.author = "ampotos",
-	.load_buffer = &load_buffer,
-	.destroy = &destroy,
-	.check_buffer = &check_buffer,
-	.entries = &entries,
-	.maps = &maps,
-	.sections = &sections,
-	.binsym = &binsym,
-	.symbols = &symbols,
-	.info = &info,
+	.load_buffer = &omf_load_buffer,
+	.destroy = &omf_destroy,
+	.check_buffer = &omf_check_buffer,
+	.entries = &omf_entries,
+	.maps = &omf_maps,
+	.sections = &omf_sections,
+	.binsym = &omf_binsym,
+	.symbols = &omf_symbols,
+	.info = &omf_info,
 	.bin_structure = &omf_structure,
-	.get_vaddr = &get_vaddr,
+	.get_vaddr = &omf_get_vaddr,
 	.baddr = &omf_baddr
 };
 

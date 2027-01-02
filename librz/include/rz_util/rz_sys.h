@@ -14,13 +14,6 @@
 extern "C" {
 #endif
 
-enum {
-	RZ_SYS_BITS_8 = 1,
-	RZ_SYS_BITS_16 = 2,
-	RZ_SYS_BITS_32 = 4,
-	RZ_SYS_BITS_64 = 8,
-};
-
 typedef struct {
 	char *sysname;
 	char *nodename;
@@ -139,7 +132,7 @@ RZ_API int rz_sys_open_perms(int rizin_perms);
 RZ_API int rz_sys_open(const char *path, int perm, int mode);
 RZ_API FILE *rz_sys_fopen(const char *path, const char *mode);
 RZ_API int rz_sys_truncate_fd(int fd, ut64 length);
-RZ_API int rz_sys_truncate(const char *file, int sz);
+RZ_API int rz_sys_truncate(const char *file, ut64 sz);
 RZ_API int rz_sys_cmdf(const char *fmt, ...) RZ_PRINTF_CHECK(1, 2);
 RZ_API char *rz_sys_cmd_str(const char *cmd, const char *input, int *len);
 RZ_API char *rz_sys_cmd_strf(const char *cmd, ...) RZ_PRINTF_CHECK(1, 2);

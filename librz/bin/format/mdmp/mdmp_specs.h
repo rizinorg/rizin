@@ -437,6 +437,8 @@ typedef struct minidump_module_t {
 
 	ut64 reserved_0;
 	ut64 reserved_1;
+
+	char *name; ///< decoded at load from module_name_rva, NULL when it cannot be read
 } MiniDmpModule;
 
 /* Contains a list of modules. */

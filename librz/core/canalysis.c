@@ -421,10 +421,10 @@ static void bb_info_print(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock
 		bb2 = (RzAnalysisBlock *)*iter;
 		inputs += (bb2->jump == bb->addr) + (bb2->fail == bb->addr);
 	}
-	if (bb->switch_op) {
-		RzList *unique_cases = rz_list_uniq(bb->switch_op->cases, casecmp, NULL);
-		outputs += rz_list_length(unique_cases);
-		rz_list_free(unique_cases);
+	RzPVector *unique_cases = NULL;
+	if (bb->switch_op && (mode == RZ_OUTPUT_MODE_STANDARD || mode == RZ_OUTPUT_MODE_JSON || mode == RZ_OUTPUT_MODE_LONG)) {
+		unique_cases = rz_pvector_uniq(bb->switch_op->cases, casecmp, NULL);
+		outputs += rz_pvector_len(unique_cases);
 	}
 	ut64 opaddr = __opaddr(bb, addr);
 
@@ -441,14 +441,9 @@ static void bb_info_print(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock
 		if (bb->fail != UT64_MAX) {
 			rz_cons_printf(core->cons, " f 0x%08" PFMT64x, bb->fail);
 		}
-		if (bb->switch_op) {
-			RzAnalysisCaseOp *cop;
-			RzListIter *iter;
-			RzList *unique_cases = rz_list_uniq(bb->switch_op->cases, casecmp, NULL);
-			rz_list_foreach (unique_cases, iter, cop) {
-				rz_cons_printf(core->cons, " s 0x%08" PFMT64x, cop->addr);
-			}
-			rz_list_free(unique_cases);
+		rz_pvector_foreach (unique_cases, iter) {
+			const RzAnalysisCaseOp *cop = *iter;
+			rz_cons_printf(core->cons, " s 0x%08" PFMT64x, cop->addr);
 		}
 		rz_cons_newline(core->cons);
 		break;
@@ -467,18 +462,14 @@ static void bb_info_print(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock
 			pj_kn(pj, "min_val", bb->switch_op->min_val);
 			pj_kn(pj, "def_val", bb->switch_op->def_val);
 			pj_kn(pj, "max_val", bb->switch_op->max_val);
-			pj_k(pj, "cases");
-			pj_a(pj);
-			{
-				RzListIter *case_op_iter;
-				RzAnalysisCaseOp *case_op;
-				rz_list_foreach (bb->switch_op->cases, case_op_iter, case_op) {
-					pj_o(pj);
-					pj_kn(pj, "addr", case_op->addr);
-					pj_kn(pj, "jump", case_op->jump);
-					pj_kn(pj, "value", case_op->value);
-					pj_end(pj);
-				}
+			pj_ka(pj, "cases");
+			rz_pvector_foreach (bb->switch_op->cases, iter) {
+				const RzAnalysisCaseOp *case_op = *iter;
+				pj_o(pj);
+				pj_kn(pj, "addr", case_op->addr);
+				pj_kn(pj, "jump", case_op->jump);
+				pj_kn(pj, "value", case_op->value);
+				pj_end(pj);
 			}
 			pj_end(pj);
 			pj_end(pj);
@@ -515,6 +506,7 @@ static void bb_info_print(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisBlock
 		rz_warn_if_reached();
 		break;
 	}
+	rz_pvector_free(unique_cases);
 }
 
 static int bb_cmp(const void *a, const void *b, void *user) {
@@ -1618,6 +1610,7 @@ static bool analysis_block_cb(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 	rz_pvector_push(&ctx->reg_set, reg_set);
 	RzAnalysisFunction *fcn = ctx->fcn;
 	RzStackAddr sp = bb->sp_entry;
+	RzAnalysisSpTrack sp_track = { 0 };
 	ut64 pos = bb->addr;
 	while (pos < bb->addr + bb->size) {
 		if (rz_interrupt_is_breaked(core->intr)) {
@@ -1631,7 +1624,7 @@ static bool analysis_block_cb(RzAnalysisBlock *bb, BlockRecurseCtx *ctx) {
 		if (!ctx->argonly) {
 			rz_analysis_extract_vars(core->analysis, fcn, op, sp);
 			if (sp != RZ_STACK_ADDR_INVALID) {
-				sp = rz_analysis_op_apply_sp_effect(op, sp);
+				sp = rz_analysis_op_apply_sp_effect_tracked(core->analysis, op, sp, &sp_track);
 			}
 		}
 		int opsize = op->size;
@@ -1790,163 +1783,241 @@ RZ_API RzList /*<RzAnalysisBlock *>*/ *rz_core_analysis_graph_to(RzCore *core, u
 	return paths;
 }
 
-static int core_analysis_followptr(RzCore *core, int type, ut64 at, ut64 ptr, ut64 ref, int code, int depth) {
-	// SLOW Operation try to reduce as much as possible
-	if (!ptr) {
-		return false;
-	}
-	if (ref == UT64_MAX || ptr == ref) {
-		const RzAnalysisXRefType t = code ? type ? type : RZ_ANALYSIS_XREF_TYPE_CODE : RZ_ANALYSIS_XREF_TYPE_DATA;
-		rz_analysis_xrefs_set(core->analysis, at, ptr, t);
-		return true;
-	}
-	if (depth < 1) {
-		return false;
-	}
-	int wordsize = (int)(rz_analysis_get_bits(core->analysis) / 8);
-	ut64 dataptr;
-	if (!rz_io_read_i(core->io, ptr, &dataptr, wordsize, false)) {
-		// RZ_LOG_ERROR("core_analysis_followptr: Cannot read word at destination\n");
-		return false;
-	}
-	return core_analysis_followptr(core, type, at, dataptr, ref, code, depth - 1);
+/// Bytes the reference search reads at once.
+#define REF_SEARCH_WINDOW 0x1000
+/// Bytes read past the last op start of a window, so that op is not cut.
+#define REF_SEARCH_LOOKAHEAD 256
+
+typedef struct {
+	RzCore *core;
+	ut64 ref; ///< Address looked for, UT64_MAX for any
+	int mode;
+	int ptrdepth;
+	int wordsize;
+	bool big_endian;
+	RzList /*<RzAnalysisXRef *>*/ *hits;
+} RefSearch;
+
+static bool op_ptr_is_memory_operand(const RzAnalysisOp *op) {
+	// some plugins put an immediate in ptr as well, as x86 for `mov dword [esp], str.foo`
+	return op->ptr != op->val;
 }
 
-static bool opiscall(RzCore *core, RzAnalysisOp *aop, ut64 addr, const ut8 *buf, int len, int arch) {
-	if (rz_analysis_op(core->analysis, aop, addr, buf, len, RZ_ANALYSIS_OP_MASK_BASIC) > 0) {
-		analysis_resolve_hppa_pc_link(core->analysis, aop);
-		switch (aop->type & RZ_ANALYSIS_OP_TYPE_MASK) {
-		case RZ_ANALYSIS_OP_TYPE_CALL:
-		case RZ_ANALYSIS_OP_TYPE_CCALL:
+static bool op_reads_memory(const RzAnalysisOp *op) {
+	if (!op_ptr_is_memory_operand(op)) {
+		return false;
+	}
+	if (op->direction) {
+		return op->direction & RZ_ANALYSIS_OP_DIR_READ;
+	}
+	// plugins that do not give the direction still type their loads and stores
+	return (op->type & RZ_ANALYSIS_OP_TYPE_MASK) == RZ_ANALYSIS_OP_TYPE_LOAD;
+}
+
+static bool op_writes_memory(const RzAnalysisOp *op) {
+	if (!op_ptr_is_memory_operand(op)) {
+		return false;
+	}
+	if (op->direction) {
+		return op->direction & RZ_ANALYSIS_OP_DIR_WRITE;
+	}
+	return (op->type & RZ_ANALYSIS_OP_TYPE_MASK) == RZ_ANALYSIS_OP_TYPE_STORE;
+}
+
+/**
+ * \brief Gives the address \p op refers to, if the search looks at its kind of reference.
+ *
+ * \param type Set to the type of the reference
+ * \param depth Set to the number of pointers that may lead from the address to the one looked for
+ * \return The address, or UT64_MAX if the search does not look at \p op
+ */
+static ut64 ref_search_op_target(const RefSearch *rs, const RzAnalysisOp *op, RzAnalysisXRefType *type, int *depth) {
+	bool code = !rs->mode || rs->mode == 'x';
+	bool call = code || rs->mode == 'c';
+	*depth = 0;
+	switch (op->type) {
+	case RZ_ANALYSIS_OP_TYPE_JMP:
+	case RZ_ANALYSIS_OP_TYPE_CJMP:
+		*type = RZ_ANALYSIS_XREF_TYPE_CODE;
+		return code ? op->jump : UT64_MAX;
+	case RZ_ANALYSIS_OP_TYPE_CALL:
+	case RZ_ANALYSIS_OP_TYPE_CCALL:
+		*type = RZ_ANALYSIS_XREF_TYPE_CALL;
+		return call ? op->jump : UT64_MAX;
+	case RZ_ANALYSIS_OP_TYPE_UJMP:
+	case RZ_ANALYSIS_OP_TYPE_UCJMP:
+	case RZ_ANALYSIS_OP_TYPE_IJMP:
+	case RZ_ANALYSIS_OP_TYPE_RJMP:
+	case RZ_ANALYSIS_OP_TYPE_IRJMP:
+	case RZ_ANALYSIS_OP_TYPE_RCJMP:
+	case RZ_ANALYSIS_OP_TYPE_MJMP:
+	case RZ_ANALYSIS_OP_TYPE_MCJMP:
+		// the target is read through the pointer
+		*type = RZ_ANALYSIS_XREF_TYPE_CODE;
+		*depth = 1;
+		return code ? op->ptr : UT64_MAX;
+	case RZ_ANALYSIS_OP_TYPE_UCALL:
+	case RZ_ANALYSIS_OP_TYPE_ICALL:
+	case RZ_ANALYSIS_OP_TYPE_RCALL:
+	case RZ_ANALYSIS_OP_TYPE_IRCALL:
+	case RZ_ANALYSIS_OP_TYPE_UCCALL:
+		*type = RZ_ANALYSIS_XREF_TYPE_CALL;
+		*depth = 1;
+		return call ? op->ptr : UT64_MAX;
+	default:
+		break;
+	}
+	bool write = op_writes_memory(op);
+	*type = write ? RZ_ANALYSIS_XREF_TYPE_MEM_WRITE : RZ_ANALYSIS_XREF_TYPE_DATA;
+	switch (rs->mode) {
+	case 0:
+		*depth = rs->ptrdepth;
+		return op->ptr;
+	case 'r':
+		return op_reads_memory(op) ? op->ptr : UT64_MAX;
+	case 'w':
+		return write ? op->ptr : UT64_MAX;
+	default:
+		return UT64_MAX;
+	}
+}
+
+/**
+ * \brief Records the reference from \p from to \p ptr, or to the address
+ * looked for if it is reached through at most \p depth pointers from \p ptr.
+ */
+static bool ref_search_record(RefSearch *rs, ut64 from, ut64 ptr, RzAnalysisXRefType type, int depth) {
+	RzCore *core = rs->core;
+	while (ptr && ptr != UT64_MAX) {
+		if (rs->ref == UT64_MAX || ptr == rs->ref) {
+			// a reference that cannot be recorded, e.g. to unmapped memory, is not reported either
+			if (!rz_analysis_xrefs_set(core->analysis, from, ptr, type)) {
+				return false;
+			}
+			if (rs->hits) {
+				RzAnalysisXRef *xref = RZ_NEW(RzAnalysisXRef);
+				if (!xref) {
+					return false;
+				}
+				xref->from = from;
+				xref->to = ptr;
+				xref->type = type;
+				if (!rz_list_append(rs->hits, xref)) {
+					free(xref);
+					return false;
+				}
+			}
 			return true;
+		}
+		if (depth-- < 1 || !rz_io_read_i(core->io, ptr, &ptr, rs->wordsize, rs->big_endian)) {
+			return false;
 		}
 	}
 	return false;
 }
 
-#define OPSZ 8
-RZ_API int rz_core_analysis_search(RzCore *core, ut64 from, ut64 to, ut64 ref, int mode) {
-	ut8 *buf = (ut8 *)malloc(core->blocksize);
+/**
+ * \brief Searches [\p from, \p to) for the references to \p ref and records them as cross-references.
+ *
+ * The bytes are decoded one op after the other from \p from. When looking for
+ * a given address, a reference through a pointer to it counts as well: from an
+ * indirect jump or call, or, up to `analysis.ptrdepth` pointers, from data.
+ *
+ * \param core The RzCore to use
+ * \param from Address of the first op
+ * \param to End of the range, no op starting from it is decoded
+ * \param ref The address to look for, or UT64_MAX for any
+ * \param mode 0 for every reference, 'c' for calls, 'x' for jumps and calls,
+ * 'r' for memory reads and 'w' for memory writes, as the architecture plugin
+ * gives them
+ * \param max_hits Number of references to stop after, 0 for no limit
+ * \param hits If not NULL, gets the references found
+ * \return The number of references found, -1 on failure
+ */
+RZ_IPI st64 rz_core_analysis_search_refs(RZ_NONNULL RzCore *core, ut64 from, ut64 to, ut64 ref, int mode, ut64 max_hits, RZ_NULLABLE RZ_OUT RzList /*<RzAnalysisXRef *>*/ *hits) {
+	rz_return_val_if_fail(core, -1);
+	if (!ref) {
+		RZ_LOG_ERROR("core: null reference search is not supported\n");
+		return -1;
+	}
+	ut8 *buf = malloc(REF_SEARCH_WINDOW + REF_SEARCH_LOOKAHEAD);
 	if (!buf) {
 		return -1;
 	}
-	int ptrdepth = rz_config_get_i(core->config, "analysis.ptrdepth");
-	int i, count = 0;
-	RzAnalysisOp op = { 0 };
-	ut64 at;
-	int arch = -1;
-	if (rz_asm_is_arch(core->rasm, "arm") && rz_asm_is_bits(core->rasm, 64)) {
-		// speedup search
-		arch = RZ_ARCH_ARM64;
-	}
+	RefSearch rs = {
+		.core = core,
+		.ref = ref,
+		.mode = mode,
+		.ptrdepth = rz_config_get_i(core->config, "analysis.ptrdepth"),
+		.wordsize = rz_config_get_i(core->config, "asm.bits") / 8,
+		.big_endian = rz_config_get_b(core->config, "cfg.bigendian"),
+		.hits = hits,
+	};
 	if (core->file) {
 		rz_io_use_fd(core->io, core->file->fd);
 	}
-	if (!ref) {
-		RZ_LOG_ERROR("core: null reference search is not supported\n");
-		free(buf);
-		return -1;
-	}
+	bool progress = rz_core_search_shows_hit_count(core);
+	ut64 count = 0;
+	ut64 at = from;
 	rz_interrupt_break_push(core->intr, NULL, NULL);
-	if (core->blocksize > OPSZ) {
-		at = from;
-		while (at < to) {
-			eprintf("\r[0x%08" PFMT64x "-0x%08" PFMT64x "] ", at, to);
-			if (rz_interrupt_is_breaked(core->intr)) {
-				break;
-			}
-			// TODO: this can be probably enhanced
-			if (!rz_io_read_at_mapped(core->io, at, buf, core->blocksize)) {
-				RZ_LOG_ERROR("core: failed to read at 0x%08" PFMT64x "\n", at);
-				break;
-			}
-			for (i = 0; (i < core->blocksize - OPSZ); i++) {
-				// TODO: honor analysis.align
-				if (rz_interrupt_is_breaked(core->intr)) {
-					break;
-				}
-				switch (mode) {
-				case 'c':
-					(void)opiscall(core, &op, at + i, buf + i, core->blocksize - i, arch);
-					if (op.size < 1) {
-						op.size = 1;
-					}
-					break;
-				case 'r':
-				case 'w':
-				case 'x': {
-					rz_analysis_op_init(&op);
-					rz_analysis_op(core->analysis, &op, at + i, buf + i, core->blocksize - i, RZ_ANALYSIS_OP_MASK_BASIC);
-					int mask = mode == 'r' ? 1 : mode == 'w' ? 2
-						: mode == 'x'                    ? 4
-										 : 0;
-					if (op.direction == mask) {
-						i += op.size;
-					}
-					rz_analysis_op_fini(&op);
-					continue;
-				} break;
-				default:
-					rz_analysis_op_init(&op);
-					if (rz_analysis_op(core->analysis, &op, at + i, buf + i, core->blocksize - i, RZ_ANALYSIS_OP_MASK_BASIC) < 1) {
-						rz_analysis_op_fini(&op);
-						continue;
-					}
-				}
-				switch (op.type) {
-				case RZ_ANALYSIS_OP_TYPE_JMP:
-				case RZ_ANALYSIS_OP_TYPE_CJMP:
-				case RZ_ANALYSIS_OP_TYPE_CALL:
-				case RZ_ANALYSIS_OP_TYPE_CCALL:
-					if (op.jump != UT64_MAX &&
-						core_analysis_followptr(core, RZ_ANALYSIS_XREF_TYPE_CALL, at + i, op.jump, ref, true, 0)) {
-						count++;
-					}
-					break;
-				case RZ_ANALYSIS_OP_TYPE_UCJMP:
-				case RZ_ANALYSIS_OP_TYPE_UJMP:
-				case RZ_ANALYSIS_OP_TYPE_IJMP:
-				case RZ_ANALYSIS_OP_TYPE_RJMP:
-				case RZ_ANALYSIS_OP_TYPE_IRJMP:
-				case RZ_ANALYSIS_OP_TYPE_MJMP:
-					if (op.ptr != UT64_MAX &&
-						core_analysis_followptr(core, RZ_ANALYSIS_XREF_TYPE_CODE, at + i, op.ptr, ref, true, 1)) {
-						count++;
-					}
-					break;
-				case RZ_ANALYSIS_OP_TYPE_UCALL:
-				case RZ_ANALYSIS_OP_TYPE_ICALL:
-				case RZ_ANALYSIS_OP_TYPE_RCALL:
-				case RZ_ANALYSIS_OP_TYPE_IRCALL:
-				case RZ_ANALYSIS_OP_TYPE_UCCALL:
-					if (op.ptr != UT64_MAX &&
-						core_analysis_followptr(core, RZ_ANALYSIS_XREF_TYPE_CALL, at + i, op.ptr, ref, true, 1)) {
-						count++;
-					}
-					break;
-				default:
-					if (op.ptr != UT64_MAX &&
-						core_analysis_followptr(core, RZ_ANALYSIS_XREF_TYPE_DATA, at + i, op.ptr, ref, false, ptrdepth)) {
-						count++;
-					}
-					break;
-				}
-				if (op.size < 1) {
-					op.size = 1;
-				}
-				i += op.size - 1;
-				rz_analysis_op_fini(&op);
-			}
-			at += core->blocksize - OPSZ;
+	while (at < to && (!max_hits || count < max_hits) && !rz_interrupt_is_breaked(core->intr)) {
+		if (progress) {
+			eprintf("Searching... hits: %" PFMT64u "\r", count);
 		}
-	} else {
-		RZ_LOG_ERROR("core: block size too small\n");
+		// ops start before `to`, the lookahead only completes the last one
+		ut64 starts = RZ_MIN(REF_SEARCH_WINDOW, to - at);
+		size_t len = starts + REF_SEARCH_LOOKAHEAD;
+		// unmapped bytes are the fill byte also without io.ff, not the previous window
+		memset(buf, core->io->Oxff, len);
+		if (!rz_io_read_at_mapped(core->io, at, buf, len)) {
+			at += starts;
+			continue;
+		}
+		ut64 i = 0;
+		while (i < starts && (!max_hits || count < max_hits)) {
+			RzAnalysisOp op;
+			int size = rz_analysis_op(core->analysis, &op, at + i, buf + i, len - i, RZ_ANALYSIS_OP_MASK_BASIC);
+			if (size > 0) {
+				analysis_resolve_hppa_pc_link(core->analysis, &op);
+				RzAnalysisXRefType type;
+				int depth;
+				ut64 ptr = ref_search_op_target(&rs, &op, &type, &depth);
+				if (ref_search_record(&rs, at + i, ptr, type, depth)) {
+					count++;
+				}
+				size = op.size;
+			}
+			rz_analysis_op_fini(&op);
+			i += size > 0 ? size : 1;
+		}
+		if (at + i < at) {
+			break;
+		}
+		// the next window starts after the last op, which may end past this one
+		at += i;
+	}
+	if (progress) {
+		rz_cons_clear_line(core->cons, stderr);
 	}
 	rz_interrupt_break_pop(core->intr);
 	free(buf);
-	rz_analysis_op_fini(&op);
-	return count;
+	return (st64)count;
 }
+
+/**
+ * \brief Searches [\p from, \p to) for the references to \p ref and records them as cross-references.
+ *
+ * \param mode 0 for every reference, 'c' for calls, 'x' for jumps and calls,
+ * 'r' for memory reads and 'w' for memory writes
+ * \return The number of references found, -1 on failure
+ * \see rz_core_analysis_search_refs()
+ */
+RZ_API int rz_core_analysis_search(RzCore *core, ut64 from, ut64 to, ut64 ref, int mode) {
+	rz_return_val_if_fail(core, -1);
+	return (int)rz_core_analysis_search_refs(core, from, to, ref, mode, 0, NULL);
+}
+
+#define OPSZ 8
 
 static bool core_search_for_xrefs_in_boundaries(RzCore *core, ut64 from, ut64 to) {
 	if ((from == UT64_MAX && to == UT64_MAX) ||
@@ -2103,7 +2174,7 @@ static bool maybe_disp_xref(RzAnalysisOp *op) {
 }
 
 /**
- * \brief Searches for xrefs in the range of the paramters \p 'from' and \p 'to'.
+ * \brief Searches for xrefs in the range of the parameters \p 'from' and \p 'to'.
  *
  * \param core The Rizin core.
  * \param from Start of search interval.
@@ -3911,33 +3982,39 @@ RZ_API void rz_core_analysis_propagate_noreturn(RzCore *core, ut64 addr) {
 }
 
 RZ_IPI bool rz_core_analysis_var_rename(RzCore *core, const char *name, const char *newname) {
+	bool ret = false;
 	RzAnalysisOp *op = rz_core_analysis_op(core, core->offset, RZ_ANALYSIS_OP_MASK_BASIC);
 	if (!name) {
 		RzAnalysisVar *var = op ? rz_analysis_get_used_function_var(core->analysis, op->addr) : NULL;
-		if (var) {
-			name = var->name;
-		} else {
+		if (!var) {
 			RZ_LOG_ERROR("core: cannot find var at 0x%08" PFMT64x "\n", core->offset);
-			rz_analysis_op_free(op);
-			return false;
+			goto beach;
 		}
+		name = var->name;
 	}
 	RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, core->offset, -1);
-	if (fcn) {
-		RzAnalysisVar *v1 = rz_analysis_function_get_var_byname(fcn, name);
-		if (v1) {
-			rz_analysis_var_rename(v1, newname, true);
-		} else {
-			RZ_LOG_ERROR("core: cannot find var by name (%s)\n", name);
-			return false;
-		}
-	} else {
+	if (!fcn) {
 		RZ_LOG_ERROR("core: cannot find function at 0x%08" PFMT64x "\n", core->offset);
-		rz_analysis_op_free(op);
-		return false;
+		goto beach;
 	}
+	RzAnalysisVar *v1 = rz_analysis_function_get_var_byname(fcn, name);
+	if (!v1) {
+		RZ_LOG_ERROR("core: cannot find var by name (%s)\n", name);
+		goto beach;
+	}
+	RzAnalysisVar *taken = rz_analysis_function_get_var_byname(fcn, newname);
+	if (taken && taken != v1) {
+		RZ_LOG_ERROR("core: var name already in use (%s)\n", newname);
+		goto beach;
+	}
+	if (!taken && !rz_analysis_var_rename(v1, newname, false)) {
+		RZ_LOG_ERROR("core: invalid var name (%s)\n", newname);
+		goto beach;
+	}
+	ret = true;
+beach:
 	rz_analysis_op_free(op);
-	return true;
+	return ret;
 }
 
 static bool is_in_data_map(RzCore *core, const ut64 address) {
@@ -4430,15 +4507,19 @@ static void analysis_mark_xrefs_as_data(RzCore *core) {
  * \brief Restrict the scan of \p key to executable sections, as data
  * sections inside executable segments decode as bogus calls and preludes.
  *
- * Only for fixed-size instructions, which a scan decodes the same from
- * where any section starts.
+ * Only for instructions of at least two bytes (i.e. the fixed-size ones of
+ * HPPA, the 2 and 4 bytes ones of TriCore), which are aligned, so a scan
+ * decodes the same from where any section starts. Byte-sized instructions
+ * (i.e. x86) can be anywhere and keep the executable maps.
  *
+ * \param core The RzCore instance
+ * \param key The setting of the scan, analysis.in or search.in
+ * \param dflt The default value of \p key, the only one which is replaced
  * \return The setting to restore with code_ranges_end(), or NULL if kept.
  */
-static char *code_ranges_begin(RzCore *core, const char *key, const char *dflt) {
+static char *code_ranges_begin(RZ_NONNULL RzCore *core, RZ_NONNULL const char *key, RZ_NONNULL const char *dflt) {
 	int size = rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_MIN_OP_SIZE);
-	if (size < 1 || size != rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_MAX_OP_SIZE) ||
-		!RZ_STR_EQ(rz_config_get(core->config, key), dflt)) {
+	if (size < 2 || !RZ_STR_EQ(rz_config_get(core->config, key), dflt)) {
 		return NULL;
 	}
 	RzList *code = rz_core_get_boundaries_code_only(core, (RzInterval){ 0, UT64_MAX });
@@ -4458,6 +4539,8 @@ static void code_ranges_end(RzCore *core, const char *key, char *old) {
 		free(old);
 	}
 }
+
+static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogLevel level);
 
 /**
  * Runs all the steps of the deep analysis.
@@ -4612,7 +4695,8 @@ RZ_API bool rz_core_analysis_everything(RzCore *core, bool experimental, char *d
 	if (rz_config_get_b(core->config, "analysis.apply.signature")) {
 		int n_applied = 0;
 		rz_core_notify_begin(core, "Applying signatures from sigdb");
-		rz_core_analysis_sigdb_apply(core, &n_applied, NULL);
+		// Quiet: a binary they cannot apply to is no error of the analysis.
+		sigdb_apply(core, &n_applied, NULL, RZ_LOGLVL_INFO);
 		rz_core_notify_done(core, "Applied %d FLIRT signatures via sigdb", n_applied);
 		rz_core_task_yield(&core->tasks);
 	}
@@ -4795,16 +4879,9 @@ RZ_API void rz_core_analysis_sigdb_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzT
 	rz_list_free(sigdb);
 }
 
-/**
- * \brief tries to apply the signatures in the flirt.sigdb.path
- *
- * \param core       The RzCore instance
- * \param n_applied  Returns the number of successfully applied signatures
- * \param filter     Filters the signatures found following the user input
- * \return fail when an error occurs otherwise true
- */
-RZ_API bool rz_core_analysis_sigdb_apply(RZ_NONNULL RzCore *core, RZ_NULLABLE int *n_applied, RZ_NULLABLE const char *filter) {
-	rz_return_val_if_fail(core, false);
+// The caller sets the level of why nothing is applied: aaa only applies the
+// signatures where it can, while asking for them makes it an error.
+static bool sigdb_apply(RzCore *core, int *n_applied, const char *filter, RzLogLevel level) {
 	const char *bin = NULL;
 	const char *arch = NULL;
 	ut64 bits = 32;
@@ -4815,11 +4892,16 @@ RZ_API bool rz_core_analysis_sigdb_apply(RZ_NONNULL RzCore *core, RZ_NULLABLE in
 
 	int n_flags_new, n_flags_old;
 	ut8 arch_id = RZ_FLIRT_SIG_ARCH_ANY;
+	bool failed = false;
+	bool found = false;
 
+	if (n_applied) {
+		*n_applied = 0;
+	}
 	if (RZ_STR_ISEMPTY(filter)) {
 		obj = core->bin ? rz_bin_cur_object(core->bin) : NULL;
 		if ((!obj || !obj->plugin)) {
-			RZ_LOG_INFO("Cannot apply signatures due unknown bin type\n");
+			RZ_LOG(level, NULL, "core: Cannot apply signatures due to unknown bin type\n");
 			return false;
 		} else if (!strcmp(obj->plugin->name, "elf64")) {
 			bin = "elf";
@@ -4837,7 +4919,13 @@ RZ_API bool rz_core_analysis_sigdb_apply(RZ_NONNULL RzCore *core, RZ_NULLABLE in
 	bits = rz_config_get_i(core->config, "asm.bits");
 	arch_id = rz_core_flirt_arch_from_name(arch);
 	if (RZ_STR_ISEMPTY(filter) && arch_id >= RZ_FLIRT_SIG_ARCH_ANY) {
-		RZ_LOG_INFO("Cannot apply signatures due unknown arch (%s)\n", arch);
+		RZ_LOG(level, NULL, "core: Cannot apply signatures due to unknown FLIRT arch (%s)\n", arch);
+		return false;
+	}
+
+	// Checked once here, rather than by each signature file.
+	if (rz_analysis_function_list_size(core->analysis) < 1) {
+		RZ_LOG(level, NULL, "FLIRT: There are no analyzed functions. Have you run 'aa'?\n");
 		return false;
 	}
 
@@ -4855,7 +4943,9 @@ RZ_API bool rz_core_analysis_sigdb_apply(RZ_NONNULL RzCore *core, RZ_NULLABLE in
 			// apply signatures automatically based on bin, arch and bits
 			if (strcmp(bin, sig->bin_name) || strcmp(arch, sig->arch_name) || bits != sig->arch_bits) {
 				continue;
-			} else if (strstr(sig->base_name, "c++") &&
+			}
+			found = true;
+			if (strstr(sig->base_name, "c++") &&
 				obj->lang != RZ_BIN_LANGUAGE_CXX &&
 				obj->lang != RZ_BIN_LANGUAGE_RUST) {
 				// C++ libs can create many false positives, especially on C binaries.
@@ -4868,10 +4958,14 @@ RZ_API bool rz_core_analysis_sigdb_apply(RZ_NONNULL RzCore *core, RZ_NULLABLE in
 			if (!strstr(sig->short_path, filter)) {
 				continue;
 			}
+			found = true;
 			rz_cons_printf(core->cons, "Applying %s/%s/%u/%s signature file\n",
 				sig->bin_name, sig->arch_name, sig->arch_bits, sig->base_name);
 		}
-		rz_sign_flirt_apply(core->analysis, sig->file_path, arch_id);
+		// The other files are still applied, as Fs does.
+		if (!rz_sign_flirt_apply(core->analysis, sig->file_path, arch_id)) {
+			failed = true;
+		}
 	}
 	rz_list_free(sigdb);
 	n_flags_new = rz_flag_count(core->flags, "flirt");
@@ -4879,7 +4973,33 @@ RZ_API bool rz_core_analysis_sigdb_apply(RZ_NONNULL RzCore *core, RZ_NULLABLE in
 	if (n_applied) {
 		*n_applied = n_flags_new - n_flags_old;
 	}
-	return true;
+	if (!found && !rz_interrupt_is_breaked(core->intr)) {
+		if (RZ_STR_ISEMPTY(filter)) {
+			RZ_LOG(level, NULL, "core: No signature file found in the sigdb for %s/%s/%" PFMT64u "\n", bin, arch, bits);
+		} else {
+			RZ_LOG(level, NULL, "core: No signature file found in the sigdb for '%s'\n", filter);
+		}
+		return false;
+	}
+	return !failed;
+}
+
+/**
+ * \brief Applies the signatures of the sigdb to the analyzed functions
+ *
+ * The signature files applied are those of the format, architecture and bits
+ * of the binary, or, given \p filter, those whose path in the sigdb contains it.
+ *
+ * \param core       The RzCore instance
+ * \param n_applied  Returns the number of successfully applied signatures
+ * \param filter     Filters the signatures found following the user input
+ * \return false, logging why as an error, when the binary has an unknown bin
+ *         type or FLIRT arch, no function is analyzed, no signature file is
+ *         found, or one cannot be applied; otherwise true
+ */
+RZ_API bool rz_core_analysis_sigdb_apply(RZ_NONNULL RzCore *core, RZ_NULLABLE int *n_applied, RZ_NULLABLE const char *filter) {
+	rz_return_val_if_fail(core, false);
+	return sigdb_apply(core, n_applied, filter, RZ_LOGLVL_ERROR);
 }
 
 RZ_IPI bool rz_core_analysis_function_delete_var(RzCore *core, RzAnalysisFunction *fcn, RzAnalysisVarStorageType kind, const char *id) {
@@ -5277,9 +5397,9 @@ static void cb_in_range_aav(RzCore *core, ut64 from, ut64 to, int vsize, void *u
 
 	rz_analysis_xrefs_set(core->analysis, from, to, RZ_ANALYSIS_XREF_TYPE_NULL);
 	rz_meta_set(core->analysis, RZ_META_TYPE_DATA, from, vsize, NULL);
-	if (!rz_flag_get_at(core->flags, to, false)) {
-		char *name = rz_str_newf("aav.0x%08" PFMT64x, to);
-		rz_flag_set(core->flags, name, to, vsize);
+	char *name = rz_str_newf("aav.0x%08" PFMT64x, to);
+	if (name) {
+		rz_flag_set_if_free(core->flags, name, to, vsize);
 		free(name);
 	}
 }
@@ -5880,6 +6000,7 @@ static RzCoreDecodedBytes *core_decoded_bytes_next(RzIterator *it) {
 	// input and output must be different for rz_parse_filter.
 	char *tmp = rz_str_dup(disasm);
 	rz_parse_filter(core->parser, ctx->current, core->flags, cdb->hint, tmp, disasm, sizeof(disasm), ctx->big_endian);
+	core->parser->subrel_addr = 0;
 	free(tmp);
 
 	// only this instruction's mask is kept, so only its bytes are masked: masking
@@ -6345,6 +6466,22 @@ RZ_API RZ_OWN RzCoreAnalysisName *rz_core_analysis_name(RZ_NONNULL RzCore *core,
 	return p;
 }
 
+static bool is_call_from_data(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzAnalysisOp *op) {
+	if (op->size != 1 || rz_analysis_get_block_at(analysis, op->jump)) {
+		return false;
+	}
+	RzList *blocks = rz_analysis_get_blocks_in(analysis, op->addr);
+	bool is_code = !rz_list_empty(blocks);
+	rz_list_free(blocks);
+	if (is_code) {
+		return false;
+	}
+	blocks = rz_analysis_get_blocks_in(analysis, op->jump);
+	bool is_inside = !rz_list_empty(blocks);
+	rz_list_free(blocks);
+	return is_inside;
+}
+
 static void _analysis_calls(RzCore *core, ut64 addr, ut64 addr_end, bool imports_only) {
 	RzAnalysisOp op = { 0 };
 	int depth = rz_config_get_i(core->config, "analysis.depth");
@@ -6416,7 +6553,7 @@ static void _analysis_calls(RzCore *core, ut64 addr, ut64 addr_end, bool imports
 					rz_io_read_at_mapped(core->io, op.jump, buf, 4);
 					isValidCall = memcmp(buf, "\x00\x00\x00\x00", 4);
 				}
-				if (isValidCall) {
+				if (isValidCall && !is_call_from_data(core->analysis, &op)) {
 					// add xref here
 					rz_analysis_xrefs_set(core->analysis, addr, op.jump, RZ_ANALYSIS_XREF_TYPE_CALL);
 					if (rz_io_is_valid_offset(core->io, op.jump, 1)) {

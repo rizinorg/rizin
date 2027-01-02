@@ -400,7 +400,7 @@ RZ_API RZ_OWN RzBuffer *rz_io_nread_at_new_buf(RZ_NONNULL RzIO *io, ut64 addr, s
  * \param buf The buffer to read the data for writing.
  * \param len The number of bytes to write.
  * \return true The write was successful.
- * \return false The write as unsucessful or \p len was less then 1.
+ * \return false The write was unsuccessful or \p len was less than 1.
  */
 RZ_API bool rz_io_write_at(RzIO *io, ut64 addr, const ut8 *buf, size_t len) {
 	int i;

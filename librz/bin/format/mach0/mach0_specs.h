@@ -68,8 +68,22 @@ struct x86_thread_state64 {
 	ut64 gs;
 };
 
-#define X86_THREAD_STATE32 1
-#define X86_THREAD_STATE64 4
+#define X86_THREAD_STATE32     1
+#define X86_THREAD_STATE64     4
+#define X86_THREAD_STATE       7 ///< generic flavor: x86_state_hdr (flavor, count) followed by the 32 or 64 bit state
+#define NEXT_I386_THREAD_STATE 0xffffffff ///< NeXTSTEP i386_THREAD_STATE (-1), same layout as X86_THREAD_STATE32
+
+#define PPC_THREAD_STATE   1
+#define PPC_THREAD_STATE64 5
+
+#define ARM_THREAD_STATE   1
+#define ARM_THREAD_STATE64 6
+
+#define M68K_THREAD_STATE_REGS  1
+#define SPARC_THREAD_STATE_REGS 1
+#define HPPA_FRAME_THREAD_STATE 2
+#define M88K_THREAD_STATE_GRF   1
+#define I860_THREAD_STATE_REGS  4
 
 struct ppc_thread_state32 {
 	ut32 srr0; /* Instruction address register (PC) */
@@ -191,35 +205,66 @@ struct arm_thread_state64 {
 };
 
 /**
- * \brief This layout is guessed. I couldn't find a reference online
- * implementing linking of Mach-O Sparc binaries and has the layout of the thread state.
- * The layout below is the one used for the registers in the ELF core dumps.
- * I use this in the hope the Mach-O and ELF devs had some
- * commen documentation they were refering to.
+ * \brief NeXTSTEP SPARC thread state (SPARC_THREAD_STATE_REGS), see cctools architecture/sparc/reg.h (struct regs)
  */
-struct sparc_thread_state64 {
-	ut64 g[8];
-	ut64 o[8];
-	ut64 l[8];
-	ut64 i[8];
-	ut64 tstate;
-	ut64 tpc;
-	ut64 tnpc;
-	ut64 y;
+struct sparc_thread_state_regs {
+	ut32 psr;
+	ut32 pc;
+	ut32 npc;
+	ut32 y;
+	ut32 g[7]; ///< g1-g7
+	ut32 o[8];
 };
 
 /**
- * \brief Assume layout of register file from the ISA:
- *
- * Figure 2-1:
- * https://www.nxp.com/docs/en/reference-manual/MC68000UM.pdf
- * https://web.archive.org/web/20250716224705/https://www.nxp.com/docs/en/reference-manual/MC68000UM.pdf
+ * \brief NeXTSTEP m68k thread state (M68K_THREAD_STATE_REGS), see cctools mach/m68k/thread_status.h
  */
 struct mc680x0_thread_state {
 	ut32 d[8];
 	ut32 a[8];
+	ut16 pad0;
+	ut16 sr;
 	ut32 pc;
-	ut8 ccr;
+};
+
+/**
+ * \brief NeXTSTEP HP-PA frame thread state (HPPA_FRAME_THREAD_STATE), see cctools mach/hppa/thread_status.h
+ */
+struct hppa_frame_thread_state {
+	ut32 pcsq_front;
+	ut32 pcsq_back;
+	ut32 pcoq_front; ///< pc, the lowest 2 bits are the privilege level
+	ut32 pcoq_back;
+	ut32 psw;
+	ut32 unaligned_faults;
+	ut32 fault_address;
+	ut32 step_range_start;
+	ut32 step_range_stop;
+	ut32 alignment_trap_reflect;
+	ut32 execution_trap_reflect;
+};
+
+/**
+ * \brief NeXTSTEP m88k general registers thread state (M88K_THREAD_STATE_GRF), see cctools mach/m88k/thread_status.h
+ */
+struct m88k_thread_state_grf {
+	ut32 r[31]; ///< r1-r31
+	ut32 xip; ///< executing instruction pointer, the lowest 2 bits are flags
+	ut32 xip_in_bd;
+	ut32 nip;
+};
+
+/**
+ * \brief NeXTSTEP i860 thread state (I860_THREAD_STATE_REGS), see cctools mach/i860/thread_status.h
+ * Only the integer part is defined, the floating point pipeline registers which follow pc are not used.
+ */
+struct i860_thread_state_regs {
+	ut32 ireg[31];
+	ut32 freg[30];
+	ut32 psr;
+	ut32 epsr;
+	ut32 db;
+	ut32 pc;
 };
 
 typedef struct {

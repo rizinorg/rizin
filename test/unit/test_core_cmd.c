@@ -316,6 +316,34 @@ beach:
 	mu_cleanup_end;
 }
 
+static bool test_class_vtable_lookup(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	mu_assert_true(rz_core_file_open_load(core, "malloc://8", 0, RZ_PERM_RW, true), "file");
+	rz_config_set(core->config, "asm.arch", "mips");
+	rz_config_set_i(core->config, "asm.bits", 32);
+	rz_core_cmd0(core, "ac C; acv C 0 0 8; wx 0102030400000000");
+
+	// The printer and the analysis target can differ when embedding Rizin.
+	rz_analysis_set_big_endian(core->analysis, true);
+	core->print->big_endian = false;
+	RzCmdStatus status;
+	char *out = rz_core_cmd_str_status(core, "acvfj 0 C", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_OK, "first slot");
+	mu_assert_streq_free(out, "[{\"class\":\"C\",\"vtable\":\"0\",\"addr\":16909060}]\n",
+		"use the target byte order");
+
+	core->num->value = 8;
+	core->num->fvalue = 4.5;
+	out = rz_core_cmd_str_status(core, "acvfj 0x10000000000000000+[2+2] C", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_ERROR, "oversized offset after a bracket read");
+	mu_assert_streq_free(out, "", "no slot on error");
+	mu_assert_eq(core->num->value, 8, "preserve the last integer result");
+	mu_assert_true(core->num->fvalue == 4.5, "preserve the last floating-point result");
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool test_disasm_until_ret_json(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core");
@@ -344,6 +372,56 @@ static bool test_disasm_until_ret_json(void) {
 	mu_assert_false(rz_core_disasm_until_ret(core, UT64_MAX, 1, RZ_OUTPUT_MODE_JSON, true, &buf), "failed decode");
 	mu_assert_streq(rz_strbuf_get(&buf), "prefix[]", "failed requests append no JSON");
 	rz_strbuf_fini(&buf);
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_class_disassembly_json(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	mu_assert_true(rz_core_file_open_load(core, "malloc://64", 0, RZ_PERM_RW, true), "file");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	RzBinObject *obj = rz_bin_cur_object(core->bin);
+	mu_assert_notnull(obj, "bin object");
+	RzCmdStatus status;
+	char *out = rz_core_cmd_str_status(core, "pdkj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_ERROR, "no class");
+	mu_assert_streq_free(out, "", "no output on error");
+
+	RzBinSymbol *first = rz_bin_object_add_method(obj, "A", "first", 8, 8);
+	RzBinSymbol *last = rz_bin_object_add_method(obj, "A", "last", 11, 11);
+	RzBinSymbol *other = rz_bin_object_add_method(obj, "B", "other", 20, 20);
+	mu_assert_notnull(first, "first method");
+	mu_assert_notnull(last, "last method");
+	mu_assert_notnull(other, "other class");
+	first->size = last->size = other->size = 1;
+	rz_core_cmd0(core, "wx 909090c3 @ 8");
+	rz_core_seek(core, 20, true);
+	rz_core_block_size(core, 2);
+	char *expected = rz_core_cmd_str(core, "pDj 4 @ 8");
+	mu_assert_notnull(expected, "reference disassembly");
+	mu_assert_true(rz_str_startswith(expected, "[{"), "non-empty instruction array");
+	out = rz_core_cmd_str_status(core, "pdkj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_OK, "disassemble class");
+	mu_assert_streq_free(out, expected, "first class, including the gap between methods");
+	free(expected);
+	mu_assert_eq(core->offset, 20, "preserve seek");
+	mu_assert_eq(core->blocksize, 2, "preserve block size");
+
+	last->vaddr = UT64_MAX - 1;
+	last->size = 4;
+	out = rz_core_cmd_str_status(core, "pdkj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_ERROR, "wrapped method end");
+	mu_assert_streq_free(out, "", "no partial JSON");
+	last->vaddr = (ut64)INT_MAX + first->vaddr;
+	out = rz_core_cmd_str_status(core, "pdkj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_ERROR, "range too large for the disassembler");
+	mu_assert_streq_free(out, "", "no truncated disassembly");
+	first->vaddr = last->vaddr = UT64_MAX;
+	out = rz_core_cmd_str_status(core, "pdkj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_ERROR, "no concrete method addresses");
+	mu_assert_streq_free(out, "", "no instructions from a different class");
 	rz_core_free(core);
 	mu_end;
 }
@@ -643,6 +721,266 @@ static bool test_il_step_max_and_status(void) {
 	mu_end;
 }
 
+static bool test_project_save_error_status(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "Ps /nonexistent_rz_dir_xyz/bad/project.rzdb"),
+		RZ_CMD_STATUS_ERROR, "Ps returns ERROR on failed save");
+
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_bin_prefix_auto_and_ownership(void) {
+	char *tmp_path = rz_file_temp("rz-binprefix");
+	mu_assert_notnull(tmp_path, "temp path");
+	const ut8 payload[] = { 0x90, 0x90, 0x90, 0xc3 };
+	mu_assert_true(rz_file_dump(tmp_path, payload, (int)sizeof(payload), false), "dump temp file");
+
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+
+	// Without a loaded binary, bin.prefix=auto must fail cleanly.
+	rz_config_set(core->config, "bin.prefix", "initial");
+	mu_assert_streq(core->bin->prefix, "initial", "initial custom prefix");
+	mu_assert_null(rz_config_set(core->config, "bin.prefix", "auto"), "auto fails without bin->file");
+	mu_assert_streq(core->bin->prefix, "initial", "existing prefix remains valid after failed auto");
+
+	mu_assert_true(rz_core_file_open_load(core, tmp_path, 0, RZ_PERM_R, false), "open temp file");
+	mu_assert_notnull(core->bin->file, "bin->file set");
+	char *orig_file = rz_str_dup(core->bin->file);
+	mu_assert_notnull(orig_file, "dup orig_file");
+
+	mu_assert_notnull(rz_config_set(core->config, "bin.prefix", "auto"), "bin.prefix=auto succeeds");
+	mu_assert_streq(core->bin->file, orig_file, "bin->file must not be mutated in place");
+	mu_assert_notnull(core->bin->prefix, "bin->prefix populated");
+	mu_assert_true(RZ_STR_ISNOTEMPTY(core->bin->prefix), "bin->prefix non-empty");
+	mu_assert_null(strchr(core->bin->prefix, '/'), "bin->prefix is basename without path separator");
+
+	mu_assert_notnull(rz_config_set(core->config, "bin.prefix", ""), "clearing bin.prefix succeeds");
+	mu_assert_null(core->bin->prefix, "clearing bin.prefix sets NULL");
+
+	free(orig_file);
+	rz_core_free(core);
+	rz_file_rm(tmp_path);
+	free(tmp_path);
+	mu_end;
+}
+
+static bool test_reopen_core_ooc(void) {
+	char *tmp_path = rz_file_temp("rz-ooc");
+	mu_assert_notnull(tmp_path, "temp path");
+	const ut8 payload[] = { 0x90, 0x90, 0x90, 0xc3 };
+	mu_assert_true(rz_file_dump(tmp_path, payload, (int)sizeof(payload), false), "dump temp file");
+
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	mu_assert_true(rz_core_file_open_load(core, tmp_path, 0, RZ_PERM_R, false), "open temp file");
+	mu_assert_notnull(core->io->desc, "io desc");
+	mu_assert_streq(core->io->desc->uri, tmp_path, "initial uri");
+
+	// Reopening via ooc calls rz_core_fini(core) before rz_core_file_open(); must not UAF desc->uri.
+	rz_core_task_sync_begin(&core->tasks);
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "ooc"), RZ_CMD_STATUS_OK, "ooc succeeds without UAF");
+	mu_assert_notnull(core->io->desc, "io desc after ooc");
+	mu_assert_streq(core->io->desc->uri, tmp_path, "uri preserved after ooc");
+	rz_core_task_sync_end(&core->tasks);
+
+	rz_core_free(core);
+	rz_file_rm(tmp_path);
+	free(tmp_path);
+	mu_end;
+}
+
+static bool test_serialize_core_config_exclude_load(void) {
+	RzCore *src_core = rz_core_new();
+	mu_assert_notnull(src_core, "src_core");
+
+	Sdb *db = sdb_new0();
+	mu_assert_notnull(db, "db");
+	rz_serialize_core_save(db, src_core, NULL);
+	rz_core_free(src_core);
+
+	Sdb *cfg_db = sdb_ns(db, "config", false);
+	mu_assert_notnull(cfg_db, "config ns");
+
+	// Non-excluded config key must still load normally.
+	sdb_set(cfg_db, "asm.bits", "32");
+
+	// Security-sensitive config keys must NOT be applied from serialized project data.
+	static const struct {
+		const char *key;
+		const char *malicious;
+	} excluded_cases[] = {
+		{ "cmd.prompt", "!id" },
+		{ "cmd.open", "!id" },
+		{ "cmd.load", "!id" },
+		{ "cmd.hit", "!id" },
+		{ "cmd.bp", "!id" },
+		{ "cmd.onsyscall", "!id" },
+		{ "cmd.fcn.new", "!id" },
+		{ "cmd.fcn.delete", "!id" },
+		{ "cmd.fcn.rename", "!id" },
+		{ "cmd.visual", "!id" },
+		{ "cmd.vprompt", "!id" },
+		{ "cmd.cprompt", "!id" },
+		{ "cmd.gprompt", "!id" },
+		{ "cmd.stack", "!id" },
+		{ "cmd.times", "!id" },
+		{ "cmd.esil.step", "!id" },
+		{ "cmd.esil.intr", "!id" },
+		{ "scr.pager", "/bin/sh" },
+		{ "scr.tee", "/tmp/pwned" },
+		{ "dbg.profile", "/tmp/evil.rr2" },
+		{ "pdb.server", "http://127.0.0.1:9999/symbols" },
+		{ "pdb.autoload", "true" },
+		{ "bin.libs", "true" },
+		{ "bin.dbginfo.debuginfod", "true" },
+		{ "bin.dbginfo.debuginfod_urls", "http://127.0.0.1:9999/" },
+		{ "bin.dbginfo.dwo_path", "/tmp/evil.dwo" },
+		{ "http.bind", "0.0.0.0" },
+		{ "http.browser", "/bin/sh" },
+		{ "http.cors", "true" },
+		{ "http.upload", "true" },
+	};
+
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(excluded_cases); i++) {
+		sdb_set(cfg_db, excluded_cases[i].key, excluded_cases[i].malicious);
+	}
+
+	RzCore *dst_core = rz_core_new();
+	mu_assert_notnull(dst_core, "dst_core");
+
+	char *defaults[RZ_ARRAY_SIZE(excluded_cases)];
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(excluded_cases); i++) {
+		defaults[i] = rz_config_get_as_string(dst_core->config, excluded_cases[i].key);
+		mu_assert_notnull(defaults[i], excluded_cases[i].key);
+		mu_assert_true(RZ_STR_NE(defaults[i], excluded_cases[i].malicious), excluded_cases[i].key);
+	}
+
+	mu_assert_true(rz_serialize_core_load(db, dst_core, false, NULL, NULL), "rz_serialize_core_load");
+	mu_assert_eq(rz_config_get_i(dst_core->config, "asm.bits"), 32, "non-excluded key loaded");
+
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(excluded_cases); i++) {
+		char *after = rz_config_get_as_string(dst_core->config, excluded_cases[i].key);
+		mu_assert_notnull(after, excluded_cases[i].key);
+		mu_assert_streq(after, defaults[i], excluded_cases[i].key);
+		free(after);
+		free(defaults[i]);
+	}
+
+	sdb_free(db);
+	rz_core_free(dst_core);
+	mu_end;
+}
+
+static bool test_rz_color_env(void) {
+	char *orig = rz_sys_getenv("RZ_COLOR");
+
+	rz_sys_setenv("RZ_COLOR", NULL);
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core unset RZ_COLOR");
+	mu_assert_eq(rz_config_get_i(core->config, "scr.color"), COLOR_MODE_16, "unset RZ_COLOR enables color");
+	mu_assert_true((core->print->flags & RZ_PRINT_FLAGS_COLOR) != 0, "unset RZ_COLOR sets print color flag");
+	rz_core_free(core);
+
+	rz_sys_setenv("RZ_COLOR", "");
+	core = rz_core_new();
+	mu_assert_notnull(core, "core empty RZ_COLOR");
+	mu_assert_eq(rz_config_get_i(core->config, "scr.color"), COLOR_MODE_16, "empty RZ_COLOR leaves color enabled");
+	rz_core_free(core);
+
+	rz_sys_setenv("RZ_COLOR", "0");
+	core = rz_core_new();
+	mu_assert_notnull(core, "core RZ_COLOR=0");
+	mu_assert_eq(rz_config_get_i(core->config, "scr.color"), COLOR_MODE_DISABLED, "RZ_COLOR=0 disables color");
+	mu_assert_true((core->print->flags & RZ_PRINT_FLAGS_COLOR) == 0, "RZ_COLOR=0 clears print color flag");
+	rz_core_free(core);
+
+	rz_sys_setenv("RZ_COLOR", "2");
+	core = rz_core_new();
+	mu_assert_notnull(core, "core RZ_COLOR=2");
+	mu_assert_eq(rz_config_get_i(core->config, "scr.color"), COLOR_MODE_256, "RZ_COLOR=2 sets 256-color mode");
+	rz_core_free(core);
+
+	rz_sys_setenv("RZ_COLOR", "3");
+	core = rz_core_new();
+	mu_assert_notnull(core, "core RZ_COLOR=3");
+	mu_assert_eq(rz_config_get_i(core->config, "scr.color"), COLOR_MODE_16M, "RZ_COLOR=3 sets truecolor mode");
+	rz_core_free(core);
+
+	rz_sys_setenv("RZ_COLOR", orig);
+	free(orig);
+	mu_end;
+}
+
+static bool test_core_print_hexdump_byline_edges(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://16", RZ_PERM_RW, 0);
+	mu_assert_notnull(cf, "open malloc://16");
+
+	// Unmapped read with io.ff=false must be zero-initialized rather than reading uninitialized heap.
+	rz_config_set_b(core->config, "io.ff", false);
+	char *h = rz_core_print_hexdump_byline_str(core, true, 0x100000, 4, 2);
+	mu_assert_streq_free(h, "0x00100000 0x0000\n0x00100002 0x0000\n", "pxH io.ff=false zeroed");
+	char *w = rz_core_print_hexdump_byline_str(core, true, 0x100000, 8, 4);
+	mu_assert_streq_free(w, "0x00100000 0x00000000\n0x00100004 0x00000000\n", "pxW io.ff=false zeroed");
+
+	// INT_MIN negative length must clamp cleanly without signed-overflow UB in len_fixup().
+	const ut32 saved_max = core->blocksize_max;
+	core->blocksize_max = 8;
+	char *neg = rz_core_print_hexdump_byline_str(core, true, 0x100010, INT_MIN, 4);
+	core->blocksize_max = saved_max;
+	mu_assert_streq_free(neg, "0x00100008 0x00000000\n0x0010000c 0x00000000\n", "INT_MIN clamped cleanly");
+
+	rz_core_free(core);
+	mu_end;
+}
+
+static bool test_function_vars_json(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	mu_assert_true(rz_analysis_cc_set(core->analysis, "rax example_cc(rdi, rsi)"), "calling convention");
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "example", 256, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "function");
+	mu_assert_true(rz_analysis_function_set_cc(core->analysis, fcn, "example_cc"), "function cc");
+	rz_core_seek(core, 256, true);
+
+	RzCmdStatus status = RZ_CMD_STATUS_INVALID;
+	char *out = rz_core_cmd_str_status(core, "afvlj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_OK, "empty function afvlj status");
+	mu_assert_streq_free(out, "{}\n", "empty function afvlj output");
+
+	mu_assert_eq(rz_core_cmd0_rzshell(core, "td \"struct Point { int x; };\""), RZ_CMD_STATUS_OK, "define type");
+	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+	RzType *type = rz_type_parse_string_single(typedb->parser, "struct Point", NULL);
+	mu_assert_notnull(type, "variable type");
+
+	RzAnalysisVarStorage stack_stor;
+	rz_analysis_var_storage_init_stack(&stack_stor, -8);
+	mu_assert_notnull(rz_analysis_function_set_var(fcn, &stack_stor, type, 0, "local_pt"), "stack var");
+
+	RzAnalysisVarStorage reg_stor;
+	rz_analysis_var_storage_init_reg(&reg_stor, "rdi");
+	mu_assert_notnull(rz_analysis_function_set_var(fcn, &reg_stor, type, 0, "arg_pt"), "reg var");
+	rz_type_free(type);
+
+	out = rz_core_cmd_str_status(core, "afvlj", &status);
+	mu_assert_eq(status, RZ_CMD_STATUS_OK, "populated function afvlj status");
+	mu_assert_streq_free(out,
+		"{\"stack\":[{\"name\":\"local_pt\",\"arg\":false,\"type\":\"struct Point\",\"storage\":{\"type\":\"stack\",\"stack\":-8}}],"
+		"\"reg\":[{\"name\":\"arg_pt\",\"arg\":true,\"type\":\"struct Point\",\"storage\":{\"type\":\"reg\",\"reg\":\"rdi\"}}]}\n",
+		"populated function afvlj output");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_visual_function_preview);
 	mu_run_test(test_visual_preview_cache);
@@ -654,12 +992,21 @@ int all_tests() {
 	mu_run_test(test_arg_cmd_last_opt);
 	mu_run_test(test_last_cmd_status);
 	mu_run_test(test_cmd_str_status);
+	mu_run_test(test_class_vtable_lookup);
 	mu_run_test(test_disasm_until_ret_json);
+	mu_run_test(test_class_disassembly_json);
 	mu_run_test(test_hist_push);
 	mu_run_test(test_hist_push_seq);
 	mu_run_test(test_hist_push_load);
 	mu_run_test(test_type_and_signature_cmd_status);
 	mu_run_test(test_il_step_max_and_status);
+	mu_run_test(test_project_save_error_status);
+	mu_run_test(test_bin_prefix_auto_and_ownership);
+	mu_run_test(test_reopen_core_ooc);
+	mu_run_test(test_serialize_core_config_exclude_load);
+	mu_run_test(test_rz_color_env);
+	mu_run_test(test_core_print_hexdump_byline_edges);
+	mu_run_test(test_function_vars_json);
 	return tests_passed != tests_run;
 }
 

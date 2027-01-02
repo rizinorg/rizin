@@ -130,6 +130,7 @@ typedef struct rz_core_file_t {
 	struct rz_core_t *core;
 	int dbg;
 	int fd;
+	ut64 loadaddr; ///< address this file was mapped at when it was opened (rizin -m)
 	RzPVector /*<RzBinFile *>*/ binfiles; ///< all bin files that have been created for this core file
 	RzPVector /*<RzIODesc *>*/ extra_files; ///< additional files opened during mapping, for example for zeroed maps
 	RzPVector /*<RzIOMap *>*/ maps; ///< all maps that have been created as a result of loading this file
@@ -399,6 +400,7 @@ struct rz_core_t {
 	int (*rz_main_rz_gg)(int argc, const char **argv);
 	int (*rz_main_rz_asm)(int argc, const char **argv);
 	int (*rz_main_rz_ax)(int argc, const char **argv);
+	char *offname_cache; ///< Scratch storage returned by the print offset-name callback
 };
 
 // maybe move into RzAnalysis
@@ -498,6 +500,7 @@ RZ_API int rz_core_config_init(RzCore *core);
 RZ_API void rz_core_config_print_all(RzConfig *cfg, const char *str, RzCmdStateOutput *state, RZ_NONNULL RZ_BORROW RzCons *cons);
 RZ_API void rz_core_parse_rizinrc(RzCore *r);
 RZ_API RZ_OWN RzList /*<char *>*/ *rz_core_config_in_space(RZ_NONNULL RzCore *core, RZ_NULLABLE const char *space);
+RZ_API RZ_OWN char *rz_core_build_prompt(RzCore *core);
 RZ_API int rz_core_prompt(RzCore *core, int sync);
 RZ_API int rz_core_prompt_exec(RzCore *core);
 RZ_API void rz_core_prompt_loop(RzCore *core);

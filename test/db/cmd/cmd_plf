@@ -814,3 +814,22 @@ EXPECT=<<EOF
 0xbf8 (jmp (var x30))
 EOF
 RUN
+
+NAME=plf and plF fail without a function
+FILE=malloc://0x100
+CMDS=<<EOF
+plf @ 0x10
+_s
+e scr.utf8=true
+plF @ 0x10
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: cannot find function at 0x00000010
+ERROR: cannot find function at 0x00000010
+EOF
+RUN

@@ -9,47 +9,70 @@
 
 #include "wasm.h"
 
-typedef size_t (*ConsumeFcn)(const ut8 *p, const ut8 *max, ut32 *out_value);
 typedef void *(*ParseEntryFcn)(RzBuffer *b, ut64 max);
 
-// RzBuffer consume functions
-static ut32 consume_r(RzBuffer *b, ut64 max, size_t *n_out, ConsumeFcn consume_fcn) {
-	rz_return_val_if_fail(b && n_out && consume_fcn, 0);
+// a 32-bit LEB128 value takes at most ceil(32 / 7) bytes
+#define WASM_LEB128_MAX_SIZE 5
 
-	size_t n;
-	ut32 tmp;
-	ut64 cur = rz_buf_tell(b);
-	if (max >= rz_buf_size(b) || cur > max) {
+// RzBuffer consume functions
+
+/**
+ * \brief Reads an unsigned LEB128 value at the position of the buffer
+ * \param b The buffer, moved past the value on success
+ * \param max The offset of the last byte the value can use
+ * \param limit The largest value allowed
+ * \param out The value
+ * \return The number of bytes read, 0 on failure
+ */
+static size_t consume_uleb128_r(RZ_NONNULL RzBuffer *b, ut64 max, ut64 limit, RZ_NONNULL RZ_OUT ut64 *out) {
+	st64 cur = rz_buf_tell(b);
+	if (cur < 0 || max >= rz_buf_size(b) || (ut64)cur > max) {
 		return 0;
 	}
-	// 16 bytes are enough to store 128bits values
-	ut8 *buf = RZ_NEWS(ut8, 16);
-	if (!buf) {
+	ut64 offset = cur;
+	ut64 value;
+	if (!rz_buf_read_uleb128_offset(b, &offset, &value) || offset - 1 > max || offset - cur > WASM_LEB128_MAX_SIZE || value > limit) {
 		return 0;
 	}
-	rz_buf_read(b, buf, 16);
-	if (!(n = consume_fcn(buf, buf + max + 1, &tmp))) {
-		free(buf);
+	rz_buf_seek(b, offset, RZ_BUF_SET);
+	*out = value;
+	return offset - cur;
+}
+
+/**
+ * \brief Reads a signed LEB128 value at the position of the buffer
+ * \param b The buffer, moved past the value on success
+ * \param max The offset of the last byte the value can use
+ * \param out The value, which must fit 32 bits
+ * \return The number of bytes read, 0 on failure
+ */
+static size_t consume_sleb128_r(RZ_NONNULL RzBuffer *b, ut64 max, RZ_NONNULL RZ_OUT st64 *out) {
+	st64 cur = rz_buf_tell(b);
+	if (cur < 0 || max >= rz_buf_size(b) || (ut64)cur > max) {
 		return 0;
 	}
-	rz_buf_seek(b, cur + n, RZ_BUF_SET);
-	*n_out = n;
-	free(buf);
-	return tmp;
+	ut64 offset = cur;
+	st64 value;
+	if (!rz_buf_read_sleb128_offset(b, &offset, &value) || offset - 1 > max || offset - cur > WASM_LEB128_MAX_SIZE || value < ST32_MIN || value > ST32_MAX) {
+		return 0;
+	}
+	rz_buf_seek(b, offset, RZ_BUF_SET);
+	*out = value;
+	return offset - cur;
 }
 
 static size_t consume_u32_r(RzBuffer *b, ut64 max, ut32 *out) {
-	size_t n = 0;
-	ut32 tmp = consume_r(b, max, &n, read_u32_leb128);
+	ut64 tmp = 0;
+	size_t n = consume_uleb128_r(b, max, UT32_MAX, &tmp);
 	if (out) {
-		*out = tmp;
+		*out = (ut32)tmp;
 	}
 	return n;
 }
 
 static size_t consume_u7_r(RzBuffer *b, ut64 max, ut8 *out) {
-	size_t n = 0;
-	ut32 tmp = consume_r(b, max, &n, read_u32_leb128);
+	ut64 tmp = 0;
+	size_t n = consume_uleb128_r(b, max, UT32_MAX, &tmp);
 	if (out) {
 		*out = (ut8)(tmp & 0x7f);
 	}
@@ -57,17 +80,17 @@ static size_t consume_u7_r(RzBuffer *b, ut64 max, ut8 *out) {
 }
 
 static size_t consume_s7_r(RzBuffer *b, ut64 max, st8 *out) {
-	size_t n = 0;
-	ut32 tmp = consume_r(b, max, &n, (ConsumeFcn)read_i32_leb128);
+	st64 tmp = 0;
+	size_t n = consume_sleb128_r(b, max, &tmp);
 	if (out) {
-		*out = (st8)(((tmp & 0x10000000) << 7) | (tmp & 0x7f));
+		*out = (st8)(tmp & 0x7f);
 	}
 	return n;
 }
 
 static size_t consume_u1_r(RzBuffer *b, ut64 max, ut8 *out) {
-	size_t n = 0;
-	ut32 tmp = consume_r(b, max, &n, read_u32_leb128);
+	ut64 tmp = 0;
+	size_t n = consume_uleb128_r(b, max, UT32_MAX, &tmp);
 	if (out) {
 		*out = (ut8)(tmp & 0x1);
 	}
@@ -248,6 +271,67 @@ static void bin_wasm_import_free(RzBinWasmImportEntry *wi) {
 	free(wi->module_str);
 	free(wi->field_str);
 	free(wi);
+}
+
+static void bin_wasm_export_free(RzBinWasmExportEntry *we) {
+	if (!we) {
+		return;
+	}
+
+	free(we->field_str);
+	free(we);
+}
+
+static bool bin_wasm_name_storage_free_cb(void *user, void *data, ut32 id) {
+	(void)user;
+	(void)id;
+	bin_wasm_name_free(data);
+	return true;
+}
+
+static void bin_wasm_id_storage_free(RzIDStorage *s) {
+	if (!s) {
+		return;
+	}
+	rz_id_storage_foreach(s, bin_wasm_name_storage_free_cb, NULL);
+	rz_id_storage_free(s);
+}
+
+static void bin_wasm_custom_name_local_free(RzBinWasmCustomNameLocalName *local) {
+	if (!local) {
+		return;
+	}
+	bin_wasm_id_storage_free(local->names);
+	free(local);
+}
+
+/**
+ * \brief Frees a WebAssembly custom name subsection entry and its payload.
+ *
+ * \param nam The custom name entry to free, or NULL.
+ */
+static void bin_wasm_custom_name_free(RzBinWasmCustomNameEntry *nam) {
+	if (!nam) {
+		return;
+	}
+	switch (nam->type) {
+	case RZ_BIN_WASM_NAMETYPE_Module:
+		bin_wasm_name_free(nam->mod_name);
+		break;
+	case RZ_BIN_WASM_NAMETYPE_Function:
+		if (nam->func) {
+			bin_wasm_id_storage_free(nam->func->names);
+			free(nam->func);
+		}
+		break;
+	case RZ_BIN_WASM_NAMETYPE_Local:
+		if (nam->local) {
+			rz_list_free(nam->local->locals);
+			free(nam->local);
+		}
+		break;
+	}
+	free(nam);
 }
 
 // Parsing
@@ -544,45 +628,38 @@ static void *parse_custom_name_entry(RzBuffer *b, ut64 max) {
 			goto beach;
 		}
 		if (!(consume_u32_r(b, max, &ptr->local->count))) {
-			free(ptr->local);
 			goto beach;
 		}
 
-		ptr->local->locals = rz_list_new();
+		ptr->local->locals = rz_list_newf((RzListFree)bin_wasm_custom_name_local_free);
+		if (!ptr->local->locals) {
+			goto beach;
+		}
 
 		for (i = 0; i < ptr->local->count; i++) {
 			RzBinWasmCustomNameLocalName *local_name = RZ_NEW0(RzBinWasmCustomNameLocalName);
 			if (!local_name) {
-				free(ptr->local);
-				free(ptr);
-				return NULL;
+				goto beach;
 			}
 
 			if (!(consume_u32_r(b, max, &local_name->index))) {
-				rz_list_free(ptr->local->locals);
-				free(ptr->local);
-				free(local_name);
+				bin_wasm_custom_name_local_free(local_name);
 				goto beach;
 			}
 
 			local_name->names = rz_id_storage_new(0, UT32_MAX);
 			if (!local_name->names) {
-				rz_list_free(ptr->local->locals);
-				free(ptr->local);
-				free(local_name);
+				bin_wasm_custom_name_local_free(local_name);
 				goto beach;
 			}
 
 			if (!parse_namemap(b, max, local_name->names, &local_name->names_count)) {
-				rz_id_storage_free(local_name->names);
-				rz_list_free(ptr->local->locals);
-				free(ptr->local);
-				free(local_name);
+				bin_wasm_custom_name_local_free(local_name);
 				goto beach;
 			}
 
 			if (!rz_list_append(ptr->local->locals, local_name)) {
-				free(local_name);
+				bin_wasm_custom_name_local_free(local_name);
 				goto beach;
 			};
 		}
@@ -591,7 +668,7 @@ static void *parse_custom_name_entry(RzBuffer *b, ut64 max) {
 
 	return ptr;
 beach:
-	free(ptr);
+	bin_wasm_custom_name_free(ptr);
 	return NULL;
 }
 
@@ -686,7 +763,7 @@ static RzList /*<RzBinWasmImportEntry *>*/ *rz_bin_wasm_get_import_entries(RzBin
 }
 
 static RzList /*<RzBinWasmExportEntry *>*/ *rz_bin_wasm_get_export_entries(RzBinWasmObj *bin, RzBinWasmSection *sec) {
-	return get_entries_from_section(bin, sec, parse_export_entry, (RzListFree)free);
+	return get_entries_from_section(bin, sec, parse_export_entry, (RzListFree)bin_wasm_export_free);
 }
 
 static RzList /*<RzBinWasmCodeEntry *>*/ *rz_bin_wasm_get_code_entries(RzBinWasmObj *bin, RzBinWasmSection *sec) {
@@ -737,7 +814,10 @@ static RzList /*<RzBinWasmElementEntry *>*/ *rz_bin_wasm_get_element_entries(RzB
 }
 
 static RzList /*<RzBinWasmCustomNameEntry *>*/ *rz_bin_wasm_get_custom_name_entries(RzBinWasmObj *bin, RzBinWasmSection *sec) {
-	RzList *ret = rz_list_new();
+	RzList *ret = rz_list_newf((RzListFree)bin_wasm_custom_name_free);
+	if (!ret) {
+		return NULL;
+	}
 
 	RzBuffer *buf = bin->buf;
 
@@ -756,6 +836,7 @@ static RzList /*<RzBinWasmCustomNameEntry *>*/ *rz_bin_wasm_get_custom_name_entr
 		}
 
 		if (!rz_list_append(ret, nam)) {
+			bin_wasm_custom_name_free(nam);
 			goto beach;
 		}
 	}
@@ -773,7 +854,7 @@ RzBinWasmObj *rz_bin_wasm_init(RzBinFile *bf, RzBuffer *buf) {
 		return NULL;
 	}
 	bin->buf = rz_buf_ref(buf);
-	bin->size = (ut32)rz_buf_size(bf->buf);
+	bin->size = rz_buf_size(buf);
 	bin->g_sections = rz_bin_wasm_get_sections(bin);
 	// TODO: recursive invocation more natural with streamed parsing
 	// but dependency problems when sections are disordered (against spec)
@@ -815,36 +896,6 @@ void rz_bin_wasm_destroy(RzBinFile *bf) {
 	rz_list_free(bin->g_globals);
 	rz_list_free(bin->g_codes);
 	rz_list_free(bin->g_datas);
-
-	RzListIter *iter;
-	RzBinWasmCustomNameEntry *nam;
-	rz_list_foreach (bin->g_names, iter, nam) {
-		switch (nam->type) {
-		case RZ_BIN_WASM_NAMETYPE_Module:
-			if (nam->mod_name) {
-				free(nam->mod_name);
-			}
-			break;
-		case RZ_BIN_WASM_NAMETYPE_Function:
-			if (nam->func) {
-				rz_id_storage_free(nam->func->names);
-			}
-			break;
-		case RZ_BIN_WASM_NAMETYPE_Local:
-			if (nam->local && nam->local->locals) {
-				RzListIter *iter;
-				RzBinWasmCustomNameLocalName *local;
-				rz_list_foreach (nam->local->locals, iter, local) {
-					if (local->names) {
-						rz_id_storage_free(local->names);
-					}
-				}
-
-				rz_list_free(nam->local->locals);
-			}
-			break;
-		}
-	}
 	rz_list_free(bin->g_names);
 
 	free(bin->g_start);

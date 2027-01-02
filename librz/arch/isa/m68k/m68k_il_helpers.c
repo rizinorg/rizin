@@ -397,195 +397,6 @@ static RzILOpPure *index_value(M68KILCtx *ctx, const cs_m68k_op *op) {
 	return idx;
 }
 
-#if !defined(RZ_CAPSTONE_HAS_M68K_CPU32) && !defined(RZ_CAPSTONE_HAS_M68K_COLDFIRE)
-// Older Capstone releases report raw PC-relative displacements. Recover the
-// encoded extension word address so operands after other extension words lift
-// to the expected address.
-static bool insn_word_at(const M68KILCtx *ctx, ut32 offset, ut16 *ext_word) {
-	rz_return_val_if_fail(ctx && ctx->insn && ext_word, false);
-	if (offset + 1 >= ctx->insn->size || offset + 1 >= sizeof(ctx->insn->bytes)) {
-		return false;
-	}
-	*ext_word = ((ut16)ctx->insn->bytes[offset] << 8) | ctx->insn->bytes[offset + 1];
-	return true;
-}
-
-static ut32 mem_extension_bytes(const cs_m68k_op *op) {
-	switch (op->address_mode) {
-	case M68K_AM_REGI_ADDR_DISP:
-	case M68K_AM_PCI_DISP:
-	case M68K_AM_ABSOLUTE_DATA_SHORT:
-		return 2;
-	case M68K_AM_AREGI_INDEX_8_BIT_DISP:
-	case M68K_AM_PCI_INDEX_8_BIT_DISP:
-		return 2;
-	case M68K_AM_ABSOLUTE_DATA_LONG:
-		return 4;
-	case M68K_AM_AREGI_INDEX_BASE_DISP:
-	case M68K_AM_MEMI_PRE_INDEX:
-	case M68K_AM_MEMI_POST_INDEX:
-	case M68K_AM_PCI_INDEX_BASE_DISP:
-	case M68K_AM_PC_MEMI_PRE_INDEX:
-	case M68K_AM_PC_MEMI_POST_INDEX: {
-		ut32 bytes = 2;
-		if (op->mem.in_disp) {
-			bytes += 2;
-		}
-		if (op->mem.out_disp) {
-			bytes += 2;
-		}
-		return bytes;
-	}
-	default:
-		return 0;
-	}
-}
-
-static ut32 operand_extension_bytes(const M68KILCtx *ctx, const cs_m68k_op *op) {
-	switch (op->type) {
-	case M68K_OP_IMM:
-		return rz_m68k_detail_op_bits(ctx->m68k, 16) > 16 ? 4 : 2;
-	case M68K_OP_FP_SINGLE:
-		return 4;
-	case M68K_OP_FP_DOUBLE:
-		return 8;
-#ifdef RZ_CAPSTONE_HAS_M68K_FP_FORMATS
-	case M68K_OP_FP_EXTENDED:
-	case M68K_OP_FP_PACKED:
-		return 12;
-#endif
-	case M68K_OP_BR_DISP:
-		switch (op->br_disp.disp_size) {
-		case M68K_OP_BR_DISP_SIZE_BYTE:
-			return 0;
-		case M68K_OP_BR_DISP_SIZE_WORD:
-			return 2;
-		case M68K_OP_BR_DISP_SIZE_LONG:
-			return 4;
-		default:
-			return 0;
-		}
-	case M68K_OP_MEM:
-		return mem_extension_bytes(op);
-	case M68K_OP_INVALID:
-	case M68K_OP_REG:
-	case M68K_OP_REG_BITS:
-	case M68K_OP_REG_PAIR:
-#ifdef RZ_CAPSTONE_HAS_M68K_COLDFIRE
-	case M68K_OP_SHIFT:
-#endif
-	default:
-		return 0;
-	}
-}
-
-static ut32 hidden_extension_bytes_before_ea(const M68KILCtx *ctx) {
-	switch (ctx->insn->id) {
-	case M68K_INS_MULS:
-	case M68K_INS_MULU:
-	case M68K_INS_DIVS:
-	case M68K_INS_DIVU:
-	case M68K_INS_DIVSL:
-	case M68K_INS_DIVUL:
-		/* M68000PRM long MUL/DIV: the register/size extension precedes EA. */
-		return rz_m68k_detail_op_bits(ctx->m68k, 16) == 32 ? 2 : 0;
-	case M68K_INS_BFCHG:
-	case M68K_INS_BFCLR:
-	case M68K_INS_BFEXTS:
-	case M68K_INS_BFEXTU:
-	case M68K_INS_BFFFO:
-	case M68K_INS_BFINS:
-	case M68K_INS_BFSET:
-	case M68K_INS_BFTST:
-	case M68K_INS_CHK2:
-	case M68K_INS_CMP2:
-	case M68K_INS_MOVES:
-		return 2;
-	default:
-		break;
-	}
-	return ctx->insn->size >= 4 && (ctx->insn->bytes[0] & 0xf0) == 0xf0 ? 2 : 0;
-}
-
-static ut32 expected_pc_relative_extension_offset(const M68KILCtx *ctx, const cs_m68k_op *op) {
-	ut32 offset = 2 + hidden_extension_bytes_before_ea(ctx);
-	for (ut8 i = 0; i < ctx->m68k->op_count; i++) {
-		const cs_m68k_op *cur = &ctx->m68k->operands[i];
-		if (cur == op) {
-			break;
-		}
-		offset += operand_extension_bytes(ctx, cur);
-	}
-	return offset;
-}
-
-/* 680x0 brief/full index extension word (M68000PRM indexed addressing). */
-enum {
-	M68K_EXT_WORD_INDEX_ADDR_REG = 0x8000, /* D/A, bit 15 */
-	M68K_EXT_WORD_INDEX_LONG = 0x0800, /* W/L, bit 11 */
-	M68K_EXT_WORD_FULL_FORMAT = 0x0100, /* 0=brief, 1=full, bit 8 */
-	M68K_EXT_WORD_INDEX_SUPPRESS = 0x0040, /* full-format IS, bit 6 */
-};
-
-static bool index_extension_word_matches(const cs_m68k_op *op, ut16 ext_word, bool full) {
-	if (((ext_word & M68K_EXT_WORD_FULL_FORMAT) != 0) != full) {
-		return false;
-	}
-	if (op->mem.index_reg == M68K_REG_INVALID) {
-		return full && (ext_word & M68K_EXT_WORD_INDEX_SUPPRESS);
-	}
-	m68k_reg index_reg = ((ext_word & M68K_EXT_WORD_INDEX_ADDR_REG) ? M68K_REG_A0 : M68K_REG_D0) +
-		((ext_word >> 12) & 7);
-	if (op->mem.index_reg != index_reg) {
-		return false;
-	}
-	if (op->mem.index_size != ((ext_word & M68K_EXT_WORD_INDEX_LONG) ? 1 : 0)) {
-		return false;
-	}
-	ut8 scale = 1 << ((ext_word >> 9) & 3);
-	return (op->mem.scale ? op->mem.scale : 1) == scale;
-}
-
-static bool pc_relative_extension_word_matches(const cs_m68k_op *op, ut16 ext_word) {
-	switch (op->address_mode) {
-	case M68K_AM_PCI_DISP:
-		return (st16)ext_word == op->mem.disp;
-	case M68K_AM_PCI_INDEX_8_BIT_DISP:
-		return index_extension_word_matches(op, ext_word, false) && (st8)(ext_word & 0xff) == op->mem.disp;
-	case M68K_AM_PCI_INDEX_BASE_DISP:
-	case M68K_AM_PC_MEMI_PRE_INDEX:
-	case M68K_AM_PC_MEMI_POST_INDEX:
-		return index_extension_word_matches(op, ext_word, true);
-	default:
-		return false;
-	}
-}
-
-static ut32 pc_relative_extension_offset(const M68KILCtx *ctx, const cs_m68k_op *op) {
-	ut32 expected = expected_pc_relative_extension_offset(ctx, op);
-	ut16 ext_word = 0;
-	if (insn_word_at(ctx, expected, &ext_word) && pc_relative_extension_word_matches(op, ext_word)) {
-		return expected;
-	}
-
-	ut32 fallback = expected;
-	bool found = false;
-	for (ut32 offset = 2; offset + 1 < ctx->insn->size; offset += 2) {
-		if (!insn_word_at(ctx, offset, &ext_word) || !pc_relative_extension_word_matches(op, ext_word)) {
-			continue;
-		}
-		if (offset >= expected) {
-			return offset;
-		}
-		if (!found) {
-			fallback = offset;
-			found = true;
-		}
-	}
-	return fallback;
-}
-#endif
-
 static ut64 branch_disp_base(const M68KILCtx *ctx) {
 	/* Capstone br_disp is relative to the opcode-word successor (addr+2).
 	 * FDBcc's encoding displacement is relative to the 16-bit displacement
@@ -594,15 +405,6 @@ static ut64 branch_disp_base(const M68KILCtx *ctx) {
 	 * DBcc/FBcc and FDBcc. Do not switch FDBcc to addr+4 or the offset is
 	 * applied twice. */
 	return ctx->addr + 2;
-}
-
-static ut64 pc_relative_base(M68KILCtx *ctx, const cs_m68k_op *op) {
-#if defined(RZ_CAPSTONE_HAS_M68K_CPU32) || defined(RZ_CAPSTONE_HAS_M68K_COLDFIRE)
-	(void)op;
-	return branch_disp_base(ctx);
-#else
-	return ctx->addr + pc_relative_extension_offset(ctx, op);
-#endif
 }
 
 RZ_IPI RzILOpPure *m68k_branch_disp_target(const M68KILCtx *ctx, const cs_m68k_op *op) {
@@ -662,25 +464,23 @@ RZ_IPI M68KEA m68k_effective_addr(M68KILCtx *ctx, const cs_m68k_op *op, ut32 bit
 		ea.addr = ADD(ADD(LOADW(32, ADD(base, S32((st32)op->mem.in_disp))), idx), S32((st32)op->mem.out_disp));
 		break;
 	case M68K_AM_PCI_DISP:
-		ea.addr = U32(pc_relative_base(ctx, op) + op->mem.disp);
+		ea.addr = U32(rz_m68k_pc_relative_base(ctx->insn, op) + op->mem.disp);
 		break;
 	case M68K_AM_PCI_INDEX_8_BIT_DISP:
 	case M68K_AM_PCI_INDEX_BASE_DISP: {
 		st64 disp = op->address_mode == M68K_AM_PCI_INDEX_BASE_DISP ? op->mem.in_disp : op->mem.disp;
 		idx = index_value(ctx, op);
-		ut64 pc_base = op->address_mode == M68K_AM_PCI_INDEX_BASE_DISP && base_reg == M68K_REG_INVALID
-			? 0
-			: pc_relative_base(ctx, op);
+		ut32 pc_base = rz_m68k_pc_relative_base(ctx->insn, op);
 		ea.addr = ADD(U32(pc_base + disp), idx);
 		break;
 	}
 	case M68K_AM_PC_MEMI_PRE_INDEX:
-		base = base_reg != M68K_REG_INVALID ? U32(pc_relative_base(ctx, op)) : U32(0);
+		base = U32(rz_m68k_pc_relative_base(ctx->insn, op));
 		idx = index_value(ctx, op);
 		ea.addr = ADD(LOADW(32, ADD(ADD(base, idx), S32((st32)op->mem.in_disp))), S32((st32)op->mem.out_disp));
 		break;
 	case M68K_AM_PC_MEMI_POST_INDEX:
-		base = base_reg != M68K_REG_INVALID ? U32(pc_relative_base(ctx, op)) : U32(0);
+		base = U32(rz_m68k_pc_relative_base(ctx->insn, op));
 		idx = index_value(ctx, op);
 		ea.addr = ADD(ADD(LOADW(32, ADD(base, S32((st32)op->mem.in_disp))), idx), S32((st32)op->mem.out_disp));
 		break;

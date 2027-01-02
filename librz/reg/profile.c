@@ -562,7 +562,11 @@ RZ_API bool rz_reg_set_profile(RzReg *reg, const char *profile) {
 	return ret;
 }
 
-static char *gdb_to_rz_profile(const char *gdb) {
+/**
+ * \brief Convert the text of a GDB register profile to a Rizin one.
+ * \return String to free with free(), or NULL if the profile is malformed.
+ */
+static RZ_OWN char *gdb_to_rz_profile(RZ_NONNULL const char *gdb) {
 	rz_return_val_if_fail(gdb, NULL);
 	RzStrBuf *sb = rz_strbuf_new("");
 	if (!sb) {
@@ -692,7 +696,12 @@ static char *gdb_to_rz_profile(const char *gdb) {
 	return rz_strbuf_drain(sb);
 }
 
-RZ_API char *rz_reg_parse_gdb_profile(const char *profile_file) {
+/**
+ * \brief Read a GDB register profile from a file and convert it to a Rizin one.
+ * \return String to free with free(), or NULL if the file can't be read or parsed.
+ */
+RZ_API RZ_OWN char *rz_reg_parse_gdb_profile(RZ_NONNULL const char *profile_file) {
+	rz_return_val_if_fail(profile_file, NULL);
 	char *str = NULL;
 	if (!(str = rz_file_slurp(profile_file, NULL))) {
 		char *base = rz_sys_getenv(RZ_LIB_ENV);
@@ -713,7 +722,12 @@ RZ_API char *rz_reg_parse_gdb_profile(const char *profile_file) {
 	return NULL;
 }
 
-RZ_API char *rz_reg_profile_to_cc(RzReg *reg) {
+/**
+ * \brief Describe the calling convention implied by the argument and return registers.
+ * \return String to free with free(), or NULL if the profile has no argument register.
+ */
+RZ_API RZ_OWN char *rz_reg_profile_to_cc(RZ_BORROW RZ_NONNULL RzReg *reg) {
+	rz_return_val_if_fail(reg, NULL);
 	const char *r0 = rz_reg_get_name_by_type(reg, "R0");
 	const char *a0 = rz_reg_get_name_by_type(reg, "A0");
 

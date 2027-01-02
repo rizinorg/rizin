@@ -1,0 +1,10 @@
+NAME=rz-gg xor encoder rejected on arm
+TOOL=rz-gg
+ARGS=-a arm -b 32 -B 90c3 -e xor -c key=0x22
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: egg: xor encoder is only supported on x86
+ERROR: rz-gg: invalid encoder 'xor'
+EOF
+RUN

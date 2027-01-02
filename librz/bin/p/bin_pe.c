@@ -6,119 +6,14 @@
 #include "bin_pe.inc"
 
 static bool pe_check_buffer(RzBuffer *b) {
-	ut64 length = rz_buf_size(b);
-	if (length <= 0x3d) {
-		return false;
-	}
-
-	ut16 idx;
-	if (!rz_buf_read_le16_at(b, 0x3c, &idx)) {
-		return false;
-	}
-
-	if (idx + 26 < length) {
-		/* Here PE signature for usual PE files
-		 * and PL signature for Phar Lap TNT DOS extender 32bit executables
-		 */
-		ut8 buf[2];
-		rz_buf_read_at(b, 0, buf, sizeof(buf));
-		if (!memcmp(buf, "MZ", 2)) {
-			rz_buf_read_at(b, idx, buf, sizeof(buf));
-			// TODO: Add one more indicator, to prevent false positives
-			if (!memcmp(buf, "PL", 2)) {
-				return true;
-			}
-			if (!memcmp(buf, "PE", 2)) {
-				rz_buf_read_at(b, idx + 0x18, buf, sizeof(buf));
-				return !memcmp(buf, "\x0b\x01", 2);
-			}
-		}
-	}
-	return false;
-}
-
-/* inspired in http://www.phreedom.org/solar/code/tinype/tiny.97/tiny.asm */
-static RzBuffer *pe_create(RzBin *bin, const ut8 *code, int codelen, const ut8 *data, int datalen, RzBinArchOptions *opt) {
-	ut32 hdrsize, p_start, p_opthdr, p_sections, p_lsrlc, n;
-	ut32 baddr = 0x400000;
-	RzBuffer *buf = rz_buf_new_with_bytes(NULL, 0);
-
-#define B(x, y)    rz_buf_append_bytes(buf, (const ut8 *)(x), y)
-#define H(x)       rz_buf_append_ut16(buf, x)
-#define D(x)       rz_buf_append_ut32(buf, x)
-#define Z(x)       rz_buf_append_nbytes(buf, x)
-#define W(x, y, z) rz_buf_write_at(buf, x, (const ut8 *)(y), z)
-#define WZ(x, y) \
-	p_tmp = rz_buf_size(buf); \
-	Z(x); \
-	W(p_tmp, y, strlen(y))
-
-	B("MZ\x00\x00", 4); // MZ Header
-	B("PE\x00\x00", 4); // PE Signature
-	H(0x14c); // Machine
-	H(1); // Number of sections
-	D(0); // Timestamp (Unused)
-	D(0); // PointerToSymbolTable (Unused)
-	D(0); // NumberOfSymbols (Unused)
-	p_lsrlc = rz_buf_size(buf);
-	H(-1); // SizeOfOptionalHeader
-	H(0x103); // Characteristics
-
-	/* Optional Header */
-	p_opthdr = rz_buf_size(buf);
-	H(0x10b); // Magic
-	B("\x08\x00", 2); // (Major/Minor)LinkerVersion (Unused)
-
-	p_sections = rz_buf_size(buf);
-	n = p_sections - p_opthdr;
-	W(p_lsrlc, &n, 2); // Fix SizeOfOptionalHeader
-
-	/* Sections */
-	p_start = 0x7c; // HACK: Headersize
-	hdrsize = 0x7c;
-
-	D(RZ_ROUND(codelen, 4)); // SizeOfCode (Unused)
-	D(0); // SizeOfInitializedData (Unused)
-	D(codelen); // codesize
-	D(p_start);
-	D(codelen);
-	D(p_start);
-	D(baddr); // ImageBase
-	D(4); // SectionAlignment
-	D(4); // FileAlignment
-	H(4); // MajorOperatingSystemVersion (Unused)
-	H(0); // MinorOperatingSystemVersion (Unused)
-	H(0); // MajorImageVersion (Unused)
-	H(0); // MinorImageVersion (Unused)
-	H(4); // MajorSubsystemVersion
-	H(0); // MinorSubsystemVersion (Unused)
-	D(0); // Win32VersionValue (Unused)
-	D((RZ_ROUND(hdrsize, 4)) + (RZ_ROUND(codelen, 4))); // SizeOfImage
-	D(RZ_ROUND(hdrsize, 4)); // SizeOfHeaders
-	D(0); // CheckSum (Unused)
-	H(2); // Subsystem (Win32 GUI)
-	H(0x400); // DllCharacteristics (Unused)
-	D(0x100000); // SizeOfStackReserve (Unused)
-	D(0x1000); // SizeOfStackCommit
-	D(0x100000); // SizeOfHeapReserve
-	D(0x1000); // SizeOfHeapCommit (Unused)
-	D(0); // LoaderFlags (Unused)
-	D(0); // NumberOfRvaAndSizes (Unused)
-	B(code, codelen);
-
-	if (data && datalen > 0) {
-		// ut32 data_section = buf->length;
-		RZ_LOG_WARN("DATA section not support for PE yet\n");
-		B(data, datalen);
-	}
-	return buf;
+	return pe_check_buffer_magic(b, PE_IMAGE_FILE_TYPE_PE32, true);
 }
 
 static char *pe_signature(RzBinFile *bf, bool json) {
 	if (!bf || !bf->o || !bf->o->bin_obj) {
 		return NULL;
 	}
-	struct PE_(rz_bin_pe_obj_t) *bin = bf->o->bin_obj;
+	const struct PE_(obj_t) *bin = bf->o->bin_obj;
 
 	RzStructuredData *pe_cms = rz_pkcs7_cms_to_structure(bin->cms);
 	if (!pe_cms) {
@@ -145,7 +40,7 @@ static RzPVector /*<RzBinField *>*/ *pe_fields(RzBinFile *bf) {
 #define ROWL(buf, nam, siz, val, fmt) \
 	rz_pvector_push(ret, rz_bin_field_new(addr, addr, siz, nam, rz_strf(buf, "0x%08x", val), fmt, false));
 
-	struct PE_(rz_bin_pe_obj_t) *bin = bf->o->bin_obj;
+	const struct PE_(obj_t) *bin = bf->o->bin_obj;
 	ut64 addr = bin->rich_header_offset ? bin->rich_header_offset : 128;
 
 	char tmpbuf[32];
@@ -241,7 +136,7 @@ static RzPVector /*<RzBinField *>*/ *pe_fields(RzBinFile *bf) {
 	int i;
 	ut64 tmp = addr;
 	for (i = 0; i < PE_IMAGE_DIRECTORY_ENTRIES - 1; i++) {
-		if (bin->nt_headers->optional_header.DataDirectory[i].Size > 0) {
+		if (bin->nt_headers->optional_header.DataDirectory[i].VirtualAddress || bin->nt_headers->optional_header.DataDirectory[i].Size) {
 			addr = tmp + i * 8;
 			switch (i) {
 			case PE_IMAGE_DIRECTORY_ENTRY_EXPORT:
@@ -359,7 +254,7 @@ static RzPVector /*<RzBinField *>*/ *pe_fields(RzBinFile *bf) {
 static RzStructuredData *pe_structure(RzBinFile *bf) {
 	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
 
-	struct PE_(rz_bin_pe_obj_t) *bin = bf->o->bin_obj;
+	const struct PE_(obj_t) *bin = bf->o->bin_obj;
 	if (!bin) {
 		return NULL;
 	}
@@ -455,7 +350,8 @@ static RzStructuredData *pe_structure(RzBinFile *bf) {
 	}
 
 	for (size_t i = 0; i < PE_IMAGE_DIRECTORY_ENTRIES - 1; i++) {
-		if (bin->nt_headers->optional_header.DataDirectory[i].Size < 1) {
+		if (!bin->nt_headers->optional_header.DataDirectory[i].VirtualAddress && !bin->nt_headers->optional_header.DataDirectory[i].Size) {
+			// the directory is not in the file
 			continue;
 		}
 
@@ -526,6 +422,13 @@ static RzStructuredData *pe_structure(RzBinFile *bf) {
 		rz_structured_data_map_add(pe32, "Authenticode", pe_auth);
 	}
 
+	if (bin->clr) {
+		RzStructuredData *clr = rz_bin_dotnet_to_structure(bin->clr);
+		if (clr) {
+			rz_structured_data_map_add(pe32, "CLR", clr);
+		}
+	}
+
 	return info;
 }
 
@@ -551,8 +454,11 @@ RzBinPlugin rz_bin_plugin_pe = {
 	.fields = &pe_fields,
 	.libs = &pe_libs,
 	.relocs = &pe_relocs,
-	.create = &pe_create,
+	.create = &pe32_create,
 	.get_offset = &pe_get_offset,
+	.get_name = &pe_get_name,
+	.classes = &pe_classes,
+	.trycatch = &pe_trycatch,
 	.get_vaddr = &pe_get_vaddr,
 	.hashes = &pe_compute_hashes,
 	.resources = &pe_resources,

@@ -2797,6 +2797,48 @@ bool test_rz_num_math_ut64_legacy_compat() {
 	mu_end;
 }
 
+static bool test_rz_num_math_ut64_checked(void) {
+	RzNum *n = rz_num_new(NULL, NULL, NULL);
+	mu_assert_notnull(n, "number context");
+	ut64 result = 0;
+	n->nc.errors = 1;
+	mu_assert_true(rz_num_math_ut64_checked(n, "4 + 4", &result), "clear stale errors");
+	mu_assert_eq(result, 8, "computed integer");
+	const char *invalid[] = {
+		"",
+		" \t ",
+		"mod",
+		"log",
+		"le",
+		"be",
+		"unknown + 1",
+		"0+)",
+		"1 / 0",
+		"0x10000000000000000",
+		" 0x10000000000000000",
+		"0x10000000000000000+0",
+		"2**64",
+		"0x10000000000000000u128",
+		"0.25",
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(invalid); i++) {
+		mu_assert_false(rz_num_math_ut64_checked(n, invalid[i], &result), invalid[i]);
+		mu_assert_eq(result, 8, "unchanged output");
+		mu_assert_eq(n->value, 8, "unchanged integer result");
+		mu_assert_true(n->fvalue == 8.0, "unchanged floating-point result");
+	}
+	mu_assert_true(rz_num_math_ut64_checked(n, "1 - 1", &result), "valid zero after error");
+	mu_assert_eq(result, 0, "zero");
+	mu_assert_true(rz_num_math_ut64_checked(n, "0000:000d", &result), "segment address");
+	mu_assert_eq(result, 13, "segment offset");
+	mu_assert_true(rz_num_math_ut64_checked(n, "8u128", &result), "small value in a wide vector");
+	mu_assert_eq(result, 8, "bit-vector value");
+	mu_assert_true(rz_num_math_ut64_checked(n, "0xffffffffffffffff", &result), "upper bound");
+	mu_assert_eq(result, UT64_MAX, "all bits set");
+	rz_num_free(n);
+	mu_end;
+}
+
 bool test_rz_num_math_ut64_segment() {
 	// Real-mode segment:offset addresses (x86 16-bit; the same notation
 	// appears for other segmented targets such as Infineon C166) linearise
@@ -3334,6 +3376,7 @@ bool all_tests() {
 	mu_run_test(test_rz_num_math_value_pretty_print);
 	mu_run_test(test_rz_num_math_value_bitvector_unicode);
 	mu_run_test(test_rz_num_math_ut64_legacy_compat);
+	mu_run_test(test_rz_num_math_ut64_checked);
 	mu_run_test(test_rz_num_math_ut64_segment);
 	mu_run_test(test_rz_num_il_lift);
 	mu_run_test(test_rz_num_il_lift_negative_values);

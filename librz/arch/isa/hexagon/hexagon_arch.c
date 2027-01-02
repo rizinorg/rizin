@@ -735,6 +735,9 @@ static HexInsnContainer *hex_add_to_pkt(HexState *state, const HexInsnContainer 
 	}
 	HexInsnContainer *hic = hexagon_alloc_instr_container();
 	hex_move_insn_container(hic, new_hic);
+	// The packet content changes. The cached IL ops point into the old
+	// instructions (which might get freed below) and describe the old packet.
+	rz_pvector_clear(pkt->il_ops);
 	rz_list_del_n(pkt->bin, k);
 	rz_list_insert(pkt->bin, k, hic);
 

@@ -1,0 +1,9 @@
+default.cc=h8300
+
+h8300=cc
+cc.h8300.arg0=r0
+cc.h8300.arg1=r1
+cc.h8300.arg2=r2
+cc.h8300.argn=stack
+cc.h8300.maxargs=3
+cc.h8300.ret=r0

@@ -5,10 +5,10 @@
 
 #include "pe.h"
 
-static bool tls_va_to_rva(RzBinPEObj *bin, PE_DWord va, PE_DWord *rva_out) {
+static bool tls_va_to_rva(PeObj *bin, PE_DWord va, PE_DWord *rva_out) {
 	PE_DWord rva = PE_(bin_pe_va_to_rva)(bin, va);
 	if (bin->optional_header->SizeOfImage) {
-		PE_DWord image_base = PE_(rz_bin_pe_get_image_base)(bin);
+		PE_DWord image_base = PE_(bin_pe_get_image_base)(bin);
 		if (va < image_base || rva >= bin->optional_header->SizeOfImage) {
 			return false;
 		}
@@ -17,93 +17,78 @@ static bool tls_va_to_rva(RzBinPEObj *bin, PE_DWord va, PE_DWord *rva_out) {
 	return true;
 }
 
-static void bin_pe_store_tls_callbacks(RzBinPEObj *bin, PE_DWord callbacks) {
-	PE_DWord paddr, haddr;
-	int count = 0;
-	PE_DWord addressOfTLSCallback = 1;
-	char *key;
+/**
+ * \brief Stores the addresses of the TLS callbacks in the sdb of the object
+ * \param bin The PE object
+ * \param buf The buffer
+ * \param callbacks The offset of the array of callbacks, which ends with a null address
+ */
+static void bin_pe_store_tls_callbacks(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf, ut64 callbacks) {
 	char tmpbuf[64];
-
-	while (addressOfTLSCallback != 0) {
-		if (!RZ_BUF_READ_PE_DWORD_AT(bin->b, callbacks, &addressOfTLSCallback)) {
-			RZ_LOG_INFO("read (tls_callback)\n");
+	ut64 offset = callbacks;
+	for (ut32 count = 0;; count++) {
+		ut64 haddr = offset;
+		PE_DWord callback_va = 0;
+		if (!RZ_BUF_READ_PE_DWORD_OFFSET(buf, &offset, &callback_va)) {
+			RZ_LOG_INFO("pe: cannot read the tls callback at 0x%" PFMT64x "\n", haddr);
 			return;
 		}
-		if (!addressOfTLSCallback) {
-			break;
+		PE_DWord callback_rva = 0;
+		if (!callback_va || !tls_va_to_rva(bin, callback_va, &callback_rva)) {
+			return;
 		}
-		PE_DWord rva_callback = 0;
-		if (!tls_va_to_rva(bin, addressOfTLSCallback, &rva_callback)) {
-			break;
-		}
-		key = rz_strf(tmpbuf, "pe.tls_callback%d_vaddr", count);
-		sdb_num_set(bin->kv, key, addressOfTLSCallback);
-		key = rz_strf(tmpbuf, "pe.tls_callback%d_paddr", count);
-		paddr = PE_(bin_pe_rva_to_paddr)(bin, rva_callback);
-		sdb_num_set(bin->kv, key, paddr);
-		key = rz_strf(tmpbuf, "pe.tls_callback%d_haddr", count);
-		haddr = callbacks;
-		sdb_num_set(bin->kv, key, haddr);
-		count++;
-		callbacks += sizeof(addressOfTLSCallback);
+		sdb_num_set(bin->kv, rz_strf(tmpbuf, "pe.tls_callback%" PFMT32u "_vaddr", count), callback_va);
+		sdb_num_set(bin->kv, rz_strf(tmpbuf, "pe.tls_callback%" PFMT32u "_paddr", count), PE_(bin_pe_rva_to_paddr)(bin, callback_rva));
+		sdb_num_set(bin->kv, rz_strf(tmpbuf, "pe.tls_callback%" PFMT32u "_haddr", count), haddr);
 	}
 }
 
-static bool read_tls_directory_aux(RzBuffer *b, PE_(image_tls_directory) * tls_directory) {
-	return RZ_BUF_READ_PE_DWORD(b, &tls_directory->StartAddressOfRawData) &&
-		RZ_BUF_READ_PE_DWORD(b, &tls_directory->EndAddressOfRawData) &&
-		RZ_BUF_READ_PE_DWORD(b, &tls_directory->AddressOfIndex) &&
-		RZ_BUF_READ_PE_DWORD(b, &tls_directory->AddressOfCallBacks) &&
-		rz_buf_read_le32(b, &tls_directory->SizeOfZeroFill) &&
-		rz_buf_read_le32(b, &tls_directory->Characteristics);
+/**
+ * \brief Reads the TLS directory
+ * \param b The buffer
+ * \param offset The offset of the directory, moved past it
+ * \param tls_directory The directory to fill
+ * \return true on success, false when the buffer ends before the directory
+ */
+static bool read_tls_directory(RZ_NONNULL RzBuffer *b, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT PE_(image_tls_directory) * tls_directory) {
+	return RZ_BUF_READ_PE_DWORD_OFFSET(b, offset, &tls_directory->StartAddressOfRawData) &&
+		RZ_BUF_READ_PE_DWORD_OFFSET(b, offset, &tls_directory->EndAddressOfRawData) &&
+		RZ_BUF_READ_PE_DWORD_OFFSET(b, offset, &tls_directory->AddressOfIndex) &&
+		RZ_BUF_READ_PE_DWORD_OFFSET(b, offset, &tls_directory->AddressOfCallBacks) &&
+		rz_buf_read_le32_offset(b, offset, &tls_directory->SizeOfZeroFill) &&
+		rz_buf_read_le32_offset(b, offset, &tls_directory->Characteristics);
 }
 
-static int read_tls_directory(RzBuffer *b, ut64 addr, PE_(image_tls_directory) * tls_directory) {
-	st64 tmp = rz_buf_tell(b);
-	if (tmp < 0) {
-		return -1;
-	}
-
-	if (rz_buf_seek(b, addr, RZ_BUF_SET) < 0) {
-		return -1;
-	}
-
-	if (!read_tls_directory_aux(b, tls_directory)) {
-		return -1;
-	}
-
-	if (rz_buf_seek(b, tmp, RZ_BUF_SET) < 0) {
-		return -1;
-	}
-
-	return sizeof(PE_(image_tls_directory));
-}
-
-int PE_(bin_pe_init_tls)(RzBinPEObj *bin) {
-	PE_(image_tls_directory) * image_tls_directory;
-	PE_(image_data_directory) *data_dir_tls = &bin->data_directory[PE_IMAGE_DIRECTORY_ENTRY_TLS];
+/**
+ * \brief Reads the TLS directory and stores the addresses of its callbacks
+ * \param bin The PE object
+ * \param buf The buffer
+ * \return true when the file has a valid TLS directory, false otherwise
+ */
+RZ_IPI bool PE_(bin_pe_init_tls)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	rz_return_val_if_fail(bin && bin->data_directory, false);
+	const PE_(image_data_directory) *data_dir_tls = &bin->data_directory[PE_IMAGE_DIRECTORY_ENTRY_TLS];
 	if (!data_dir_tls->VirtualAddress) {
-		return 0;
+		return false;
 	}
-	PE_DWord tls_paddr = PE_(bin_pe_rva_to_paddr)(bin, data_dir_tls->VirtualAddress);
 
-	image_tls_directory = RZ_NEW0(PE_(image_tls_directory));
-	if (read_tls_directory(bin->b, tls_paddr, image_tls_directory) < 0) {
-		RZ_LOG_INFO("read (image_tls_directory)\n");
-		free(image_tls_directory);
-		return 0;
+	PE_(image_tls_directory) *tls_directory = RZ_NEW0(PE_(image_tls_directory));
+	if (!tls_directory) {
+		return false;
 	}
-	bin->tls_directory = image_tls_directory;
-	if (!image_tls_directory->AddressOfCallBacks) {
-		return 0;
+	ut64 offset = PE_(bin_pe_rva_to_paddr)(bin, data_dir_tls->VirtualAddress);
+	if (!read_tls_directory(buf, &offset, tls_directory)) {
+		RZ_LOG_INFO("pe: cannot read the tls directory\n");
+		free(tls_directory);
+		return false;
 	}
-	if (image_tls_directory->EndAddressOfRawData < image_tls_directory->StartAddressOfRawData) {
-		return 0;
+	bin->tls_directory = tls_directory;
+	if (!tls_directory->AddressOfCallBacks || tls_directory->EndAddressOfRawData < tls_directory->StartAddressOfRawData) {
+		return true;
 	}
 	PE_DWord callbacks_rva = 0;
-	if (tls_va_to_rva(bin, image_tls_directory->AddressOfCallBacks, &callbacks_rva)) {
-		PE_DWord callbacks_paddr = PE_(bin_pe_rva_to_paddr)(bin, callbacks_rva);
-		bin_pe_store_tls_callbacks(bin, callbacks_paddr);
+	if (tls_va_to_rva(bin, tls_directory->AddressOfCallBacks, &callbacks_rva)) {
+		bin_pe_store_tls_callbacks(bin, buf, PE_(bin_pe_rva_to_paddr)(bin, callbacks_rva));
 	}
-	return 0;
+	return true;
 }

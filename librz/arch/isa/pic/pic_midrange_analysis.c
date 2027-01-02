@@ -5,6 +5,7 @@
 
 #include "pic.h"
 #include "pic_midrange.h"
+#include "pic_baseline.h"
 #include "pic_midrange_il.inc"
 
 typedef void (*pic_midrange_inst_handler_t)(RzAnalysis *analysis, RzAnalysisOp *op,

@@ -12,11 +12,11 @@
 #define pe_buf_read_pointer_offset(b, o, p) rz_buf_read_le32_offset(b, o, p)
 #endif
 
-static inline int is_thumb(RzBinPEObj *bin) {
+static inline int is_thumb(const PeObj *bin) {
 	return bin->nt_headers->optional_header.AddressOfEntryPoint & 1;
 }
 
-static inline int is_arm(RzBinPEObj *bin) {
+static inline int is_arm(const PeObj *bin) {
 	switch (bin->nt_headers->file_header.Machine) {
 	case PE_IMAGE_FILE_MACHINE_ARM:
 	case PE_IMAGE_FILE_MACHINE_ARM64:
@@ -85,19 +85,35 @@ static bool read_image_load_config_directory(RzBuffer *b, ut64 offset, PE_(image
 		pe_buf_read_pointer_offset(b, &offset, &config_dir->CastGuardOsDeterminedFailureMode);
 }
 
-bool PE_(rz_bin_pe_has_canary)(RzBinPEObj *bin) {
+/**
+ * \brief Reads whether the file uses a stack canary: its load config has a security cookie
+ * \param bin The PE object
+ * \param buf The buffer
+ */
+RZ_IPI void PE_(bin_pe_init_canary)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	rz_return_if_fail(bin && buf);
+	// the canary is the security cookie of the load config, when the file has one
+	ut64 load_cfg_va = bin->data_directory[PE_IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG].VirtualAddress;
+	if (!load_cfg_va) {
+		bin->has_canary = false;
+		return;
+	}
 	PE_(image_load_config_directory)
 	config_dir = { 0 };
-	ut64 load_cfg_va = bin->data_directory[PE_IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG].VirtualAddress;
 	ut64 load_cfg_pa = PE_(bin_pe_rva_to_paddr)(bin, load_cfg_va);
-	if (!read_image_load_config_directory(bin->b, load_cfg_pa, &config_dir)) {
-		return false;
-	}
-	return config_dir.SecurityCookie;
+	bin->has_canary = read_image_load_config_directory(buf, load_cfg_pa, &config_dir) && config_dir.SecurityCookie;
+}
+
+/**
+ * \brief Returns whether the file uses a stack canary
+ */
+bool PE_(bin_pe_has_canary)(RZ_NONNULL const PeObj *bin) {
+	rz_return_val_if_fail(bin, false);
+	return bin->has_canary;
 }
 
 // TODO: make it const! like in elf
-char *PE_(rz_bin_pe_get_machine)(RzBinPEObj *bin) {
+char *PE_(bin_pe_get_machine)(const PeObj *bin) {
 	const char *machine = NULL;
 
 	if (bin && bin->nt_headers) {
@@ -142,7 +158,7 @@ char *PE_(rz_bin_pe_get_machine)(RzBinPEObj *bin) {
 	return rz_str_dup(machine);
 }
 
-char *PE_(rz_bin_pe_get_cpu)(RzBinPEObj *bin) {
+char *PE_(bin_pe_get_cpu)(const PeObj *bin) {
 	const char *cpu = NULL;
 
 	if (bin && bin->nt_headers) {
@@ -161,7 +177,7 @@ char *PE_(rz_bin_pe_get_cpu)(RzBinPEObj *bin) {
 }
 
 // TODO: make it const! like in elf
-char *PE_(rz_bin_pe_get_os)(RzBinPEObj *bin) {
+char *PE_(bin_pe_get_os)(const PeObj *bin) {
 	char *os;
 	if (!bin || !bin->nt_headers) {
 		return NULL;
@@ -195,7 +211,7 @@ char *PE_(rz_bin_pe_get_os)(RzBinPEObj *bin) {
 }
 
 // TODO: make it const
-char *PE_(rz_bin_pe_get_class)(RzBinPEObj *bin) {
+char *PE_(bin_pe_get_class)(const PeObj *bin) {
 	if (bin && bin->nt_headers) {
 		switch (bin->nt_headers->optional_header.Magic) {
 		case PE_IMAGE_FILE_TYPE_PE32: return rz_str_dup("PE32");
@@ -206,7 +222,7 @@ char *PE_(rz_bin_pe_get_class)(RzBinPEObj *bin) {
 	return NULL;
 }
 
-char *PE_(rz_bin_pe_get_arch)(RzBinPEObj *bin) {
+char *PE_(bin_pe_get_arch)(const PeObj *bin) {
 	char *arch;
 	if (!bin || !bin->nt_headers) {
 		return rz_str_dup("x86");
@@ -255,7 +271,7 @@ char *PE_(rz_bin_pe_get_arch)(RzBinPEObj *bin) {
 	return arch;
 }
 
-char *PE_(rz_bin_pe_get_subsystem)(RzBinPEObj *bin) {
+char *PE_(bin_pe_get_subsystem)(const PeObj *bin) {
 	char *subsystem = NULL;
 	if (bin && bin->nt_headers) {
 		switch (bin->nt_headers->optional_header.Subsystem) {
@@ -297,7 +313,7 @@ char *PE_(rz_bin_pe_get_subsystem)(RzBinPEObj *bin) {
 	return rz_str_dup(subsystem);
 }
 
-char *PE_(rz_bin_pe_get_cc)(RzBinPEObj *bin) {
+char *PE_(bin_pe_get_cc)(const PeObj *bin) {
 	if (bin && bin->nt_headers) {
 		if (is_arm(bin)) {
 			if (is_thumb(bin)) {
@@ -317,7 +333,7 @@ char *PE_(rz_bin_pe_get_cc)(RzBinPEObj *bin) {
 	return NULL;
 }
 
-char *PE_(rz_bin_pe_get_compiler)(RzBinPEObj *bin) {
+char *PE_(bin_pe_get_compiler)(const PeObj *bin) {
 	if (!bin || !bin->nt_headers) {
 		return NULL;
 	}
@@ -329,7 +345,7 @@ char *PE_(rz_bin_pe_get_compiler)(RzBinPEObj *bin) {
 	return NULL;
 }
 
-int PE_(bin_pe_get_claimed_checksum)(RzBinPEObj *bin) {
+ut32 PE_(bin_pe_get_claimed_checksum)(const PeObj *bin) {
 	if (!bin || !bin->optional_header) {
 		return 0;
 	}
@@ -345,7 +361,7 @@ static ut64 buf_fwd_checksum(const ut8 *buf, ut64 size, void *user) {
 	checksum_ctx *ctx = user;
 	ut64 computed_cs = *ctx->computed_cs;
 	ut64 i;
-	for (i = 0; i < size; i += 4) {
+	for (i = 0; i + 4 <= size; i += 4) {
 		ut32 cur = rz_read_at_ble32(buf, i, ctx->big_endian);
 
 		computed_cs = (computed_cs & 0xFFFFFFFF) + cur + (computed_cs >> 32);
@@ -353,55 +369,49 @@ static ut64 buf_fwd_checksum(const ut8 *buf, ut64 size, void *user) {
 			computed_cs = (computed_cs & 0xFFFFFFFF) + (computed_cs >> 32);
 		}
 	}
-	*ctx->computed_cs = computed_cs;
-	return i;
-}
-
-int PE_(bin_pe_get_actual_checksum)(RzBinPEObj *bin) {
-	size_t i, j, checksum_offset = 0;
-	ut64 computed_cs = 0;
-	int remaining_bytes;
-	int shift;
-	ut32 cur;
-	if (!bin || !bin->nt_header_offset) {
-		return 0;
-	}
-	const size_t buf_sz = 0x1000;
-	ut32 *buf = malloc(buf_sz);
-	if (!buf) {
-		return 0;
-	}
-	if (rz_buf_read_at(bin->b, 0, (ut8 *)buf, buf_sz) < 0) {
-		free(buf);
-		return 0;
-	}
-	checksum_offset = bin->nt_header_offset + 4 + sizeof(PE_(image_file_header)) + 0x40;
-	checksum_ctx ctx = { &computed_cs, bin->big_endian };
-	rz_buf_fwd_scan(bin->b, 0, checksum_offset, buf_fwd_checksum, &ctx);
-	rz_buf_fwd_scan(bin->b, checksum_offset + 4, bin->size - checksum_offset - 4 - bin->size % 4, buf_fwd_checksum, &ctx);
-
-	// add resultant bytes to checksum
-	remaining_bytes = bin->size % 4;
-	i = bin->size - remaining_bytes;
-	if (remaining_bytes != 0) {
-		ut8 tmp;
-		if (!rz_buf_read8_at(bin->b, i, &tmp)) {
-			return 0;
-		}
-		cur = tmp;
-
-		shift = 8;
-		for (j = 1; j < remaining_bytes; j++, shift += 8) {
-			if (!rz_buf_read8_at(bin->b, i + j, &tmp)) {
-				return 0;
-			}
-			cur |= tmp << shift;
+	// the bytes after the last word are summed as a little endian word padded with zeros
+	if (i < size) {
+		ut32 cur = 0;
+		for (ut64 j = 0; i + j < size; j++) {
+			cur |= (ut32)buf[i + j] << (j * 8);
 		}
 		computed_cs = (computed_cs & 0xFFFFFFFF) + cur + (computed_cs >> 32);
 		if (computed_cs >> 32) {
 			computed_cs = (computed_cs & 0xFFFFFFFF) + (computed_cs >> 32);
 		}
+		i = size;
 	}
+	*ctx->computed_cs = computed_cs;
+	return i;
+}
+
+/**
+ * \brief Computes the checksum of the file, as the CheckSum field of the optional header
+ * \param bin The PE object
+ * \param buf The buffer
+ * \return The checksum, or 0 on failure
+ *
+ * The file is summed as 32-bit words with the carries folded back, skipping the
+ * CheckSum field; a partial word at the end of a range is padded with zeros. The sum
+ * is folded to 16 bits and the size of the file is added.
+ */
+static ut32 compute_actual_checksum(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	if (!bin->nt_header_offset) {
+		return 0;
+	}
+	ut64 computed_cs = 0;
+	// the CheckSum field is 0x40 bytes after the start of the optional header
+	const ut64 checksum_rel_off = PE_NT_SIGNATURE_FIELD_SIZE + PE_IMAGE_SIZEOF_FILE_HEADER + PE_OPT_HEADER_CHECKSUM_OFFSET;
+	if (UT64_ADD_OVFCHK(bin->nt_header_offset, checksum_rel_off)) {
+		return 0;
+	}
+	const ut64 checksum_offset = bin->nt_header_offset + checksum_rel_off;
+	if (UT64_ADD_OVFCHK(checksum_offset, PE_CHECKSUM_FIELD_SIZE) || checksum_offset + PE_CHECKSUM_FIELD_SIZE > bin->size) {
+		return 0;
+	}
+	checksum_ctx ctx = { &computed_cs, bin->big_endian };
+	rz_buf_fwd_scan(buf, 0, checksum_offset, buf_fwd_checksum, &ctx);
+	rz_buf_fwd_scan(buf, checksum_offset + PE_CHECKSUM_FIELD_SIZE, bin->size - checksum_offset - PE_CHECKSUM_FIELD_SIZE, buf_fwd_checksum, &ctx);
 
 	// 32bits -> 16bits
 	computed_cs = (computed_cs & 0xFFFF) + (computed_cs >> 16);
@@ -410,11 +420,26 @@ int PE_(bin_pe_get_actual_checksum)(RzBinPEObj *bin) {
 
 	// add filesize
 	computed_cs += bin->size;
-	free(buf);
 	return computed_cs;
 }
 
-int PE_(rz_bin_pe_get_bits)(RzBinPEObj *bin) {
+/**
+ * \brief Computes the checksum of the file into the object
+ */
+RZ_IPI void PE_(bin_pe_init_actual_checksum)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	rz_return_if_fail(bin && buf);
+	bin->actual_checksum = compute_actual_checksum(bin, buf);
+}
+
+/**
+ * \brief Returns the checksum of the file, computed at load
+ */
+ut32 PE_(bin_pe_get_actual_checksum)(RZ_NONNULL const PeObj *bin) {
+	rz_return_val_if_fail(bin, 0);
+	return bin->actual_checksum;
+}
+
+ut32 PE_(bin_pe_get_bits)(const PeObj *bin) {
 	if (!(bin && bin->nt_headers)) {
 		return 32;
 	}
@@ -442,26 +467,37 @@ int PE_(rz_bin_pe_get_bits)(RzBinPEObj *bin) {
 
 #define HASCHR(x) (bin->nt_headers->file_header.Characteristics & (x))
 
-int PE_(rz_bin_pe_is_dll)(RzBinPEObj *bin) {
+bool PE_(bin_pe_is_dll)(const PeObj *bin) {
 	if (!bin || !bin->nt_headers) {
 		return false;
 	}
 	return HASCHR(PE_IMAGE_FILE_DLL);
 }
 
-int PE_(rz_bin_pe_is_pie)(RzBinPEObj *bin) {
-	if (!bin || !bin->nt_headers) {
+/**
+ * \brief Returns whether the image can be loaded at any address (ASLR)
+ * \param bin The PE object
+ * \return true when the image asks for a dynamic base and its relocations were not stripped
+ *
+ * From the PE format documentation of Microsoft:
+ * - IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE: "DLL can be relocated at load time."
+ * - IMAGE_FILE_RELOCS_STRIPPED: "the file does not contain base relocations and must
+ *   therefore be loaded at its preferred base address."
+ *
+ * An image without base relocations and without IMAGE_FILE_RELOCS_STRIPPED can still be
+ * moved: its code needs no fixups, as the one of position independent code.
+ */
+bool PE_(bin_pe_is_pie)(RZ_NONNULL const PeObj *bin) {
+	rz_return_val_if_fail(bin, false);
+	if (!bin->nt_headers) {
 		return false;
 	}
-	return HASCHR(IMAGE_DLL_CHARACTERISTICS_DYNAMIC_BASE);
-#if 0
-	BOOL aslr = inh->OptionalHeader.DllCharacteristics & IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE;
-//TODO: implement dep?
-	BOOL dep = inh->OptionalHeader.DllCharacteristics & IMAGE_DLLCHARACTERISTICS_NX_COMPAT;
-#endif
+	const bool dynamic_base = bin->nt_headers->optional_header.DllCharacteristics & IMAGE_DLL_CHARACTERISTICS_DYNAMIC_BASE;
+	const bool relocs_stripped = bin->nt_headers->file_header.Characteristics & PE_IMAGE_FILE_RELOCS_STRIPPED;
+	return dynamic_base && !relocs_stripped;
 }
 
-int PE_(rz_bin_pe_is_big_endian)(RzBinPEObj *bin) {
+bool PE_(bin_pe_is_big_endian)(const PeObj *bin) {
 	ut16 arch;
 	if (!bin || !bin->nt_headers) {
 		return false;
@@ -476,35 +512,35 @@ int PE_(rz_bin_pe_is_big_endian)(RzBinPEObj *bin) {
 	return HASCHR(PE_IMAGE_FILE_BYTES_REVERSED_HI);
 }
 
-int PE_(rz_bin_pe_is_stripped_relocs)(RzBinPEObj *bin) {
+bool PE_(bin_pe_is_stripped_relocs)(const PeObj *bin) {
 	if (!bin || !bin->nt_headers) {
 		return false;
 	}
 	return HASCHR(PE_IMAGE_FILE_RELOCS_STRIPPED);
 }
 
-int PE_(rz_bin_pe_is_stripped_line_nums)(RzBinPEObj *bin) {
+bool PE_(bin_pe_is_stripped_line_nums)(const PeObj *bin) {
 	if (!bin || !bin->nt_headers) {
 		return false;
 	}
 	return HASCHR(PE_IMAGE_FILE_LINE_NUMS_STRIPPED);
 }
 
-int PE_(rz_bin_pe_is_stripped_local_syms)(RzBinPEObj *bin) {
+bool PE_(bin_pe_is_stripped_local_syms)(const PeObj *bin) {
 	if (!bin || !bin->nt_headers) {
 		return false;
 	}
 	return HASCHR(PE_IMAGE_FILE_LOCAL_SYMS_STRIPPED);
 }
 
-int PE_(rz_bin_pe_is_stripped_debug)(RzBinPEObj *bin) {
+bool PE_(bin_pe_is_stripped_debug)(const PeObj *bin) {
 	if (!bin || !bin->nt_headers) {
 		return false;
 	}
 	return HASCHR(PE_IMAGE_FILE_DEBUG_STRIPPED);
 }
 
-static inline bool bin_buf_contains(const RzBinPEObj *bin, ut64 offset, ut64 nbytes) {
+static inline bool bin_buf_contains(const PeObj *bin, ut64 offset, ut64 nbytes) {
 	if (UT64_ADD_OVFCHK(offset, nbytes)) {
 		return false;
 	}
@@ -518,10 +554,31 @@ static inline bool image_import_directory_is_empty(const PE_(image_import_direct
 	return !(dir->FirstThunk || dir->Name || dir->TimeDateStamp || dir->Characteristics || dir->ForwarderChain);
 }
 
-RzPVector /*<char *>*/ *PE_(rz_bin_pe_get_libs)(RzBinPEObj *bin) {
-	if (!bin) {
-		return NULL;
+/**
+ * \brief Adds the name of a library, in lowercase, to a set
+ * \param bin The PE object
+ * \param buf The buffer
+ * \param libs The set of the names
+ * \param name_rva The RVA of the name
+ * \return false when the name cannot be read or is empty
+ */
+static bool add_library_name(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf, RZ_NONNULL RzSetS *libs, PE_DWord name_rva) {
+	ut64 name_offset = PE_(bin_pe_rva_to_paddr)(bin, name_rva);
+	char *name = name_offset < bin->size ? rz_buf_get_nstring(buf, name_offset, PE_STRING_LENGTH - 1, false) : NULL;
+	if (RZ_STR_ISEMPTY(name)) {
+		free(name);
+		return false;
 	}
+	rz_str_case(name, false);
+	rz_set_s_add(libs, name);
+	free(name);
+	return true;
+}
+
+/**
+ * \brief Reads the names of the libraries of the import and delay import directories, in lowercase
+ */
+static RZ_OWN RzPVector /*<char *>*/ *read_libs(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
 	if (!bin_buf_contains(bin, bin->import_directory_offset, bin->import_directory_size)) {
 		return NULL;
 	}
@@ -534,44 +591,33 @@ RzPVector /*<char *>*/ *PE_(rz_bin_pe_get_libs)(RzBinPEObj *bin) {
 	if (!libs) {
 		return NULL;
 	}
-	char lib_name[PE_STRING_LENGTH];
 	ut64 dir_off = bin->import_directory_offset;
 	if (dir_off != 0 && dir_off < bin->size) {
 		const ut64 end_off = dir_off + bin->import_directory_size;
-		for (; dir_off < end_off; dir_off += sizeof(curr_import_dir)) {
-			if (PE_(read_image_import_directory)(bin->b, dir_off, &curr_import_dir) < 0) {
+		while (dir_off < end_off) {
+			if (!PE_(read_image_import_directory)(buf, &dir_off, &curr_import_dir)) {
 				break;
 			}
 			if (image_import_directory_is_empty(&curr_import_dir)) {
 				break;
 			}
-			PE_DWord name_off = PE_(bin_pe_rva_to_paddr)(bin, curr_import_dir.Name);
-			st64 len = rz_buf_read_at(bin->b, name_off, (ut8 *)lib_name, PE_STRING_LENGTH);
-			if (len < 2 || !lib_name[0]) {
+			if (!add_library_name(bin, buf, libs, curr_import_dir.Name)) {
 				break;
 			}
-			lib_name[len - 1] = '\0';
-			rz_str_case(lib_name, 0);
-			rz_set_s_add(libs, lib_name);
 		}
 	}
 	dir_off = bin->delay_import_directory_offset;
 	if (dir_off != 0 && dir_off < bin->size) {
-		for (;; dir_off += sizeof(curr_delay_import_dir)) {
-			if (PE_(read_image_delay_import_directory)(bin->b, dir_off, &curr_delay_import_dir) < 0) {
+		while (true) {
+			if (!PE_(read_image_delay_import_directory)(buf, &dir_off, &curr_delay_import_dir)) {
 				break;
 			}
 			if (curr_delay_import_dir.Name == 0 || curr_delay_import_dir.DelayImportNameTable == 0) {
 				break;
 			}
-			PE_DWord name_off = PE_(bin_pe_rva_to_paddr)(bin, curr_delay_import_dir.Name);
-			st64 len = rz_buf_read_at(bin->b, name_off, (ut8 *)lib_name, PE_STRING_LENGTH);
-			if (len < 2 || !lib_name[0]) {
+			if (!add_library_name(bin, buf, libs, curr_delay_import_dir.Name)) {
 				break;
 			}
-			lib_name[len - 1] = '\0';
-			rz_str_case(lib_name, 0);
-			rz_set_s_add(libs, lib_name);
 		}
 	}
 	RzPVector *vec = rz_set_s_to_vector(libs);
@@ -579,18 +625,43 @@ RzPVector /*<char *>*/ *PE_(rz_bin_pe_get_libs)(RzBinPEObj *bin) {
 	return vec;
 }
 
-int PE_(rz_bin_pe_get_image_size)(RzBinPEObj *bin) {
+/**
+ * \brief Reads the names of the libraries into the object
+ */
+RZ_IPI void PE_(bin_pe_init_libs)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	rz_return_if_fail(bin && buf);
+	bin->libs = read_libs(bin, buf);
+}
+
+/**
+ * \brief Returns the names of the libraries the file imports from, in lowercase
+ * \return The names, or NULL when there are none
+ */
+RZ_BORROW const RzPVector /*<char *>*/ *PE_(bin_pe_get_libs)(RZ_NONNULL const PeObj *bin) {
+	rz_return_val_if_fail(bin, NULL);
+	return bin->libs;
+}
+
+ut32 PE_(bin_pe_get_image_size)(const PeObj *bin) {
 	return bin->nt_headers->optional_header.SizeOfImage;
 }
 
-struct rz_bin_pe_addr_t *PE_(rz_bin_pe_get_entrypoint)(RzBinPEObj *bin) {
-	struct rz_bin_pe_addr_t *entry = NULL;
+/**
+ * \brief Computes the entry point of the file
+ * \param bin The PE object, with its headers and sections
+ * \return The entry point, or NULL on failure
+ *
+ * When AddressOfEntryPoint is outside of the file, the entry point is the start of the
+ * first executable section, or of the first section.
+ */
+static RZ_OWN struct pe_addr_t *compute_entrypoint(RZ_NONNULL const PeObj *bin) {
+	struct pe_addr_t *entry = NULL;
 	int i;
-	ut64 base_addr = PE_(rz_bin_pe_get_image_base)(bin);
-	if (!bin || !bin->optional_header) {
+	ut64 base_addr = PE_(bin_pe_get_image_base)(bin);
+	if (!bin->optional_header) {
 		return NULL;
 	}
-	if (!(entry = malloc(sizeof(struct rz_bin_pe_addr_t)))) {
+	if (!(entry = malloc(sizeof(struct pe_addr_t)))) {
 		rz_sys_perror("malloc (entrypoint)");
 		return NULL;
 	}
@@ -601,7 +672,7 @@ struct rz_bin_pe_addr_t *PE_(rz_bin_pe_get_entrypoint)(RzBinPEObj *bin) {
 	entry->haddr = bin->dos_header->e_lfanew + 4 + sizeof(PE_(image_file_header)) + 16;
 
 	if (entry->paddr >= bin->size) {
-		struct rz_bin_pe_section_t *sections = bin->sections;
+		struct pe_section_t *sections = bin->sections;
 		ut64 paddr = 0;
 		for (i = 0; i < bin->num_sections; i++) {
 			if (sections[i].perm & PE_IMAGE_SCN_MEM_EXECUTE) {
@@ -631,7 +702,7 @@ struct rz_bin_pe_addr_t *PE_(rz_bin_pe_get_entrypoint)(RzBinPEObj *bin) {
 		}
 	}
 	if (!entry->paddr) {
-		struct rz_bin_pe_section_t *sections = bin->sections;
+		struct pe_section_t *sections = bin->sections;
 		for (i = 0; i < bin->num_sections; i++) {
 			// If there is a section with x without w perm is a good candidate to be the entrypoint
 			if (sections[i].perm & PE_IMAGE_SCN_MEM_EXECUTE && !(sections[i].perm & PE_IMAGE_SCN_MEM_WRITE)) {
@@ -651,7 +722,7 @@ struct rz_bin_pe_addr_t *PE_(rz_bin_pe_get_entrypoint)(RzBinPEObj *bin) {
 	return entry;
 }
 
-ut64 PE_(rz_bin_pe_get_image_base)(RzBinPEObj *bin) {
+ut64 PE_(bin_pe_get_image_base)(const PeObj *bin) {
 	ut64 imageBase = 0;
 	if (!bin || !bin->nt_headers) {
 		return 0LL;
@@ -666,7 +737,7 @@ ut64 PE_(rz_bin_pe_get_image_base)(RzBinPEObj *bin) {
 	return imageBase;
 }
 
-static inline bool read_and_follow_jump(struct rz_bin_pe_addr_t *entry, RzBuffer *buf, ut8 *b, int len, bool big_endian) {
+static inline bool read_and_follow_jump(struct pe_addr_t *entry, RzBuffer *buf, ut8 *b, int len, bool big_endian) {
 	if (!rz_buf_read_at(buf, entry->paddr, b, len)) {
 		return false;
 	}
@@ -679,7 +750,7 @@ static inline bool read_and_follow_jump(struct rz_bin_pe_addr_t *entry, RzBuffer
 	return rz_buf_read_at(buf, entry->paddr, b, len) > 0;
 }
 
-static inline bool follow_offset(struct rz_bin_pe_addr_t *entry, RzBuffer *buf, ut8 *b, size_t len, bool big_endian, size_t instr_off) {
+static inline bool follow_offset(struct pe_addr_t *entry, RzBuffer *buf, ut8 *b, size_t len, bool big_endian, size_t instr_off) {
 	if (instr_off + 5 >= len) {
 		return false;
 	}
@@ -689,25 +760,34 @@ static inline bool follow_offset(struct rz_bin_pe_addr_t *entry, RzBuffer *buf, 
 	return read_and_follow_jump(entry, buf, b, len, big_endian);
 }
 
-struct rz_bin_pe_addr_t *PE_(check_msvcseh)(RzBinPEObj *bin) {
-	rz_return_val_if_fail(bin && bin->b, NULL);
+/**
+ * \brief Returns a copy of the entry point, which the finders of main move
+ */
+static RZ_OWN struct pe_addr_t *copy_entrypoint(RZ_NONNULL const PeObj *bin) {
+	return bin->entrypoint ? RZ_NEWCOPY(struct pe_addr_t, bin->entrypoint) : NULL;
+}
+
+static RZ_OWN struct pe_addr_t *check_msvcseh(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
 	ut8 b[512];
 	size_t n = 0;
-	struct rz_bin_pe_addr_t *entry = PE_(rz_bin_pe_get_entrypoint)(bin);
+	struct pe_addr_t *entry = copy_entrypoint(bin);
+	if (!entry) {
+		return NULL;
+	}
 	ZERO_FILL(b);
-	if (rz_buf_read_at(bin->b, entry->paddr, b, sizeof(b)) < 0) {
+	if (rz_buf_read_at(buf, entry->paddr, b, sizeof(b)) < 0) {
 		RZ_LOG_INFO("Cannot read entry at 0x%08" PFMT64x "\n", entry->paddr);
 		free(entry);
 		return NULL;
 	}
 
-	read_and_follow_jump(entry, bin->b, b, sizeof(b), bin->big_endian);
+	read_and_follow_jump(entry, buf, b, sizeof(b), bin->big_endian);
 
 	// MSVC SEH
 	// E8 13 09 00 00  call    0x44C388
 	// E9 05 00 00 00  jmp     0x44BA7F
 	if (b[0] == 0xe8 && b[5] == 0xe9) {
-		if (follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, 5)) {
+		if (follow_offset(entry, buf, b, sizeof(b), bin->big_endian, 5)) {
 			// case1:
 			// from des address of jmp search for 68 xx xx xx xx e8 and test xx xx xx xx = imagebase
 			// 68 00 00 40 00  push    0x400000
@@ -716,7 +796,7 @@ struct rz_bin_pe_addr_t *PE_(check_msvcseh)(RzBinPEObj *bin) {
 			for (n = 0; n < sizeof(b) - 6; n++) {
 				const ut32 tmp_imgbase = rz_read_ble32(b + n + 1, bin->big_endian);
 				if (b[n] == 0x68 && tmp_imgbase == imageBase && b[n + 5] == 0xe8) {
-					follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, n + 5);
+					follow_offset(entry, buf, b, sizeof(b), bin->big_endian, n + 5);
 					return entry;
 				}
 			}
@@ -728,7 +808,7 @@ struct rz_bin_pe_addr_t *PE_(check_msvcseh)(RzBinPEObj *bin) {
 			// E8 6F FC FF FF call    _main
 			for (n = 0; n < sizeof(b) - 6; n++) {
 				if (b[n] == 0x50 && b[n + 1] == 0xff && b[n + 3] == 0xff && b[n + 5] == 0xe8) {
-					follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, n + 5);
+					follow_offset(entry, buf, b, sizeof(b), bin->big_endian, n + 5);
 					return entry;
 				}
 			}
@@ -739,7 +819,7 @@ struct rz_bin_pe_addr_t *PE_(check_msvcseh)(RzBinPEObj *bin) {
 			// E8 2B FD FF FF                             call    _main
 			for (n = 0; n < sizeof(b) - 20; n++) {
 				if (b[n] == 0x50 && b[n + 1] == 0xff && b[n + 7] == 0xff && b[n + 13] == 0xe8) {
-					follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, n + 13);
+					follow_offset(entry, buf, b, sizeof(b), bin->big_endian, n + 13);
 					return entry;
 				}
 			}
@@ -750,7 +830,7 @@ struct rz_bin_pe_addr_t *PE_(check_msvcseh)(RzBinPEObj *bin) {
 			// E8 D9 FD FF FF                            call    _main
 			for (n = 0; n < sizeof(b) - 5; n++) {
 				if (b[n] == 0x50 && b[n + 1] == 0x57 && b[n + 2] == 0xff && b[n + 4] == 0xe8) {
-					follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, n + 4);
+					follow_offset(entry, buf, b, sizeof(b), bin->big_endian, n + 4);
 					return entry;
 				}
 			}
@@ -761,7 +841,7 @@ struct rz_bin_pe_addr_t *PE_(check_msvcseh)(RzBinPEObj *bin) {
 			// E8 D9 FD FF FF                            call    _main
 			for (n = 0; n < sizeof(b) - 5; n++) {
 				if (b[n] == 0x57 && b[n + 1] == 0x56 && b[n + 2] == 0xff && b[n + 4] == 0xe8) {
-					follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, n + 4);
+					follow_offset(entry, buf, b, sizeof(b), bin->big_endian, n + 4);
 					return entry;
 				}
 			}
@@ -775,7 +855,7 @@ struct rz_bin_pe_addr_t *PE_(check_msvcseh)(RzBinPEObj *bin) {
 		// E8 xx xx xx xx        call xxxxxxxx
 		// 5D                    pop ebp
 		// C3                    ret
-		follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, 3);
+		follow_offset(entry, buf, b, sizeof(b), bin->big_endian, 3);
 		if (b[8] == 0xe8) {
 			// 55                    push ebp
 			// 8B EC                 mov ebp, esp
@@ -783,7 +863,7 @@ struct rz_bin_pe_addr_t *PE_(check_msvcseh)(RzBinPEObj *bin) {
 			// E8 xx xx xx xx        call xxxxxxxx <- Follow this
 			// 5D                    pop ebp
 			// C3                    ret
-			follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, 8);
+			follow_offset(entry, buf, b, sizeof(b), bin->big_endian, 8);
 			for (n = 0; n < sizeof(b) - 17; n++) {
 				// E8 xx xx xx xx    call sub.ucrtbased.dll__register_thread_local_exe_atexit_callback
 				// 83 C4 04          add esp, 4
@@ -791,14 +871,14 @@ struct rz_bin_pe_addr_t *PE_(check_msvcseh)(RzBinPEObj *bin) {
 				// 89 xx xx          mov dword [xxxx], eax
 				// E8 xx xx xx xx    call xxxxxxxx
 				if (b[n] == 0xe8 && !memcmp(b + n + 5, "\x83\xc4\x04", 3) && b[n + 8] == 0xe8 && b[n + 13] == 0x89 && b[n + 16] == 0xe8) {
-					follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, n + 8);
+					follow_offset(entry, buf, b, sizeof(b), bin->big_endian, n + 8);
 					int j, calls = 0;
 					for (j = 0; j < sizeof(b) - 4; j++) {
 						if (b[j] == 0xe8) {
 							// E8 xx xx xx xx        call xxxxxxxx
 							calls++;
 							if (calls == 4) {
-								follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, j);
+								follow_offset(entry, buf, b, sizeof(b), bin->big_endian, j);
 								return entry;
 							}
 						}
@@ -821,24 +901,24 @@ struct rz_bin_pe_addr_t *PE_(check_msvcseh)(RzBinPEObj *bin) {
 		// E8 xx xx xx xx    call    xxxxxxxx
 		// 48 83 C4 28       add     rsp, 0x28
 		// E9 xx xx xx xx    jmp     xxxxxxxx <- Follow this
-		found_caller = follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, i + 13);
+		found_caller = follow_offset(entry, buf, b, sizeof(b), bin->big_endian, i + 13);
 	} else {
 		// Debug
 		// 48 83 EC 28       sub     rsp, 0x28
 		// E8 xx xx xx xx    call    xxxxxxxx
 		// 48 83 C4 28       add     rsp, 0x28
 		// C3                ret
-		follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, i + 4);
+		follow_offset(entry, buf, b, sizeof(b), bin->big_endian, i + 4);
 		if (b[9] == 0xe8) {
 			// 48 83 EC 28       sub     rsp, 0x28
 			// E8 xx xx xx xx    call    xxxxxxxx
 			// E8 xx xx xx xx    call    xxxxxxxx <- Follow this
 			// 48 83 C4 28       add     rsp, 0x28
 			// C3                ret
-			follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, 9);
+			follow_offset(entry, buf, b, sizeof(b), bin->big_endian, 9);
 			if (b[0x129] == 0xe8) {
 				// E8 xx xx xx xx        call xxxxxxxx
-				found_caller = follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, 0x129);
+				found_caller = follow_offset(entry, buf, b, sizeof(b), bin->big_endian, 0x129);
 			}
 		}
 	}
@@ -855,10 +935,10 @@ struct rz_bin_pe_addr_t *PE_(check_msvcseh)(RzBinPEObj *bin) {
 		// E8 xx xx xx xx              call    main
 		for (n = 0; n < sizeof(b) - 14; n++) {
 			if (b[n] == 0x4c && b[n + 3] == 0x48 && b[n + 6] == 0x8b && b[n + 8] == 0xe8) {
-				follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, n + 8);
+				follow_offset(entry, buf, b, sizeof(b), bin->big_endian, n + 8);
 				return entry;
 			} else if (b[n] == 0x4c && b[n + 5] == 0x48 && b[n + 10] == 0x8b && b[n + 14] == 0xe8) {
-				follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, n + 14);
+				follow_offset(entry, buf, b, sizeof(b), bin->big_endian, n + 14);
 				return entry;
 			}
 		}
@@ -875,12 +955,12 @@ struct rz_bin_pe_addr_t *PE_(check_msvcseh)(RzBinPEObj *bin) {
 	//  50                  push    eax
 	//  E8 2D 00 00  00     call 0x4015a6
 	if (b[188] == 0x50 && b[201] == 0xe8) {
-		follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, 201);
+		follow_offset(entry, buf, b, sizeof(b), bin->big_endian, 201);
 		return entry;
 	}
 
 	if (b[292] == 0x50 && b[303] == 0xe8) {
-		follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, 303);
+		follow_offset(entry, buf, b, sizeof(b), bin->big_endian, 303);
 		return entry;
 	}
 
@@ -888,17 +968,17 @@ struct rz_bin_pe_addr_t *PE_(check_msvcseh)(RzBinPEObj *bin) {
 	return NULL;
 }
 
-struct rz_bin_pe_addr_t *PE_(check_mingw)(RzBinPEObj *bin) {
-	struct rz_bin_pe_addr_t *entry;
+static RZ_OWN struct pe_addr_t *check_mingw(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	struct pe_addr_t *entry;
 	bool sw = false;
 	ut8 b[1024];
 	size_t n = 0;
-	if (!bin || !bin->b) {
-		return 0LL;
+	entry = copy_entrypoint(bin);
+	if (!entry) {
+		return NULL;
 	}
-	entry = PE_(rz_bin_pe_get_entrypoint)(bin);
 	ZERO_FILL(b);
-	if (rz_buf_read_at(bin->b, entry->paddr, b, sizeof(b)) < 0) {
+	if (rz_buf_read_at(buf, entry->paddr, b, sizeof(b)) < 0) {
 		RZ_LOG_INFO("Cannot read entry at 0x%08" PFMT64x "\n", entry->paddr);
 		free(entry);
 		return NULL;
@@ -911,14 +991,14 @@ struct rz_bin_pe_addr_t *PE_(check_mingw)(RzBinPEObj *bin) {
 	// FF 15 C8 63 41 00                          call    ds : __imp____set_app_type
 	// E8 B8 FE FF FF                             call    ___mingw_CRTStartup
 	if (b[0] == 0x55 && b[1] == 0x89 && b[3] == 0x83 && b[6] == 0xc7 && b[13] == 0xff && b[19] == 0xe8) {
-		sw = follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, 19);
+		sw = follow_offset(entry, buf, b, sizeof(b), bin->big_endian, 19);
 	}
 	// 83 EC 1C                                   sub     esp, 1Ch
 	// C7 04 24 01 00 00 00                       mov[esp + 1Ch + var_1C], 1
 	// FF 15 F8 60 40 00                          call    ds : __imp____set_app_type
 	// E8 6B FD FF FF                             call    ___mingw_CRTStartup
 	if (b[0] == 0x83 && b[3] == 0xc7 && b[10] == 0xff && b[16] == 0xe8) {
-		sw = follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, 16);
+		sw = follow_offset(entry, buf, b, sizeof(b), bin->big_endian, 16);
 	}
 	// 83 EC 0C                                            sub     esp, 0Ch
 	// C7 05 F4 0A 81 00 00 00 00 00                       mov     ds : _mingw_app_type, 0
@@ -926,7 +1006,7 @@ struct rz_bin_pe_addr_t *PE_(check_mingw)(RzBinPEObj *bin) {
 	// F2 83 C4 0C                                            add     esp, 0Ch
 	// F5 E9 86 FC FF FF                                      jmp     ___tmainCRTStartup
 	if (b[0] == 0x83 && b[3] == 0xc7 && b[13] == 0xe8 && b[18] == 0x83 && b[21] == 0xe9) {
-		sw = follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, 21);
+		sw = follow_offset(entry, buf, b, sizeof(b), bin->big_endian, 21);
 	}
 	if (sw) {
 		// case1:
@@ -936,7 +1016,7 @@ struct rz_bin_pe_addr_t *PE_(check_mingw)(RzBinPEObj *bin) {
 		// E8 A3 01 00 00                             call    sub_4013EE
 		for (n = 0; n < sizeof(b) - 12; n++) {
 			if (b[n] == 0xa1 && b[n + 5] == 0x89 && b[n + 8] == 0xe8) {
-				follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, n + 8);
+				follow_offset(entry, buf, b, sizeof(b), bin->big_endian, n + 8);
 				return entry;
 			}
 		}
@@ -945,16 +1025,16 @@ struct rz_bin_pe_addr_t *PE_(check_mingw)(RzBinPEObj *bin) {
 	return NULL;
 }
 
-struct rz_bin_pe_addr_t *PE_(check_unknow)(RzBinPEObj *bin) {
-	struct rz_bin_pe_addr_t *entry;
-	if (!bin || !bin->b) {
-		return 0LL;
-	}
+static RZ_OWN struct pe_addr_t *check_unknow(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	struct pe_addr_t *entry;
 	ut8 b[512];
 	ZERO_FILL(b);
-	entry = PE_(rz_bin_pe_get_entrypoint)(bin);
+	entry = copy_entrypoint(bin);
+	if (!entry) {
+		return NULL;
+	}
 	// option2: /x 8bff558bec83ec20
-	if (rz_buf_read_at(bin->b, entry->paddr, b, 512) < 1) {
+	if (rz_buf_read_at(buf, entry->paddr, b, 512) < 1) {
 		RZ_LOG_INFO("Cannot read entry at 0x%08" PFMT64x "\n", entry->paddr);
 		free(entry);
 		return NULL;
@@ -964,7 +1044,7 @@ struct rz_bin_pe_addr_t *PE_(check_unknow)(RzBinPEObj *bin) {
 	   write down. */
 	// this is dirty only a single byte check, can return false positives
 	if (b[367] == 0xe8) {
-		follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, 367);
+		follow_offset(entry, buf, b, sizeof(b), bin->big_endian, 367);
 		return entry;
 	}
 	size_t i;
@@ -973,7 +1053,7 @@ struct rz_bin_pe_addr_t *PE_(check_unknow)(RzBinPEObj *bin) {
 		if (!memcmp(b + i, "\xff\x15", 2)) {
 			if (b[i + 6] == 0x50) {
 				if (b[i + 7] == 0xe8) {
-					follow_offset(entry, bin->b, b, sizeof(b), bin->big_endian, i + 7);
+					follow_offset(entry, buf, b, sizeof(b), bin->big_endian, i + 7);
 					return entry;
 				}
 			}
@@ -983,13 +1063,248 @@ struct rz_bin_pe_addr_t *PE_(check_unknow)(RzBinPEObj *bin) {
 	return NULL;
 }
 
-struct rz_bin_pe_addr_t *PE_(rz_bin_pe_get_main_vaddr)(RzBinPEObj *bin) {
-	struct rz_bin_pe_addr_t *winmain = PE_(check_msvcseh)(bin);
+/**
+ * \brief Computes the entry point and finds main, from the code at the entry point
+ * \param bin The PE object, with its headers and sections
+ * \param buf The buffer
+ */
+RZ_IPI void PE_(bin_pe_init_entrypoint)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	rz_return_if_fail(bin && buf);
+	bin->entrypoint = compute_entrypoint(bin);
+	if (!bin->entrypoint) {
+		return;
+	}
+	struct pe_addr_t *winmain = check_msvcseh(bin, buf);
 	if (!winmain) {
-		winmain = PE_(check_mingw)(bin);
-		if (!winmain) {
-			winmain = PE_(check_unknow)(bin);
+		winmain = check_mingw(bin, buf);
+	}
+	if (!winmain) {
+		winmain = check_unknow(bin, buf);
+	}
+	bin->main_addr = winmain;
+}
+
+/**
+ * \brief Returns the entry point of the file
+ * \return The entry point, or NULL when the file has none
+ */
+RZ_BORROW const struct pe_addr_t *PE_(bin_pe_get_entrypoint)(RZ_NONNULL const PeObj *bin) {
+	rz_return_val_if_fail(bin, NULL);
+	return bin->entrypoint;
+}
+
+/**
+ * \brief Returns the address of main
+ * \return The address, or NULL when main was not found
+ */
+RZ_BORROW const struct pe_addr_t *PE_(bin_pe_get_main_vaddr)(RZ_NONNULL const PeObj *bin) {
+	rz_return_val_if_fail(bin, NULL);
+	return bin->main_addr;
+}
+
+// the header of the Go pclntab: a 4-byte magic, 2 null bytes, the pc quantum, the size of
+// a pointer, then words of the size of a pointer
+#define GO_PCLNTAB_PADDING_OFFSET     4 ///< 2 null bytes
+#define GO_PCLNTAB_QUANTUM_OFFSET     6
+#define GO_PCLNTAB_PTRSIZE_OFFSET     7
+#define GO_PCLNTAB_WORDS_OFFSET       8
+#define GO_PCLNTAB_HEADER_WORDS       8 ///< words of the header since Go 1.18
+#define GO_PCLNTAB_HEADER_SIZE(ptrsz) (GO_PCLNTAB_WORDS_OFFSET + GO_PCLNTAB_HEADER_WORDS * (ut32)(ptrsz))
+#define GO_PCLNTAB_MAGIC_READ_SIZE    16 ///< bytes read to check the magic and the first fields
+#define GO_PCLNTAB_ALIGNMENT          8 ///< the pclntab is aligned to 8 bytes
+#define GO_PCLNTAB_MAX_FUNCTIONS      0x100000 ///< more functions mean a false positive
+#define GO_PCLNTAB_FTAB_ENTRY_SIZE    4 ///< the function table has 2 * nfunc + 1 entries
+#define GO_PCLNTAB_SCAN_CHUNK_SIZE    0x10000
+
+/**
+ * \brief Returns whether a value is a valid pc quantum of the Go pclntab: 1, 2 or 4
+ */
+static bool is_go_pc_quantum(ut8 quantum) {
+	return quantum == 1 || quantum == 2 || quantum == 4;
+}
+
+/**
+ * \brief Returns whether a value is a valid pointer size of the Go pclntab: 4 or 8
+ */
+static bool is_go_ptr_size(ut8 ptrsize) {
+	return ptrsize == 4 || ptrsize == 8;
+}
+
+static bool is_go_pclntab(ut8 *magic) {
+#define IS_GOPCLNTAB_1_2_LE(x)  (x[0] == 0xfb && x[1] == 0xff && x[2] == 0xff && x[3] == 0xff && x[4] == 0x00 && x[5] == 0x00)
+#define IS_GOPCLNTAB_1_2_BE(x)  (x[3] == 0xfb && x[2] == 0xff && x[1] == 0xff && x[0] == 0xff && x[4] == 0x00 && x[5] == 0x00)
+#define IS_GOPCLNTAB_1_16_LE(x) (x[0] == 0xfa && x[1] == 0xff && x[2] == 0xff && x[3] == 0xff && x[4] == 0x00 && x[5] == 0x00)
+#define IS_GOPCLNTAB_1_16_BE(x) (x[3] == 0xfa && x[2] == 0xff && x[1] == 0xff && x[0] == 0xff && x[4] == 0x00 && x[5] == 0x00)
+#define IS_GOPCLNTAB_1_18_LE(x) (x[0] == 0xf0 && x[1] == 0xff && x[2] == 0xff && x[3] == 0xff && x[4] == 0x00 && x[5] == 0x00)
+#define IS_GOPCLNTAB_1_18_BE(x) (x[3] == 0xf0 && x[2] == 0xff && x[1] == 0xff && x[0] == 0xff && x[4] == 0x00 && x[5] == 0x00)
+#define IS_GOPCLNTAB_1_20_LE(x) (x[0] == 0xf1 && x[1] == 0xff && x[2] == 0xff && x[3] == 0xff && x[4] == 0x00 && x[5] == 0x00)
+#define IS_GOPCLNTAB_1_20_BE(x) (x[3] == 0xf1 && x[2] == 0xff && x[1] == 0xff && x[0] == 0xff && x[4] == 0x00 && x[5] == 0x00)
+	return IS_GOPCLNTAB_1_2_LE(magic) || IS_GOPCLNTAB_1_2_BE(magic) ||
+		IS_GOPCLNTAB_1_16_LE(magic) || IS_GOPCLNTAB_1_16_BE(magic) ||
+		IS_GOPCLNTAB_1_18_LE(magic) || IS_GOPCLNTAB_1_18_BE(magic) ||
+		IS_GOPCLNTAB_1_20_LE(magic) || IS_GOPCLNTAB_1_20_BE(magic);
+#undef IS_GOPCLNTAB_1_2_LE
+#undef IS_GOPCLNTAB_1_2_BE
+#undef IS_GOPCLNTAB_1_16_LE
+#undef IS_GOPCLNTAB_1_16_BE
+#undef IS_GOPCLNTAB_1_18_LE
+#undef IS_GOPCLNTAB_1_18_BE
+#undef IS_GOPCLNTAB_1_20_LE
+#undef IS_GOPCLNTAB_1_20_BE
+}
+
+/**
+ * \brief Validate a Go 1.18+ pcHeader whose 4-byte magic was randomized.
+ *
+ * Obfuscators such as garble (https://github.com/burrowers/garble, >= v0.9.0)
+ * randomize the pclntab magic while preserving the pcHeader layout and
+ * subtable offsets. Match the header structurally against .text vaddr.
+ */
+static bool is_obfuscated_go_pclntab_1_18(RZ_NONNULL RzBuffer *b, ut64 header_offset, RZ_NONNULL const ut8 *buf, ut32 avail, ut8 ptrsize, ut64 text_vaddr) {
+	ut32 hdr_size = GO_PCLNTAB_HEADER_SIZE(ptrsize);
+	if (avail < hdr_size || buf[GO_PCLNTAB_PADDING_OFFSET] || buf[GO_PCLNTAB_PADDING_OFFSET + 1] ||
+		!is_go_pc_quantum(buf[GO_PCLNTAB_QUANTUM_OFFSET]) || buf[GO_PCLNTAB_PTRSIZE_OFFSET] != ptrsize) {
+		return false;
+	}
+	ut64 words[GO_PCLNTAB_HEADER_WORDS];
+	ut64 offset = header_offset + GO_PCLNTAB_WORDS_OFFSET;
+	for (size_t k = 0; k < RZ_ARRAY_SIZE(words); k++) {
+		if (ptrsize == 8) {
+			if (!rz_buf_read_le64_offset(b, &offset, &words[k])) {
+				return false;
+			}
+			continue;
+		}
+		ut32 word = 0;
+		if (!rz_buf_read_le32_offset(b, &offset, &word)) {
+			return false;
+		}
+		words[k] = word;
+	}
+	ut64 nfunc = words[0];
+	ut64 text_start = words[2];
+	ut64 funcname_off = words[3];
+	ut64 cu_off = words[4];
+	ut64 filetab_off = words[5];
+	ut64 pctab_off = words[6];
+	ut64 pcln_off = words[7];
+	if (nfunc == 0 || nfunc > GO_PCLNTAB_MAX_FUNCTIONS || text_start != text_vaddr) {
+		return false;
+	}
+	if (funcname_off < hdr_size || funcname_off > cu_off || cu_off > filetab_off ||
+		filetab_off > pctab_off || pctab_off > pcln_off || pcln_off >= avail) {
+		return false;
+	}
+	ut64 ftab_size = ((nfunc * 2) + 1) * GO_PCLNTAB_FTAB_ENTRY_SIZE;
+	return ftab_size <= (ut64)avail - pcln_off;
+}
+
+/**
+ * \brief Finds the pclntab of a Go binary in its data sections
+ * \param bin The PE object
+ * \param buf The buffer
+ * \param size The size of the pclntab: the rest of its section
+ * \param vaddr The virtual address of the pclntab
+ * \return The offset of the pclntab, or 0 when not found
+ */
+static ut64 find_go_pclntab(RZ_NONNULL const PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_OUT ut32 *size, RZ_NONNULL RZ_OUT ut64 *vaddr) {
+	ut8 magic[GO_PCLNTAB_MAGIC_READ_SIZE];
+	struct pe_section_t *sections = bin->sections;
+	if (!sections) {
+		return 0;
+	}
+	ut64 ba = PE_(bin_pe_get_image_base)(bin);
+	ut64 text_vaddr = 0;
+	for (int i = 0; !sections[i].last; i++) {
+		if (!text_vaddr && RZ_STR_EQ((char *)sections[i].name, ".text")) {
+			text_vaddr = ba + sections[i].vaddr;
+		}
+		if (!strstr((char *)sections[i].name, "data")) {
+			continue;
+		}
+		ut64 offset = sections[i].paddr;
+		ut32 section_size = sections[i].size;
+		for (ut32 pos = 0; pos < section_size; pos += GO_PCLNTAB_ALIGNMENT) {
+			if ((section_size - pos) < sizeof(magic)) {
+				break;
+			}
+			ut64 magic_offset = offset + pos;
+			if (!rz_buf_read_offset(buf, &magic_offset, magic, sizeof(magic))) {
+				break;
+			}
+			if (!is_go_pc_quantum(magic[GO_PCLNTAB_QUANTUM_OFFSET]) || !is_go_ptr_size(magic[GO_PCLNTAB_PTRSIZE_OFFSET])) {
+				continue;
+			}
+			if (is_go_pclntab(magic)) {
+				if (size) {
+					*size = section_size - pos;
+				}
+				if (vaddr) {
+					*vaddr = ba + sections[i].vaddr + pos;
+				}
+				return offset + pos;
+			}
 		}
 	}
-	return winmain;
+
+	if (!text_vaddr) {
+		return 0;
+	}
+	ut8 expected_ptrsize = PE_(bin_pe_get_bits)(bin) == 64 ? 8 : 4;
+	ut32 hdr_size = GO_PCLNTAB_HEADER_SIZE(expected_ptrsize);
+	const ut32 chunk_cap = GO_PCLNTAB_SCAN_CHUNK_SIZE;
+	ut8 *chunk = malloc(chunk_cap + hdr_size);
+	if (!chunk) {
+		return 0;
+	}
+	for (int i = 0; !sections[i].last; i++) {
+		if (!strstr((char *)sections[i].name, "data") || sections[i].size < hdr_size) {
+			continue;
+		}
+		ut64 offset = sections[i].paddr;
+		ut32 section_size = sections[i].size;
+		for (ut64 base = 0; base < section_size; base += chunk_cap) {
+			ut32 rem = section_size - (ut32)base;
+			ut32 read_len = RZ_MIN(rem, chunk_cap + hdr_size);
+			// the section can end after the end of the file
+			ut64 chunk_offset = offset + base;
+			ut64 buf_size = rz_buf_size(buf);
+			ut32 avail = chunk_offset < buf_size ? (ut32)RZ_MIN((ut64)read_len, buf_size - chunk_offset) : 0;
+			if (avail < hdr_size || !rz_buf_read_offset(buf, &chunk_offset, chunk, avail)) {
+				break;
+			}
+			ut32 limit = RZ_MIN(chunk_cap, avail - hdr_size + 1);
+			for (ut32 rel = 0; rel < limit; rel += GO_PCLNTAB_ALIGNMENT) {
+				if (rel + hdr_size > avail) {
+					break;
+				}
+				ut64 pos = base + rel;
+				if (is_obfuscated_go_pclntab_1_18(buf, offset + pos, chunk + rel, section_size - (ut32)pos, expected_ptrsize, text_vaddr)) {
+					if (size) {
+						*size = section_size - (ut32)pos;
+					}
+					if (vaddr) {
+						*vaddr = ba + sections[i].vaddr + pos;
+					}
+					free(chunk);
+					return offset + pos;
+				}
+			}
+			if (avail < read_len) {
+				break;
+			}
+		}
+	}
+	free(chunk);
+	return 0;
+}
+
+/**
+ * \brief Finds the pclntab of a Go binary and stores its location in the object
+ * \param bin The PE object, with its final sections
+ * \param buf The buffer
+ */
+RZ_IPI void PE_(bin_pe_init_go_pclntab)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
+	rz_return_if_fail(bin && buf);
+	bin->go_pclntab_paddr = find_go_pclntab(bin, buf, &bin->go_pclntab_size, &bin->go_pclntab_vaddr);
 }

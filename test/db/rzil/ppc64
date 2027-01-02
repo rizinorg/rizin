@@ -551,7 +551,15 @@ aezse 5~var_write
 aezs
 aezse 2~var_write
 EOF
-EXPECT=
+EXPECT=<<EOF
+var_write(name: cr5, old: 0x1, new: 0x0)
+var_write(name: cr5, old: 0x0, new: 0x1)
+var_write(name: cr5, old: 0x1, new: 0x1)
+var_write(name: cr5, old: 0x1, new: 0x0)
+var_write(name: cr2, old: 0x8, new: 0x0)
+var_write(name: cr7, old: 0x0, new: 0x8)
+var_write(name: cr7, old: 0x8, new: 0x8)
+EOF
 RUN
 
 NAME=ppc div and mul instructions
@@ -827,5 +835,138 @@ ERROR: I128/U128 not supported
 ERROR: I128/U128 not supported
 ERROR: I128/U128 not supported
 ERROR: I128/U128 not supported
+EOF
+RUN
+
+NAME=Moves to the special registers and store multiple words
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=ppc
+e asm.bits=64
+e cfg.bigendian=true
+wx 7c6001247c8101247ccc42a67c62e3a67ce2e2a6bfe50000 @ 0
+pi 6 @ 0
+aezi
+aezv r3 0xaaaabbbb0000c003
+aezv r4 2
+aezv r5 0x60
+aezv r31 0xffffffff12345678
+aezv msr 0x9000000000001001
+aezv tbu 1
+aezv tbl 2
+aezv ppr 5
+aezs
+aezv msr
+aezs 5
+aezv msr
+aezv r6
+aezv ppr
+aezv r7
+p8 4 @ 0x60
+EOF
+EXPECT=<<EOF
+mtmsr r3
+mtmsr r4, 1
+mfspr r6, 0x10c
+mtspr 0x382, r3
+mfspr r7, 0x382
+stmw r31, 0(r5)
+r3 = 0xaaaabbbb0000c003
+r4 = 0x2
+r5 = 0x60
+r31 = 0xffffffff12345678
+msr = 0x9000000000001001
+tbu = 0x1
+tbl = 0x2
+ppr = 0x5
+ msr: 0x900000000000d033
+ msr: 0x9000000000005033
+ r6: 0x0000000100000002
+ ppr: 0x0000c00300000005
+ r7: 0x000000000000c003
+12345678
+EOF
+RUN
+
+NAME=Load and store string word immediate
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=ppc
+echo -- 64 bits, big endian
+e asm.bits=64
+e cfg.bigendian=true
+w0 256 @ 0
+wx 7fc454aa7fc555aa7ca404aa7ce01caa @ 0
+wx 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20 @ 0x40
+pi 4 @ 0
+aezi
+aezv r4 0x40
+aezv r5 0x80
+aezs
+aezv r30
+aezv r31
+aezv r0
+aezv r30 0xffffffff01020304
+aezs
+p8 12 @ 0x80
+aezs
+aezv r5
+aezv r12
+aezs
+aezv r7
+echo -- 64 bits, little endian
+e asm.bits=64
+e cfg.bigendian=false
+w0 256 @ 0
+wx aa54c47faa55c57faa04a47caa1ce07c @ 0
+wx 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20 @ 0x40
+pi 4 @ 0
+aezi
+aezv r4 0x40
+aezv r5 0x80
+aezs
+aezv r30
+aezv r31
+aezv r0
+aezv r30 0xffffffff01020304
+aezs
+p8 12 @ 0x80
+aezs
+aezv r5
+aezv r12
+aezs
+aezv r7
+EOF
+EXPECT=<<EOF
+-- 64 bits, big endian
+lswi r30, r4, 0xa
+stswi r30, r5, 0xa
+lswi r5, r4, 0
+lswi r7, r0, 3
+r4 = 0x40
+r5 = 0x80
+ r30: 0x0000000001020304
+ r31: 0x0000000005060708
+ r0: 0x00000000090a0000
+r30 = 0xffffffff01020304
+0102030405060708090a0000
+ r5: 0x0000000001020304
+ r12: 0x000000001d1e1f20
+ r7: 0x000000007fc45400
+-- 64 bits, little endian
+lswi r30, r4, 0xa
+stswi r30, r5, 0xa
+lswi r5, r4, 0
+lswi r7, r0, 3
+r4 = 0x40
+r5 = 0x80
+ r30: 0x0000000001020304
+ r31: 0x0000000005060708
+ r0: 0x00000000090a0000
+r30 = 0xffffffff01020304
+0102030405060708090a0000
+ r5: 0x0000000001020304
+ r12: 0x000000001d1e1f20
+ r7: 0x00000000aa54c400
 EOF
 RUN

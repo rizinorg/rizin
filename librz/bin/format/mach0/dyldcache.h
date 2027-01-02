@@ -208,10 +208,10 @@ typedef struct rz_dyld_loc_sym_t {
 
 typedef struct rz_bin_dyld_image_t {
 	char *file;
-	ut64 header_at;
-	ut64 hdr_offset;
-	ut64 symbols_off;
-	ut64 va;
+	ut64 header_at; ///< physical address of the Mach-O header of the image in the cache
+	ut64 hdr_offset; ///< physical address of the header of the (sub)cache containing the image
+	ut64 symbols_off; ///< offset from the (sub)cache of the image to the one holding the symbols
+	ut64 va; ///< virtual address of the Mach-O header of the image
 	ut32 nlist_start_index;
 	ut32 nlist_count;
 } RzDyldBinImage;
@@ -219,12 +219,13 @@ typedef struct rz_bin_dyld_image_t {
 typedef struct rz_dyldcache_t {
 	ut8 magic[8];
 
-	RzDyldCacheHeader *hdr;
-	ut64 *hdr_offset;
-	ut64 symbols_off_base;
-	ut32 *maps_index;
+	RzDyldCacheHeader *hdr; ///< headers of the cache and of its sub-caches, with the offsets made physical addresses
+	ut64 *hdr_offset; ///< physical address of each header
+	ut64 symbols_off_base; ///< physical address of the (sub)cache holding the symbols
+	ut32 *maps_index; ///< index into maps of the first map of each header
+	ut32 *maps_count; ///< number of maps loaded for each header
 	ut32 n_hdr;
-	cache_map_t *maps;
+	cache_map_t *maps; ///< mappings of all the headers, fileOffset is the physical address of the map
 	ut32 n_maps;
 
 	RzList /*<RzDyldBinImage *>*/ *bins;

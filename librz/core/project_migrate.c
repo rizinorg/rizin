@@ -328,6 +328,26 @@ typedef struct {
 	RzSerializeResultInfo *res;
 } V10V11FunctionsCtx;
 
+static void v10_v11_migrate_accesses(const RzJson *accs, PJ *pj) {
+	pj_ka(pj, accs->key);
+	for (const RzJson *acc = accs->children.first; acc; acc = acc->next) {
+		if (acc->type != RZ_JSON_OBJECT) {
+			rz_json_to_pj(acc, pj, false);
+			continue;
+		}
+		pj_o(pj);
+		for (const RzJson *member = acc->children.first; member; member = member->next) {
+			if (member->type == RZ_JSON_INTEGER && !strcmp(member->key, "sp")) {
+				pj_kN(pj, member->key, member->num.s_value);
+			} else {
+				rz_json_to_pj(member, pj, true);
+			}
+		}
+		pj_end(pj);
+	}
+	pj_end(pj);
+}
+
 bool v10_v11_migrate_variable(const RzJson *var, st64 maxstack, PJ *pj, RzSerializeResultInfo *res) {
 	if (var->type != RZ_JSON_OBJECT) {
 		goto invalid;
@@ -361,8 +381,10 @@ bool v10_v11_migrate_variable(const RzJson *var, st64 maxstack, PJ *pj, RzSerial
 			// removed keys
 			continue;
 		}
-		// The accesses' "sp" key will be converted to sgned in the call below
-		// as a somewhat unexpected side effect. But this is exactly what we want.
+		if (var_member->type == RZ_JSON_ARRAY && !strcmp(var_member->key, "accs")) {
+			v10_v11_migrate_accesses(var_member, pj);
+			continue;
+		}
 		rz_json_to_pj(var_member, pj, true);
 	}
 	if (!is_reg) {
@@ -838,6 +860,17 @@ RZ_API bool rz_project_migrate_v27_v28(RzProject *prj, RzSerializeResultInfo *re
 	return true;
 }
 
+// --
+// Migration 28 -> 29
+//
+// Changes from <commit not yet known>:
+//      Added "laddr" to "/core/file".
+
+RZ_API bool rz_project_migrate_v28_v29(RzProject *prj, RzSerializeResultInfo *res) {
+	// there is nothing to be done since the change was only additive
+	return true;
+}
+
 static bool (*const migrations[])(RzProject *prj, RzSerializeResultInfo *res) = {
 	rz_project_migrate_v1_v2,
 	rz_project_migrate_v2_v3,
@@ -866,6 +899,7 @@ static bool (*const migrations[])(RzProject *prj, RzSerializeResultInfo *res) = 
 	rz_project_migrate_v25_v26,
 	rz_project_migrate_v26_v27,
 	rz_project_migrate_v27_v28,
+	rz_project_migrate_v28_v29,
 };
 
 /// Migrate the given project to the current version in-place

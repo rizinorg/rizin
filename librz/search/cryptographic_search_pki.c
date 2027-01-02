@@ -8,6 +8,9 @@
  **/
 
 #define PKI_SEARCH_MIN_LENGTH 16
+#define PKI_ECC_MAX_LENGTH    0x800
+#define PKI_RSA_MAX_LENGTH    0x4000
+#define PKI_PKCS8_MAX_LENGTH  0x4000
 
 /// RFC 3447 for RSA ASN1-bytes representing version field
 static ut8 rsa_version[4] = { 0x02, 0x01, 0x00, 0x02 };

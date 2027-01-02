@@ -4,132 +4,170 @@
 
 #include <rz_search.h>
 #include <rz_util.h>
-#include <rz_util/rz_print.h>
 
-#define CTXMINB    5
 #define BSIZE      (1024 * 1024)
 #define MAX_PATLEN 1024
 
-typedef struct _fnditem {
-	unsigned char str[MAX_PATLEN];
-	void *next;
-} fnditem;
+/**
+ * \brief Frees a pattern found by rz_search_pattern_find().
+ *
+ * \param pattern The pattern, it can be NULL.
+ */
+RZ_API void rz_search_pattern_free(RZ_NULLABLE RzSearchPattern *pattern) {
+	if (!pattern) {
+		return;
+	}
+	free(pattern->bytes);
+	rz_vector_free(pattern->addresses);
+	free(pattern);
+}
 
-static fnditem *init_fi(void) {
-	fnditem *n;
-	n = (fnditem *)malloc(sizeof(fnditem));
-	if (!n) {
+static RzSearchPattern *pattern_new(RZ_NONNULL const ut8 *bytes, size_t size, ut64 first) {
+	RzSearchPattern *pattern = RZ_NEW0(RzSearchPattern);
+	if (!pattern) {
 		return NULL;
 	}
-	n->next = NULL;
-	return n;
-}
-
-static void fini_fi(fnditem *fi) {
-	fnditem *fu;
-	fu = fi;
-	while (fi->next) {
-		fu = fi;
-		fi = fi->next;
-		free(fu);
-		fu = NULL;
+	pattern->bytes = rz_mem_dup(bytes, size);
+	pattern->size = size;
+	pattern->addresses = rz_vector_new(sizeof(ut64), NULL, NULL);
+	if (!pattern->bytes || !pattern->addresses || !rz_vector_push(pattern->addresses, &first)) {
+		rz_search_pattern_free(pattern);
+		return NULL;
 	}
-	free(fu);
+	return pattern;
 }
 
-static void add_fi(fnditem *n, unsigned char *blk, int patlen) {
-	fnditem *p;
-	for (p = n; p->next != NULL; p = p->next) {
-		;
-	}
-	p->next = (fnditem *)malloc(sizeof(fnditem));
-	p = p->next;
-	memcpy(p->str, blk, patlen);
-	p->next = NULL;
-}
-
-static int is_fi_present(fnditem *n, unsigned char *blk, int patlen) {
-	fnditem *p;
-	for (p = n; p->next != NULL; p = p->next) {
-		if (!memcmp(blk, p->str, patlen)) {
+static bool is_found(RZ_NONNULL RzPVector /*<RzSearchPattern *>*/ *patterns, RZ_NONNULL const ut8 *bytes, size_t size) {
+	void **it;
+	rz_pvector_foreach (patterns, it) {
+		RzSearchPattern *pattern = *it;
+		if (!memcmp(pattern->bytes, bytes, size)) {
 			return true;
 		}
 	}
 	return false;
 }
 
-RZ_API bool rz_search_pattern(RzSearch *s, ut64 from, ut64 to) {
-	ut8 block[BSIZE + MAX_PATLEN], sblk[BSIZE + MAX_PATLEN + 1];
-	ut64 addr, bact, bytes, intaddr, rb, bproc = 0;
-	int nr, i, moar = 0, pcnt, cnt = 0, k = 0;
-	int patlen = s->pattern_size;
-	fnditem *root;
-
-	eprintf("Searching patterns between 0x%08" PFMT64x " and 0x%08" PFMT64x "\n", from, to);
+/**
+ * \brief Finds the byte patterns that are repeated in a range.
+ *
+ * Every pattern of `s->pattern_size` bytes that occurs more than once is
+ * returned once, with all the addresses where it occurs, in the order of
+ * its first address. The search can be canceled with the interrupt of the
+ * bound io, which returns the patterns found until then.
+ *
+ * \param s The search, with the io bound and the pattern size set
+ * \param from The start of the range
+ * \param to The end of the range (excluded)
+ * \return The patterns, or NULL when the pattern size or the memory are not valid.
+ */
+RZ_API RZ_OWN RzPVector /*<RzSearchPattern *>*/ *rz_search_pattern_find(RZ_NONNULL RzSearch *s, ut64 from, ut64 to) {
+	rz_return_val_if_fail(s && s->iob.read_at, NULL);
+	size_t patlen = s->pattern_size;
 	if (patlen < 1 || patlen > MAX_PATLEN) {
-		eprintf("Invalid pattern length (must be > 1 and < %d)\n", MAX_PATLEN);
-		return false;
+		RZ_LOG_ERROR("search: Invalid pattern length (must be > 0 and <= %d)\n", MAX_PATLEN);
+		return NULL;
 	}
-	bact = from;
-	bytes = to;
-	// bytes += bact;
-	root = init_fi();
-	pcnt = -1;
+	if (from >= to || to - from < patlen) {
+		return rz_pvector_new((RzPVectorFree)rz_search_pattern_free);
+	}
+	ut8 *block = malloc(BSIZE + MAX_PATLEN);
+	RzPVector *patterns = rz_pvector_new((RzPVectorFree)rz_search_pattern_free);
+	if (!block || !patterns) {
+		goto fail;
+	}
+	RzInterrupt *intr = s->iob.io ? s->iob.io->intr : NULL;
+	ut8 bytes[MAX_PATLEN];
 
-	// bact = from
-	// bytes = to
-	// bproc = from2
-	while (bact < bytes) {
-		addr = bact;
-		if (rz_print_is_interrupted()) {
+	for (ut64 bact = from; bact < to && to - bact >= patlen;) {
+		if (rz_interrupt_is_breaked(intr)) {
 			break;
 		}
-
-		bproc = bact + patlen;
-		//		read ( fd, sblk, patlen );
-		// XXX bytepattern should be used with a read callback
-		nr = ((bytes - bproc) < BSIZE) ? (bytes - bproc) : BSIZE;
-		// XXX	rizin_read_at(bact, sblk, patlen);
-		s->iob.read_at(s->iob.io, addr, sblk, nr);
-		sblk[patlen] = 0; // XXX
-
-		intaddr = bact;
-		cnt = 0;
-		while (bproc < bytes) {
-			// TODO: handle ^C here
-			nr = ((bytes - bproc) < BSIZE) ? (bytes - bproc) : BSIZE;
-			nr += (patlen - (nr % patlen)); // tamany de bloc llegit multiple superior de tamany busqueda
-			rb = s->iob.read_at(s->iob.io, bproc, block, nr);
-			if (rb < 1) {
+		if (!s->iob.read_at(s->iob.io, bact, bytes, patlen)) {
+			break;
+		}
+		if (is_found(patterns, bytes, patlen)) {
+			bact++;
+			continue;
+		}
+		RzSearchPattern *found = NULL;
+		ut64 bproc = bact + patlen;
+		while (bproc < to && to - bproc >= patlen) {
+			// the blocks overlap by patlen - 1 bytes to find the patterns across them
+			ut64 left = to - bproc;
+			size_t step = left < BSIZE ? left : BSIZE;
+			size_t len = left < step + patlen - 1 ? left : step + patlen - 1;
+			if (!s->iob.read_at(s->iob.io, bproc, block, len)) {
 				break;
 			}
-			nr = rb;
-			addr += nr;
-			moar = 0;
-			for (i = 0; i < nr; i++) {
-				if (!memcmp(&block[i], sblk, patlen) && !is_fi_present(root, sblk, patlen)) {
-					if (cnt == 0) {
-						add_fi(root, sblk, patlen);
-						pcnt++;
-						eprintf("\nbytes: %d: ", pcnt);
-						for (k = 0; k < patlen; k++) {
-							eprintf("%02x", sblk[k]);
-						}
-						eprintf("\nfound: %d: 0x%08" PFMT64x " ", pcnt, intaddr);
+			for (size_t i = 0; i + patlen <= len && i < step; i++) {
+				if (memcmp(&block[i], bytes, patlen)) {
+					continue;
+				}
+				if (!found) {
+					found = pattern_new(bytes, patlen, bact);
+					if (!found || !rz_pvector_push(patterns, found)) {
+						rz_search_pattern_free(found);
+						goto fail;
 					}
-					moar++;
-					cnt++;
-					eprintf("0x%08" PFMT64x " ", bproc + i);
+				}
+				ut64 addr = bproc + i;
+				if (!rz_vector_push(found->addresses, &addr)) {
+					goto fail;
 				}
 			}
-			if (moar > 0) {
-				eprintf("\ncount: %d: %d\n", pcnt, moar + 1);
-			}
-			bproc += rb;
+			bproc += step;
 		}
-		bact += (moar > 0) ? patlen : 1;
+		bact += found ? patlen : 1;
+	}
+	free(block);
+	return patterns;
+fail:
+	free(block);
+	rz_pvector_free(patterns);
+	return NULL;
+}
+
+/**
+ * \brief Reports the byte patterns that are repeated in a range.
+ *
+ * For every pattern of `s->pattern_size` bytes that occurs more than once the
+ * bytes, the addresses and the number of times found are printed on stderr.
+ * The search can be canceled with the interrupt of the bound io.
+ *
+ * \param s The search, with the io bound and the pattern size set
+ * \param from The start of the range
+ * \param to The end of the range (excluded)
+ * \return False when the pattern size or the memory are not valid, true otherwise.
+ */
+RZ_API bool rz_search_pattern(RZ_NONNULL RzSearch *s, ut64 from, ut64 to) {
+	rz_return_val_if_fail(s, false);
+	eprintf("Searching patterns between 0x%08" PFMT64x " and 0x%08" PFMT64x "\n", from, to);
+	if (s->pattern_size < 1 || s->pattern_size > MAX_PATLEN) {
+		eprintf("Invalid pattern length (must be > 0 and <= %d)\n", MAX_PATLEN);
+		return false;
+	}
+	RzPVector *patterns = rz_search_pattern_find(s, from, to);
+	if (!patterns) {
+		return false;
+	}
+	size_t pcnt = 0;
+	void **it;
+	rz_pvector_foreach (patterns, it) {
+		RzSearchPattern *pattern = *it;
+		eprintf("\nbytes: %" PFMTSZu ": ", pcnt);
+		for (size_t k = 0; k < pattern->size; k++) {
+			eprintf("%02x", pattern->bytes[k]);
+		}
+		eprintf("\nfound: %" PFMTSZu ": ", pcnt);
+		ut64 *addr;
+		rz_vector_foreach (pattern->addresses, addr) {
+			eprintf("0x%08" PFMT64x " ", *addr);
+		}
+		eprintf("\ncount: %" PFMTSZu ": %" PFMTSZu "\n", pcnt, rz_vector_len(pattern->addresses));
+		pcnt++;
 	}
 	eprintf("\n");
-	fini_fi(root);
+	rz_pvector_free(patterns);
 	return true;
 }

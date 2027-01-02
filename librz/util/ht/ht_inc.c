@@ -29,8 +29,8 @@
 // Helper macros for H1/H2 hash components
 #define H1(HASH)                     ((HASH) >> 7)
 #define H2_HASH_FRAGMENT(HASH)       ((HASH) & 0x7F)
-#define H2_STATUS_DELETED            0b11111110
-#define H2_STATUS_EMPTY              0b11111111
+#define H2_STATUS_DELETED            0xfe
+#define H2_STATUS_EMPTY              0xff
 #define H2_IS_EMPTY_OR_DELETED(CTRL) ((CTRL) >> 7)
 #define H2_IS_EMPTY(CTRL)            ((CTRL) == H2_STATUS_EMPTY)
 #define H2_IS_DELETED(CTRL)          ((CTRL) == H2_STATUS_DELETED)
@@ -44,7 +44,7 @@
 #define GROUP_WIDTH 16
 typedef ut16 group_mask_t;
 typedef __m128i group_t;
-#elif RZ_SYS_BITS == RZ_SYS_BITS_64
+#elif RZ_SYS_BITS & RZ_SYS_BITS_64
 #define LOOKUP_METHOD_BITWISE_64
 typedef ut64 group_t;
 typedef ut64 group_mask_t;

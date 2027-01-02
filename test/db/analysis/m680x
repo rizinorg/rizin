@@ -41,7 +41,7 @@ pi 16
 echo ---
 echo hcs12x
 e asm.cpu=hcs12x
-wx 1892DD18B612341839183512184218A718C0111118C21111188A1111
+wx 1892DD18B6123418391835120F184218A718C0111118C21111188A1111
 pi 9
 EOF
 EXPECT=<<EOF
@@ -67,11 +67,11 @@ hcs12x
 sbex $dd
 gldaa $1234
 pshcw
-btas $12
+btas $12, #15
 incx
 sys
 suby #4369
-sbey $1111
-orx #17
+sbey #4369
+orx #4369
 EOF
 RUN

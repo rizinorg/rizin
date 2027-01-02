@@ -21,17 +21,12 @@ static ut64 get_cf_offset(RzAnalysis *analysis, const ut8 *data, int len) {
 	if (!read_u32_leb128(&data[1], &data[len - 1], &fcn_id)) {
 		return UT64_MAX;
 	}
-	analysis->coreb.consPush(analysis->coreb.core);
+	if (!analysis->binb.bin || !analysis->binb.get_offset) {
+		return UT64_MAX;
+	}
 	// 0xfff.. are bad addresses for wasm
 	// cgvwzq: 0xfff... can be external imported JS funcs
-	char *s = analysis->coreb.cmdstrf(analysis->coreb.core, "is~FUNC[2:%u]", fcn_id);
-	analysis->coreb.consPop(analysis->coreb.core);
-	if (s) {
-		ut64 n = rz_num_get(NULL, s);
-		free(s);
-		return n;
-	}
-	return UT64_MAX;
+	return analysis->binb.get_offset(analysis->binb.bin, 'f', fcn_id);
 }
 
 static bool advance_till_scope_end(RzAnalysis *analysis, RzAnalysisOp *op, ut64 address, ut32 expected_type, ut32 depth, bool use_else) {
@@ -443,12 +438,21 @@ static int archinfo(RzAnalysis *a, RzAnalysisInfoType query) {
 	}
 }
 
+/**
+ * \brief Gives the register profile of WebAssembly
+ * \param analysis The analysis
+ * \return The profile
+ *
+ * WebAssembly has no registers: the arguments and the results of a function are on
+ * the value stack, so the argument and return aliases name its pointer.
+ */
 static char *get_reg_profile(RzAnalysis *analysis) {
 	return rz_str_dup(
 		"=PC	pc\n"
 		"=BP	bp\n"
 		"=SP	sp\n"
-		"=A0	r0\n"
+		"=A0	sp\n"
+		"=R0	sp\n"
 		"gpr	sp	.32	0	0\n" // stack pointer
 		"gpr	pc	.32	4	0\n" // program counter
 		"gpr	bp	.32	8	0\n" // base pointer // unused

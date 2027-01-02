@@ -165,7 +165,7 @@ NAME=PE: corkami signature.exe - iI
 FILE=bins/pe/signature.exe
 CMDS=iI~signed; q!
 EXPECT=<<EOF
-signed   true
+signed         true
 EOF
 RUN
 

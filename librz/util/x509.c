@@ -498,7 +498,9 @@ RZ_IPI void rz_x509_algorithmidentifier_to_structure(RZ_NONNULL RzStructuredData
 	if (object) {
 		RzStructuredData *params = rz_asn1_to_structure(object, true);
 		rz_asn1_object_free(object);
-		rz_structured_data_map_add(parent, "parameters", params);
+		if (params) {
+			rz_structured_data_map_add(parent, "parameters", params);
+		}
 		return;
 	}
 
@@ -509,8 +511,10 @@ RZ_IPI void rz_x509_algorithmidentifier_to_structure(RZ_NONNULL RzStructuredData
 		params = rz_asn1_stringify_bytes(ai->parameters->binary, ai->parameters->length);
 	}
 
-	rz_structured_data_map_add_string(parent, "parameters", params->string);
-	rz_asn1_string_free(params);
+	if (params) {
+		rz_structured_data_map_add_string(parent, "parameters", params->string);
+		rz_asn1_string_free(params);
+	}
 }
 
 /**
@@ -646,7 +650,9 @@ static void x509_extensions_to_structure(RzStructuredData *parent, RzX509Extensi
 			if (obj) {
 				RzStructuredData *sd = rz_asn1_to_structure(obj, true);
 				rz_asn1_object_free(obj);
-				rz_structured_data_map_add(extension, "extnValue", sd);
+				if (sd) {
+					rz_structured_data_map_add(extension, "extnValue", sd);
+				}
 				continue;
 			}
 		}

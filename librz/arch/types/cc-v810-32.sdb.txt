@@ -1,0 +1,10 @@
+default.cc=v810
+
+v810=cc
+cc.v810.arg0=r6
+cc.v810.arg1=r7
+cc.v810.arg2=r8
+cc.v810.arg3=r9
+cc.v810.argn=stack
+cc.v810.maxargs=4
+cc.v810.ret=r10

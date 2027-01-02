@@ -226,9 +226,18 @@ RZ_IPI RZ_OWN char *sh_op_param_to_str(SHParam param, SHScaling scaling, ut64 pc
 		rz_strbuf_appendf(buf, "@(0x%03x,pc)", param.param[0] * sh_scaling_size[scaling]);
 		break;
 	case SH_PC_RELATIVE8:
-	case SH_PC_RELATIVE12:
+		// displacement sign-extended from 8 bits
 		rz_strbuf_appendf(buf, "0x%08x", (ut32)pc + 4 + (st32)((st8)param.param[0]) * 2);
 		break;
+	case SH_PC_RELATIVE12: {
+		// displacement sign-extended from 12 bits
+		st32 disp = param.param[0] & 0xfff;
+		if (disp & 0x800) {
+			disp -= 0x1000;
+		}
+		rz_strbuf_appendf(buf, "0x%08x", (ut32)pc + 4 + disp * 2);
+		break;
+	}
 	case SH_PC_RELATIVE_REG:
 		rz_strbuf_appendf(buf, "%s", sh_registers[param.param[0]]);
 		break;

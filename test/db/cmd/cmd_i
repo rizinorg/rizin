@@ -3473,6 +3473,35 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=Mach-O __cfstring rendered as struct data, not raw string
+FILE=bins/mach0/hello-objc-osx
+CMDS=<<EOF
+pd 4 @ 0x100001078
+EOF
+EXPECT=<<EOF
+            ;-- str.cstr.Hello_Wor:
+            ;-- __CFConstantStringClassReference:
+            0x100001078      .qword 0x0000000000000000                 ; RELOC 64 __CFConstantStringClassReference ; cstr.Hello World
+            0x100001080      .qword 0x00000000000007c8
+            0x100001088      .qword 0x0000000100000d73 ; str.Hello_World
+            0x100001090      .qword 0x000000000000000c
+EOF
+RUN
+
+NAME=Mach-O 32-bit __cfstring rendered as dword struct data
+FILE=bins/mach0/FileDP
+CMDS=<<EOF
+pd 4 @ 0x30a4
+EOF
+EXPECT=<<EOF
+            ;-- str.cstr.file_name_is:_____protection_class:
+            0x000030a4      .dword 0x00000000                          ; cstr.file name is:%@ - protection class:%@
+            0x000030a8      .dword 0x000007c8
+            0x000030ac      .dword 0x00002eea ; str.file_name_is:_____protection_class:
+            0x000030b0      .dword 0x00000025
+EOF
+RUN
+
 NAME=i (file x86_64)
 FILE=bins/elf/analysis/hello-linux-x86_64
 CMDS=<<EOF
@@ -3834,8 +3863,10 @@ fd      3
 size    0x1a36
 humansz 6.6K
 mode    r-x
+format  any
 iorw    false
 block   0x100
+type    ELF 64-bit LSB executable, x86-64, version 1
 EOF
 RUN
 
@@ -3893,12 +3924,12 @@ EXPECT=<<EOF
 EOF
 RUN
 
-NAME=iz ibm037 on zos binary
+NAME=izz ibm037 on zos binary
 FILE=bins/zos/linklib.xmt
 CMDS=<<EOF
-iz~SRSGENER
-iz~SRSPRHEX
-iz~SRSTASK
+izz~SRSGENER
+izz~SRSPRHEX
+izz~SRSTASK
 EOF
 EXPECT=<<EOF
 0x000002f6 0x000002f6   8    9         ibm037  SRSGENER
@@ -4687,7 +4718,7 @@ CMDS=iS.:paddr/cols/vaddr/perm/name
 EXPECT=<<EOF
      paddr       vaddr perm name            
 --------------------------------------------
-0x00000ef8 0x100000ef8 -r-x 0.__TEXT.__text
+0x00001ef8 0x100000ef8 -r-x 0.__TEXT.__text
 EOF
 RUN
 
@@ -4835,7 +4866,7 @@ NAME=izz
 FILE=bins/mach0/fatmach0-3true
 CMDS=izz~http~codesigning
 EXPECT=<<EOF
-0x00003f3c 0x100002f3c  47   47                         ascii  ,http://www.apple.com/appleca/codesigning.crl0\r
+0x00003f3c 0x100002f3c  47   47         ascii  ,http://www.apple.com/appleca/codesigning.crl0\r
 EOF
 RUN
 
@@ -5321,7 +5352,7 @@ CMDS=<<EOF
 wD 6140
 px
 e search.str.max_length=8000
-iz
+izz
 EOF
 EXPECT=<<EOF
 - offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
@@ -5383,5 +5414,36 @@ izxj
 EOF
 EXPECT=<<EOF
 [{"vaddr":1396,"paddr":1396,"size":13,"length":12,"section":".rodata","type":"ascii","flag":"str.Hello_world","xref-from":"0x00000512","string":"Hello world!"},{"vaddr":1172,"paddr":1172,"size":10,"length":10,"section":".text","type":"ascii","flag":"register_tm_clones","xref-from":"entry.init0","string":"\bH\tKxD\tJ{D"}]
+EOF
+RUN
+
+NAME=iC of a format without code signature
+FILE=bins/elf/crackme0x00b
+CMDS=<<EOF
+iC
+_s
+iCj
+_s
+EOF
+EXPECT=<<EOF
+OK
+{"signature":null}
+OK
+EOF
+RUN
+
+NAME=ixj without source line info prints empty JSON arrays
+FILE=malloc://16
+CMDS=<<EOF
+ixj
+ix.j
+ixfj
+ix
+EOF
+EXPECT=<<EOF
+[]
+[]
+[]
+No source info available.
 EOF
 RUN

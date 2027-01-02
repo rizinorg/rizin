@@ -205,6 +205,11 @@ extern "C" {
 	#endif
 #endif
 
+#define RZ_SYS_BITS_8  1
+#define RZ_SYS_BITS_16 2
+#define RZ_SYS_BITS_32 4
+#define RZ_SYS_BITS_64 8
+
 #define RZ_SYS_ENDIAN_NONE   0
 #define RZ_SYS_ENDIAN_LITTLE 1
 #define RZ_SYS_ENDIAN_BIG    2
@@ -294,6 +299,10 @@ extern "C" {
 #elif __alpha__
 	#define RZ_SYS_ARCH "alpha"
 	#define RZ_SYS_BITS RZ_SYS_BITS_64
+	#define RZ_SYS_ENDIAN RZ_SYS_ENDIAN_LITTLE
+#elif defined(__loongarch__) && __loongarch_grlen == 64
+	#define RZ_SYS_ARCH   "loongarch"
+	#define RZ_SYS_BITS   RZ_SYS_BITS_64
 	#define RZ_SYS_ENDIAN RZ_SYS_ENDIAN_LITTLE
 #else
 	#ifdef _MSC_VER
@@ -574,7 +583,7 @@ typedef enum {
 	RZ_SYS_ARCH_JAVA,
 	RZ_SYS_ARCH_MIPS,
 	RZ_SYS_ARCH_SPARC,
-	RZ_SYS_ARCH_XAP,
+	RZ_SYS_ARCH_XAP2,
 	RZ_SYS_ARCH_MSIL,
 	RZ_SYS_ARCH_OBJD,
 	RZ_SYS_ARCH_BF,

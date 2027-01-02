@@ -56,17 +56,24 @@ int rz_luac_disasm(const RzAsm *a, RzAsmOp *opstruct, const ut8 *buf, int len) {
 	return r;
 }
 
-int rz_luac_asm(const RzAsm *a, RzAsmOp *opstruct, const char *str) {
-	if (rz_str_startswith(a->cpu, "luajit")) {
-		return 0;
+/**
+ * \brief Assembles one instruction for the selected lua version.
+ *
+ * \param a     The RzAsm in use
+ * \param opstruct The output op (op->buf and op->size are set on success)
+ * \param str   The instruction
+ * \param error Set to the failure reason, when not NULL
+ * \return The assemble status.
+ */
+static RzAsmAssembleStatus luac_assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmOp *opstruct, RZ_NONNULL const char *str, RZ_NULLABLE RZ_OUT char **error) {
+	if (!a->cpu) {
+		return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_UNSUPPORTED, "lua: no version info, specify it with `asm.cpu` option");
+	} else if (rz_str_startswith(a->cpu, "luajit")) {
+		return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_UNSUPPORTED, "lua: luajit is not supported");
 	}
 	int str_len = strlen(str);
-
-	rz_return_val_if_fail(str && str_len > 0, false);
-
-	if (!a->cpu) {
-		RZ_LOG_ERROR("assembler: lua: no version info, specify it with `asm.cpu` option\n");
-		return -1;
+	if (str_len < 1) {
+		return RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION;
 	}
 
 	/* Find the opcode */
@@ -98,15 +105,16 @@ int rz_luac_asm(const RzAsm *a, RzAsmOp *opstruct, const char *str) {
 	} else if (RZ_STR_EQ(a->cpu, "5.5")) {
 		instruction = lua55_assembly(arg_start, opcode_len, opcode_start);
 	} else {
-		RZ_LOG_ERROR("assembler: lua: version %s is not supported\n", a->cpu);
-		return -1;
+		return rz_asm_assemble_error(error, RZ_ASM_ASSEMBLE_UNSUPPORTED, "lua: version %s is not supported", a->cpu);
 	}
 	if (instruction == LUA_INVALID_INSTRUCTION) {
-		return -1;
+		return RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION;
 	}
-	rz_write_le32(&instruction, instruction);
-	rz_strbuf_setbin(&opstruct->buf, (const ut8 *)&instruction, 4);
-	return 4;
+	ut8 bytes[4];
+	rz_write_le32(bytes, instruction);
+	rz_strbuf_setbin(&opstruct->buf, bytes, sizeof(bytes));
+	opstruct->size = sizeof(bytes);
+	return RZ_ASM_ASSEMBLE_OK;
 }
 
 static char **luac_cpu_descriptions() {
@@ -132,7 +140,7 @@ RzAsmPlugin rz_asm_plugin_luac = {
 	.endian = RZ_SYS_ENDIAN_BI,
 	.desc = "Lua bytecode (LUAC) disassembler",
 	.disassemble = &rz_luac_disasm,
-	.assemble = &rz_luac_asm,
+	.assemble = &luac_assemble,
 	.cpus =
 		"5.0,"
 		"5.1,"

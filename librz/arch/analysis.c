@@ -1034,6 +1034,8 @@ RZ_API int rz_analysis_archinfo(RzAnalysis *analysis, RzAnalysisInfoType query) 
 			return 1;
 		case RZ_ANALYSIS_ARCHINFO_CAN_USE_POINTERS:
 			return true;
+		case RZ_ANALYSIS_ARCHINFO_BYTE_BITS:
+			return 8;
 		default:
 			return -1;
 		}
@@ -1051,6 +1053,9 @@ RZ_API int rz_analysis_archinfo(RzAnalysis *analysis, RzAnalysisInfoType query) 
 	case RZ_ANALYSIS_ARCHINFO_CAN_USE_POINTERS:
 		// When negative (i.e. error) we assume the architecture does use them.
 		return value < 0 ? true : value;
+	case RZ_ANALYSIS_ARCHINFO_BYTE_BITS:
+		// A byte is always 8 bits, unless the arch says otherwise.
+		return value > 0 ? value : 8;
 	default:
 		return value;
 	}

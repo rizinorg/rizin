@@ -14,15 +14,18 @@
 
 #include "mdmp_specs.h"
 
-struct PE_(rz_bin_mdmp_pe_bin) {
-	ut64 vaddr;
-	ut64 paddr;
-	struct PE_(rz_bin_pe_obj_t) * bin;
+/**
+ * \brief A PE module whose image is in the memory of the dump
+ */
+struct PE_(mdmp_pe_bin) {
+	ut64 vaddr; ///< address of the image in memory
+	ut64 paddr; ///< offset of the image in the dump
+	struct PE_(obj_t) * bin; ///< the decoded image
 };
 
-RzPVector /*<RzBinAddr *>*/ *PE_(rz_bin_mdmp_pe_get_entrypoint)(struct PE_(rz_bin_mdmp_pe_bin) * pe_bin);
-RzPVector /*<RzBinImport *>*/ *PE_(rz_bin_mdmp_pe_get_imports)(struct PE_(rz_bin_mdmp_pe_bin) * pe_bin);
-RzPVector /*<RzBinSection *>*/ *PE_(rz_bin_mdmp_pe_get_sections)(struct PE_(rz_bin_mdmp_pe_bin) * pe_bin);
-RzList /*<RzBinSymbol *>*/ *PE_(rz_bin_mdmp_pe_get_symbols)(RzBin *rbin, struct PE_(rz_bin_mdmp_pe_bin) * pe_bin);
+RZ_IPI RZ_OWN RzPVector /*<RzBinAddr *>*/ *PE_(mdmp_pe_get_entrypoint)(RZ_NONNULL const struct PE_(mdmp_pe_bin) * pe_bin);
+RZ_IPI RZ_OWN RzPVector /*<RzBinImport *>*/ *PE_(mdmp_pe_get_imports)(RZ_NONNULL const struct PE_(mdmp_pe_bin) * pe_bin);
+RZ_IPI RZ_OWN RzPVector /*<RzBinSection *>*/ *PE_(mdmp_pe_get_sections)(RZ_NONNULL const struct PE_(mdmp_pe_bin) * pe_bin);
+RZ_IPI RZ_OWN RzPVector /*<RzBinSymbol *>*/ *PE_(mdmp_pe_get_symbols)(RZ_NONNULL RzBin *rbin, RZ_NONNULL const struct PE_(mdmp_pe_bin) * pe_bin);
 
 #endif /* MDMP_PE_H */

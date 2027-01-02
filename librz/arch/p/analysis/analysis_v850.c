@@ -235,6 +235,10 @@ static int v850_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		break;
 	case V850_BCOND:
 		op->jump = addr + (st32)(inst.disp);
+		if (get_cond(&inst) == C_BR) {
+			op->type = RZ_ANALYSIS_OP_TYPE_JMP;
+			break;
+		}
 		op->fail = addr + inst.byte_size;
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 		break;
@@ -265,11 +269,11 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		"=PC	pc\n"
 		"=SP	sp\n"
 		"=ZF	z\n"
-		"=A0	r1\n"
-		"=A1	tp\n"
-		"=A2	r6\n"
-		"=A3	r7\n"
-		"=A4	r8\n"
+		"=A0	r6\n"
+		"=A1	r7\n"
+		"=A2	r8\n"
+		"=A3	r9\n"
+		"=R0	r10\n"
 		"=SF	s\n"
 		"=OF	ov\n"
 		"=CF	cy\n"

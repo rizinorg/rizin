@@ -35,8 +35,8 @@ pf/pf_parser.h          Internal alias header -- includes <rz_pf.h>, plus
                         helpers shared with pf_render.c (is_string_type,
                         is_raw_type, endian_str, pf_vasprintf) as inlines
 pf/pf_internal.h        Cross-TU glue: PF_DIAG diagnostic macro, the
-                        shared ReadState, and declarations of every
-                        function that crosses a pf file boundary
+                        shared ParseState and ReadState, and declarations
+                        of every function that crosses a pf file boundary
 pf/pf_parser_string.c   String/encoding spec parsing + reading (z / s / Z)
 pf/pf_parser_bitfield.c Inline + typed bitfield parsing (B...)
 pf/pf_parser_bitvec.c   Bitvector parsing + reading (v(N))
@@ -89,17 +89,17 @@ spec, etc.). The token shape is the source of truth -- there is no separate
 lexer.
 
 Diagnostics are recorded both on the `RzPfFormat::errors[]` array (with
-positioned messages) and on `RZ_LOG_WARN` (for backward compatibility). The
-parser uses two file-scoped pointers (`g_current_fmt`, `g_current_src`) to
-let leaf helpers emit positioned diagnostics without threading a context
-pointer through every signature; these are set on entry and restored on
-exit so the parser is safe to call recursively from `read_nested_struct`.
+positioned messages) and on `RZ_LOG_WARN` (for backward compatibility).
+`rz_pf_parse` passes a `ParseState` to every spec parser, holding the format
+being built and the source string the positions count from. Nothing is
+shared between calls, so several threads may parse at the same time, and
+`pf_read_nested_struct` may parse a child format while reading.
 
 TLV specs (`V(t=...,l=...,e=...,h=...,d=...)`) and TLV value reads live in
 `pf_parser_tlv.c`. The two TUs cross-call through a small set of internal
-helpers (`pf_emit_error`, `pf_current_fmt`, `pf_current_src`,
-`pf_parse_tlv_spec`, `pf_tlv_read`) declared `extern` in `pf_parser_tlv.c`
-and defined in `pf_parser.c`.
+helpers declared in `pf_internal.h`: `pf_parser_tlv.c` reports through
+`pf_emit_error` and `pf_pos_of` from `pf_parser.c`, which calls back into
+`pf_parse_tlv_spec` and `pf_tlv_read`.
 
 ### read
 

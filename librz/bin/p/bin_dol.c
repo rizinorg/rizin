@@ -228,6 +228,8 @@ static RzBinInfo *dol_info(RzBinFile *bf) {
 	ret->machine = rz_str_dup("Nintendo Wii/GC");
 	ret->os = rz_str_dup("wii-ios");
 	ret->arch = rz_str_dup("ppc");
+	// Gekko (GameCube) and Broadway (Wii) have paired singles.
+	ret->cpu = rz_str_dup("ps");
 	ret->bits = 32;
 	ret->has_va = true;
 

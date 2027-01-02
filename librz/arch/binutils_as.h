@@ -7,6 +7,6 @@
 #include <rz_types.h>
 #include <rz_asm.h>
 
-int binutils_assemble(const RzAsm *a, RzAsmOp *op, const char *buf, const char *as, const char *env, const char *header, const char *cmd_opt);
+RZ_IPI RzAsmAssembleStatus binutils_assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NONNULL const char *as, RZ_NONNULL const char *env, RZ_NONNULL const char *header, RZ_NONNULL const char *cmd_opt, RZ_NULLABLE RZ_OUT char **error);
 
 #endif

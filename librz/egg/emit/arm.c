@@ -63,7 +63,7 @@ static void emit_frame(RzEgg *egg, int sz) {
 	if (sz > 0) {
 		rz_egg_printf(egg,
 			// "  mov "RZ_BP", "RZ_SP"\n"
-			"  add fp, sp, $4\n" // size of arguments
+			"  add fp, sp, 4\n" // size of arguments
 			"  sub sp, %d\n",
 			sz); // size of stackframe 8, 16, ..
 	}
@@ -136,11 +136,13 @@ static void emit_jmp(RzEgg *egg, const char *str, int atr) {
 
 static void emit_call(RzEgg *egg, const char *str, int atr) {
 	EmitArmArg *emit_arm_data = egg->emit_context;
+	int nargs = RZ_MIN(emit_arm_data->lastarg, (int)RZ_ARRAY_SIZE(emit_arm_data->lastargs));
 
-	for (int i = 0; i < emit_arm_data->lastarg; i++) {
-		rz_egg_printf(egg, "  ldr r%d, [%s]\n", emit_arm_data->lastarg - 1 - i, emit_arm_data->lastargs[i]);
+	for (int i = 0; i < nargs; i++) {
+		rz_egg_printf(egg, "  ldr r%d, [%s]\n", nargs - 1 - i, emit_arm_data->lastargs[i]);
 		emit_arm_data->lastargs[i][0] = 0;
 	}
+	emit_arm_data->lastarg = 0;
 
 	if (atr) {
 		rz_egg_printf(egg, "  ldr r0, %s", str);
@@ -156,12 +158,16 @@ static void emit_arg(RzEgg *egg, int xs, int num, const char *str) {
 	if (!attsyntax && (*str == '$')) {
 		str++;
 	}
+	if (num < 1 || num > (int)RZ_ARRAY_SIZE(emit_arm_data->lastargs)) {
+		return;
+	}
 	emit_arm_data->lastarg = num;
 	switch (xs) {
 	case 0:
 		if (strchr(str, ',')) {
 			// rz_egg_printf (egg, ".  str r0, [%s]\n", str);
 			strncpy(emit_arm_data->lastargs[num - 1], str, sizeof(emit_arm_data->lastargs[0]) - 1);
+			emit_arm_data->lastargs[num - 1][sizeof(emit_arm_data->lastargs[0]) - 1] = '\0';
 		} else {
 			if (!atoi(str)) {
 				eprintf("WARNING: probably a bug?\n");
@@ -201,19 +207,22 @@ static void emit_get_while_end(RzEgg *egg, char *str, const char *ctxpush, const
 
 static void emit_while_end(RzEgg *egg, const char *labelback) {
 	rz_egg_printf(egg,
-		"  pop " RZ_AX "\n"
-		"  cmp " RZ_AX ", " RZ_AX "\n" // XXX MUST SUPPORT != 0 COMPARE HERE
-		"  beq %s\n",
+		"  pop {" RZ_AX "}\n"
+		"  cmp " RZ_AX ", 0\n"
+		"  bne %s\n",
 		labelback);
 }
 
 static void emit_get_var(RzEgg *egg, int type, char *out, int idx) {
 	switch (type) {
-	case 0: sprintf(out, "sp, %d", idx - 1); break; /* variable */
+	case 0: snprintf(out, 32, "sp, %d", idx - 1); break; /* variable */
 	case 1:
-		sprintf(out, "r%d", idx);
+		snprintf(out, 32, "r%d", idx);
 		break; /* registers */
 		// sp,$%d", idx); break; /* argument */ // XXX: MUST BE r0, r1, r2, ..
+	case 2:
+		snprintf(out, 32, "fp, %d", idx);
+		break; /* frame argument */
 	}
 }
 
@@ -253,7 +262,7 @@ static void emit_branch(RzEgg *egg, char *b, char *g, char *e, char *n, int sz, 
 		arg++; /* for <=, >=, ... */
 	}
 	p = rz_egg_lang_mkvar(egg, str, arg, 0);
-	rz_egg_printf(egg, "  pop " RZ_AX "\n"); /* TODO: add support for more than one arg get arg0 */
+	rz_egg_printf(egg, "  pop {" RZ_AX "}\n"); /* TODO: add support for more than one arg get arg0 */
 	rz_egg_printf(egg, "  cmp %s, " RZ_AX "\n", p);
 	// if (context>0)
 	rz_egg_printf(egg, "  %s %s\n", op, dst);
@@ -261,19 +270,11 @@ static void emit_branch(RzEgg *egg, char *b, char *g, char *e, char *n, int sz, 
 }
 
 static void emit_load(RzEgg *egg, const char *dst, int sz) {
-	switch (sz) {
-	case 'l':
-		rz_egg_printf(egg, "  mov " RZ_AX ", %s\n", dst);
-		rz_egg_printf(egg, "  mov " RZ_AX ", [" RZ_AX "]\n");
-		break;
-	case 'b':
-		rz_egg_printf(egg, "  mov " RZ_AX ", %s\n", dst);
-		rz_egg_printf(egg, "  movz " RZ_AX ", [" RZ_AX "]\n");
-		break;
-	default:
-		// TODO: unhandled?!?
-		rz_egg_printf(egg, "  mov " RZ_AX ", %s\n", dst);
-		rz_egg_printf(egg, "  mov " RZ_AX ", [" RZ_AX "]\n");
+	rz_egg_printf(egg, "  mov " RZ_AX ", %s\n", dst);
+	if (sz == 'b') {
+		rz_egg_printf(egg, "  ldrb " RZ_AX ", [" RZ_AX "]\n");
+	} else {
+		rz_egg_printf(egg, "  ldr " RZ_AX ", [" RZ_AX "]\n");
 	}
 }
 
@@ -296,7 +297,14 @@ static void emit_mathop(RzEgg *egg, int ch, int vs, int type, const char *eq, co
 		p = RZ_AX;
 	}
 
-	if (type == '*') {
+	if (strchr(p, ',')) {
+		// the destination is a variable in memory (i.e. `sp, 8`)
+		if (!strcmp(op, "mov")) {
+			rz_egg_printf(egg, "  str %s, [%s]\n", eq, p);
+		} else {
+			rz_egg_printf(egg, "  ldr " RZ_TMP ", [%s]\n  %s " RZ_TMP ", " RZ_TMP ", %s\n  str " RZ_TMP ", [%s]\n", p, op, eq, p);
+		}
+	} else if (type == '*') {
 		rz_egg_printf(egg, "  %s %s, [%s]\n", op, p, eq);
 	} else {
 		rz_egg_printf(egg, "  %s %s, %s\n", op, p, eq);
@@ -308,6 +316,7 @@ static const char *emit_regs(RzEgg *egg, int idx) {
 }
 
 RzEggEmit EMIT_NAME = {
+	.retvar = "r0",
 	.arch = RZ_ARCH,
 	.size = RZ_SZ,
 	.jmp = emit_jmp,

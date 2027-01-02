@@ -95,14 +95,7 @@ static RZ_OWN char *json_path_array_projection(RZ_BORROW const RzJson *json, con
 		}
 		pj_o(pj);
 		rz_list_foreach (fields, it, field) {
-			const RzJson *value = NULL;
-			const RzJson *child;
-			for (child = item->children.first; child; child = child->next) {
-				if (child->key && RZ_STR_EQ(child->key, field)) {
-					value = child;
-					break;
-				}
-			}
+			const RzJson *value = rz_json_get(item, field);
 			if (value) {
 				char *value_json = rz_json_as_string(value, true);
 				if (!value_json) {

@@ -14,7 +14,12 @@
 #define O f->o
 #define P f->p
 
-RZ_API RzRegItem *rz_reg_cond_get(RzReg *reg, const char *name) {
+/**
+ * \brief Find the general purpose register item for a condition flag, such as "zero" or "carry".
+ * \return Item borrowed from \p reg, or NULL if there is no match.
+ * The item is owned by \p reg and is invalidated when its profile is replaced or it is freed.
+ */
+RZ_API RZ_BORROW RzRegItem *rz_reg_cond_get(RZ_BORROW RZ_NONNULL RzReg *reg, RZ_NONNULL const char *name) {
 	int i = RZ_REG_TYPE_GPR;
 	RzListIter *iter;
 	RzRegItem *r;
@@ -216,7 +221,13 @@ RZ_API int rz_reg_cond(RzReg *r, int type) {
 	return rz_reg_cond_bits(r, type, &f);
 }
 
-RZ_API RzRegFlags *rz_reg_cond_retrieve(RzReg *r, RzRegFlags *f) {
+/**
+ * \brief Read the condition flags.
+ * \param f Flags to fill in, or NULL to allocate them.
+ * \return If \p f is NULL, new flags to free with free(), or NULL on allocation failure.
+ * Otherwise \p f itself, which the caller keeps owning: do not free it a second time.
+ */
+RZ_API RZ_OWN RzRegFlags *rz_reg_cond_retrieve(RZ_BORROW RZ_NONNULL RzReg *r, RZ_BORROW RZ_NULLABLE RzRegFlags *f) {
 	if (!f) {
 		f = RZ_NEW0(RzRegFlags);
 	}

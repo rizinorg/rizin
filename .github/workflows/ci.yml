@@ -12,6 +12,7 @@ on:
   schedule:
     - cron: "0 18 * * 1,3,5" # Three-weekly at 18:00 UTC on Monday, Wednesday, and Friday
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches:
       - master
       - dev
@@ -28,347 +29,274 @@ concurrency:
 jobs:
   changes:
     runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     outputs:
-      edited: ${{ steps.filter.outputs.edited }}
+      edited: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && (github.ref == 'refs/heads/stable' || contains(github.ref, 'release-') || contains(github.ref, 'docker-special-'))) || steps.filter.outputs.edited }}
+      riscv: ${{ github.event_name != 'merge_group' && (github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && (github.ref == 'refs/heads/stable' || contains(github.ref, 'release-') || contains(github.ref, 'docker-special-'))) || steps.filter.outputs.edited == 'true' || steps.filter.outputs.riscv_extra == 'true') }}
+      docker: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && (github.ref == 'refs/heads/stable' || contains(github.ref, 'release-') || contains(github.ref, 'docker-special-'))) || steps.filter.outputs.edited == 'true' || steps.filter.outputs.docker_extra == 'true' }}
+      concurrency_ref: ${{ steps.concurrency.outputs.ref }}
     steps:
+      - name: Compute concurrency ref
+        id: concurrency
+        run: |
+          ref="$GITHUB_REF"
+          if [[ "$GITHUB_EVENT_NAME" == "merge_group" && "$ref" == refs/heads/gh-readonly-queue/*/pr-*-* ]]; then
+            ref="${ref%-*}"
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - uses: dorny/paths-filter@v4
         id: filter
+        if: github.event_name != 'schedule' && !startsWith(github.ref, 'refs/tags/')
         with:
-          # Compare the entire merge group, not the queue branch against itself.
-          base: ${{ github.event.merge_group.base_sha || github.ref }}
+          # Empty token forces complete local git diff instead of the PR files REST API.
+          token: ''
+          base: ${{ github.event_name == 'push' && github.ref || '' }}
           filters: |
             edited:
               - '**.c'
+              - '**.cc'
+              - '**.cpp'
+              - '**.cxx'
               - '**.h'
+              - '**.hh'
+              - '**.hpp'
+              - '**.hxx'
               - '**.in'
               - '**.inc'
+              - '**.sdb.txt'
               - '**/meson.build'
+              - '**/meson_options.txt'
+              - 'librz/arch/types/**'
+              - 'librz/bin/d/**'
+              - 'librz/cons/d/**'
+              - 'librz/flag/d/**'
+              - 'librz/magic/d/**'
+              - 'librz/syscall/d/**'
               - 'subprojects/**'
+              - 'patches/**'
+              - 'sys/create_tags_rz.py'
+              - 'sys/syscall_preprocessing.py'
+              - 'sys/check_meson_subproject.py'
+              - 'sys/meson_git_wrapper.py'
+              - 'sys/meson_cmake_prefix_dir.py'
+              - 'sys/version.py'
+              - '.github/subproject_test/**'
+              - '.github/actions/meson-build-test/**'
               - '.github/workflows/ci.yml'
               - 'test/**'
+            riscv_extra:
+              - '.github/riscv-qemu-setup-all.sh'
+              - '.github/riscv32-qemu-setup-all.sh'
+              - 'doc/examples/cross_builds/meson-linux-riscv64.ini'
+              - 'doc/examples/cross_builds/meson-linux-riscv32.ini'
+            docker_extra:
+              - 'Dockerfile'
+              - '.dockerignore'
+
+  # A skipped required check counts as passing. Run both builds if change detection fails.
+  linux-meson-gcc-tests:
+    needs: changes
+    name: linux-meson-gcc-tests
+    if: >-
+      ${{ !cancelled() && needs.changes.result != 'skipped' &&
+          (needs.changes.result != 'success' || needs.changes.outputs.edited != 'false') }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ github.workflow }}-linux-meson-gcc-tests-${{ needs.changes.outputs.concurrency_ref || github.ref }}-${{ github.event_name }}
+      cancel-in-progress: true
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/meson-build-test
+        with:
+          name: linux-meson-gcc-tests
+          os: ubuntu-24.04
+          compiler: gcc
+          run_tests: "true"
+          meson_options: -Dbuildtype=release -Denable_benchmarks=true --werror
+          cflags: -DRZ_ASSERT_STDOUT=1
+
+  macos-meson-clang-tests:
+    needs: changes
+    name: macos-meson-clang-tests
+    if: >-
+      ${{ !cancelled() && needs.changes.result != 'skipped' &&
+          (needs.changes.result != 'success' || needs.changes.outputs.edited != 'false') }}
+    runs-on: macos-15
+    concurrency:
+      group: ${{ github.workflow }}-macos-meson-clang-tests-${{ needs.changes.outputs.concurrency_ref || github.ref }}-${{ github.event_name }}
+      cancel-in-progress: true
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/meson-build-test
+        with:
+          name: macos-meson-clang-tests
+          os: macos-15
+          compiler: clang
+          run_tests: "true"
+          meson_options: -Dbuildtype=release --werror
 
   build-and-test:
     needs: changes
+    if: ${{ needs.changes.outputs.edited == 'true' && github.event_name != 'merge_group' }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.allow_failure }}
+    concurrency:
+      group: ${{ github.workflow }}-build-and-test-${{ matrix.name }}-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      cancel-in-progress: true
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
-        name:
-          [
-            linux-meson-clang-tests,
-            linux-meson-gcc-tests,
-            macos-meson-clang-tests,
-            linux-gcc-tests-asan,
-            linux-clang-tests-asan,
-            linux-gcc-tests-codecov,
-            capstone-v4,
-            capstone-v5,
-            capstone-v6,
-          ]
         include:
-          - name: linux-meson-clang-tests
-            os: ubuntu-24.04
-            build_system: meson
-            compiler: clang
-            run_tests: true
-            meson_options: -Dbuildtype=release -Dchecks_level=0 --werror
-            enabled: ${{ (github.event_name != 'pull_request' || contains(github.head_ref, 'clang')) && needs.changes.outputs.edited == 'true' }}
-            timeout: 45
-            allow_failure: false
-          - name: linux-meson-gcc-tests
-            os: ubuntu-24.04
-            build_system: meson
-            compiler: gcc
-            run_tests: true
-            meson_options: -Dbuildtype=release -Denable_benchmarks=true --werror
-            enabled: ${{ needs.changes.outputs.edited == 'true' }}
-            timeout: 45
-            cflags: -DRZ_ASSERT_STDOUT=1
-            allow_failure: false
-          - name: macos-meson-clang-tests
-            os: macos-15
-            build_system: meson
-            compiler: clang
-            run_tests: true
-            meson_options: -Dbuildtype=release --werror
-            enabled: ${{ needs.changes.outputs.edited == 'true' }}
-            timeout: 60
-            allow_failure: false
           - name: linux-gcc-tests-asan
             os: ubuntu-24.04
-            build_system: meson
             compiler: gcc
             cflags: "-DASAN=1 -DRZ_ASSERT_STDOUT=1 -ftrivial-auto-var-init=pattern -funsigned-char"
             meson_options: -Dbuildtype=debugoptimized -Db_sanitize=address,undefined --werror
-            asan: true
+            asan: "true"
             asan_options: detect_leaks=0,allocator_may_return_null=1
-            run_tests: true
-            enabled: ${{ needs.changes.outputs.edited == 'true' }}
+            run_tests: "true"
+            coverage: "false"
             timeout: 150
-            allow_failure: false
           - name: linux-gcc-tests-portable
             os: ubuntu-24.04
-            build_system: meson
             compiler: gcc
             cflags: "-DRZ_ASSERT_STDOUT=1"
             meson_options: --buildtype=debug --default-library=static -Dstatic_runtime=true -Dportable=true
-            run_tests: false
-            enabled: ${{ needs.changes.outputs.edited == 'true' }}
+            asan: "false"
+            asan_options: ""
+            run_tests: "false"
+            coverage: "false"
             timeout: 120
-            allow_failure: false
           - name: linux-clang-tests-asan
             os: ubuntu-24.04
-            build_system: meson
             compiler: clang
             cflags: "-DASAN=1 -DRZ_ASSERT_STDOUT=1 -fno-sanitize=function"
             meson_options: -Dbuildtype=debugoptimized -Db_lundef=false -Db_sanitize=address,undefined --werror
-            asan: true
+            asan: "true"
             asan_options: detect_leaks=0,allocator_may_return_null=1
-            run_tests: true
-            enabled: ${{ needs.changes.outputs.edited == 'true' }}
+            run_tests: "true"
+            coverage: "false"
             timeout: 120
-            allow_failure: false
           - name: linux-gcc-tests-codecov
             os: ubuntu-24.04
-            build_system: meson
             compiler: gcc
-            run_tests: true
+            cflags: ""
             meson_options: -Dbuildtype=debug -Db_coverage=true -Dchecks_level=3 --werror
-            coverage: true
-            enabled: ${{ needs.changes.outputs.edited == 'true' }}
+            asan: "false"
+            asan_options: ""
+            run_tests: "true"
+            coverage: "true"
             timeout: 90
-            allow_failure: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/meson-build-test
+        with:
+          name: ${{ matrix.name }}
+          os: ${{ matrix.os }}
+          compiler: ${{ matrix.compiler }}
+          meson_options: ${{ matrix.meson_options }}
+          cflags: ${{ matrix.cflags }}
+          asan: ${{ matrix.asan }}
+          asan_options: ${{ matrix.asan_options }}
+          run_tests: ${{ matrix.run_tests }}
+          coverage: ${{ matrix.coverage }}
+          codecov_token: ${{ secrets.CODECOV_TOKEN }}
+
+  linux-meson-clang-tests:
+    needs: changes
+    name: linux-meson-clang-tests
+    if: ${{ needs.changes.outputs.edited == 'true' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || contains(github.head_ref, 'clang')) }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ github.workflow }}-linux-meson-clang-tests-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      cancel-in-progress: true
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/meson-build-test
+        with:
+          name: linux-meson-clang-tests
+          os: ubuntu-24.04
+          compiler: clang
+          run_tests: "true"
+          meson_options: -Dbuildtype=release -Dchecks_level=0 --werror
+
+  build-capstone:
+    needs: changes
+    name: ${{ matrix.name }}
+    if: ${{ needs.changes.outputs.edited == 'true' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || contains(github.head_ref, 'capstone')) }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ github.workflow }}-build-capstone-${{ matrix.name }}-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      cancel-in-progress: true
+    continue-on-error: ${{ matrix.allow_failure }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
           - name: capstone-sys
-            os: ubuntu-24.04
-            build_system: meson
-            compiler: gcc
             meson_options: -Dbuildtype=release -Duse_sys_capstone=enabled --werror
-            run_tests: false
-            enabled: ${{ (github.event_name != 'pull_request' || contains(github.head_ref, 'capstone')) && needs.changes.outputs.edited == 'true' }}
-            timeout: 45
             allow_failure: false
           - name: capstone-v4
-            os: ubuntu-24.04
-            build_system: meson
-            compiler: gcc
             meson_options: -Dbuildtype=release -Duse_capstone_version=v4 --werror
-            run_tests: false
-            enabled: ${{ (github.event_name != 'pull_request' || contains(github.head_ref, 'capstone')) && needs.changes.outputs.edited == 'true' }}
-            timeout: 45
             allow_failure: true
           - name: capstone-v5
-            os: ubuntu-24.04
-            build_system: meson
-            compiler: gcc
             meson_options: -Dbuildtype=release -Duse_capstone_version=v5 --werror
-            run_tests: false
-            enabled: ${{ (github.event_name != 'pull_request' || contains(github.head_ref, 'capstone')) && needs.changes.outputs.edited == 'true' }}
-            timeout: 45
             allow_failure: true
           - name: capstone-v6
-            os: ubuntu-24.04
-            build_system: meson
-            compiler: gcc
             meson_options: -Dbuildtype=release -Duse_capstone_version=v6 --werror
-            run_tests: false
-            enabled: ${{ (github.event_name != 'pull_request' || contains(github.head_ref, 'capstone')) && needs.changes.outputs.edited == 'true' }}
-            timeout: 45
             allow_failure: true
-          - name: no-gpl-code
-            os: ubuntu-24.04
-            build_system: meson
-            compiler: gcc
-            meson_options: -Dbuildtype=release -Duse_gpl=false --werror
-            run_tests: false
-            enabled: ${{ (github.event_name != 'pull_request' || contains(github.head_ref, 'gpl')) && needs.changes.outputs.edited == 'true' }}
-            timeout: 45
-            allow_failure: false
-
     steps:
-      - name: Show available memory on Linux
-        if: contains(matrix.os, 'macos') != true && matrix.enabled
-        run: free -h
       - uses: actions/checkout@v7
-        if: matrix.enabled
         with:
           fetch-depth: 2
-      - name: Install python and other dependencies
-        if: (matrix.run_tests || matrix.build_system == 'meson') && contains(matrix.os, 'macos') != true && matrix.enabled
-        run: sudo apt-get --assume-yes install python3-wheel python3-setuptools libcapstone4 libcapstone-dev
-      - name: Install meson and ninja
-        if: matrix.build_system == 'meson' && matrix.enabled
-        run: pip3 install --user meson ninja PyYAML
-        env:
-          PIP_BREAK_SYSTEM_PACKAGES: 1
-      - name: Install gcovr
-        if: matrix.coverage && matrix.enabled
-        run: pip3 install --user gcovr
-        env:
-          PIP_BREAK_SYSTEM_PACKAGES: 1
-      - name: Checkout rzpipe
-        if: matrix.enabled
-        uses: actions/checkout@v7
+      - uses: ./.github/actions/meson-build-test
         with:
-          repository: rizinorg/rz-pipe
-          path: test/rz-pipe
-      - name: Install test dependencies
-        if: matrix.run_tests && matrix.enabled
-        run: pip3 install --user "file://$GITHUB_WORKSPACE/test/rz-pipe#egg=rzpipe&subdirectory=python" psutil requests
-        env:
-          PIP_BREAK_SYSTEM_PACKAGES: 1
-      - name: Install Linux test dependencies
-        if: matrix.run_tests && matrix.enabled && contains(matrix.os, 'macos') != true
-        run: |
-          sudo apt-get update
-          sudo apt-get --assume-yes install libc6 libc6-i386 libc6-dev debuginfod
-      - name: Install gdbserver dependency
-        if: matrix.run_tests && matrix.enabled && matrix.os == 'ubuntu-24.04'
-        run: sudo apt-get --assume-yes install gdbserver
-      - name: Install clang
-        if: matrix.compiler == 'clang' && matrix.os == 'ubuntu-24.04' && matrix.enabled
-        run: sudo apt-get --assume-yes install clang
-      - name: Build with Meson
-        if: matrix.build_system == 'meson' && matrix.enabled
-        run: |
-          export PATH=$(python3 -m site --user-base)/bin:${HOME}/.local/bin:${PATH}
-          if [ "$ASAN" == "true" ]; then
-            # Work around ASAN bug https://github.com/google/sanitizers/issues/1716
-            sudo sysctl vm.mmap_rnd_bits=28
-            if [ "$CC" == "clang" ]; then
-              export LD_LIBRARY_PATH=$(dirname $(clang -print-file-name=libclang_rt.asan-x86_64.so)):${LD_LIBRARY_PATH}
-            fi
-          fi
-          meson setup --prefix=${HOME} ${{ matrix.meson_options }} build && ninja -C build
-        env:
-          ASAN: ${{ matrix.asan }}
-          CC: ${{ matrix.compiler }}
-          CFLAGS: ${{ matrix.cflags }}
-      - name: Install with meson
-        if: matrix.build_system == 'meson' && matrix.enabled
-        run: |
-          # Install the rizin
-          export PATH=${HOME}/bin:$(python3 -m site --user-base)/bin:${HOME}/.local/bin:${PATH}
-          export LD_LIBRARY_PATH=${HOME}/lib/$(uname -m)-linux-gnu:${HOME}/lib:${HOME}/lib64:${LD_LIBRARY_PATH}
-          export PKG_CONFIG_PATH=${HOME}/lib/pkgconfig:${HOME}/lib/$(uname -m)-linux-gnu/pkgconfig:${PKG_CONFIG_PATH}
-          ninja -C build install
-      - name: Disable user authentication for debugging (macOS)
-        if: contains(matrix.os, 'macos') && matrix.enabled
-        run: |
-          sudo security authorizationdb write system.privilege.taskport allow
-      - name: Run unit tests (meson)
-        continue-on-error: ${{ matrix.allow_failure }}
-        if: matrix.build_system == 'meson' && matrix.enabled
-        run: |
-          export PATH=${HOME}/bin:$(python3 -m site --user-base)/bin:${HOME}/.local/bin:${PATH}
-          export LD_LIBRARY_PATH=${HOME}/lib/$(uname -m)-linux-gnu:${HOME}/lib:${HOME}/lib64:${LD_LIBRARY_PATH}
-          export PKG_CONFIG_PATH=${HOME}/lib/pkgconfig:${HOME}/lib/$(uname -m)-linux-gnu/pkgconfig:${PKG_CONFIG_PATH}
-          if [ "$ASAN" == "true" ]; then
-            # Work around ASAN bug https://github.com/google/sanitizers/issues/1716
-            sudo sysctl vm.mmap_rnd_bits=28
-            if [ "$CC" == "clang" ]; then
-              export ASAN_LD_PRELOAD=$(clang -print-file-name=libclang_rt.asan-x86_64.so)
-              export LD_LIBRARY_PATH=$(dirname $(clang -print-file-name=libclang_rt.asan-x86_64.so)):${LD_LIBRARY_PATH}
-            else
-              export ASAN_LD_PRELOAD=$(${CC} -print-file-name=libasan.so)
-            fi
-          fi
-          meson test -C build --suite unit --print-errorlogs
-        env:
-          ASAN: ${{ matrix.asan }}
-          ASAN_OPTIONS: ${{ matrix.asan_options }}
-          CC: ${{ matrix.compiler }}
-      - name: Checkout our Testsuite Binaries
-        if: matrix.enabled
-        uses: actions/checkout@v7
+          name: ${{ matrix.name }}
+          os: ubuntu-24.04
+          compiler: gcc
+          meson_options: ${{ matrix.meson_options }}
+          allow_failure: ${{ matrix.allow_failure && 'true' || 'false' }}
+
+  no-gpl-code:
+    needs: changes
+    name: no-gpl-code
+    if: ${{ needs.changes.outputs.edited == 'true' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || contains(github.head_ref, 'gpl')) }}
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ github.workflow }}-no-gpl-code-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      cancel-in-progress: true
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
         with:
-          repository: rizinorg/rizin-testbins
-          path: test/bins
-      - name: Checkout fuzz targets # TODO: this can be removed as soon as the fuzztargets repo is public
-        if: matrix.run_tests && matrix.enabled && (github.event_name != 'pull_request' || contains(github.event.pull_request.head.ref, 'fuzz'))
-        uses: actions/checkout@v7
-        with:
-          # Required for comparing the current branch to dev.
           fetch-depth: 2
-          repository: rizinorg/rizin-fuzztargets
-          path: test/fuzz/targets
-      - name: Run integration tests and rz-test
-        if: matrix.run_tests && matrix.enabled
-        continue-on-error: ${{ matrix.allow_failure }}
-        run: |
-          # Running the test suite
-          export PATH=${HOME}/bin:$(python3 -m site --user-base)/bin:${HOME}/.local/bin:${PATH}
-          export LD_LIBRARY_PATH=${HOME}/lib/$(uname -m)-linux-gnu:${HOME}/lib:${HOME}/lib64:${LD_LIBRARY_PATH}
-          export PKG_CONFIG_PATH=${HOME}/lib/pkgconfig:${HOME}/lib/$(uname -m)-linux-gnu/pkgconfig:${PKG_CONFIG_PATH}
-          if [ "$ASAN" == "true" ]; then
-            # Work around ASAN bug https://github.com/google/sanitizers/issues/1716
-            sudo sysctl vm.mmap_rnd_bits=28
-            if [ "$CC" == "clang" ]; then
-              export ASAN_LD_PRELOAD=$(clang -print-file-name=libclang_rt.asan-x86_64.so)
-              export LD_LIBRARY_PATH=$(dirname $(clang -print-file-name=libclang_rt.asan-x86_64.so)):${LD_LIBRARY_PATH}
-            else
-              export ASAN_LD_PRELOAD=$(${CC} -print-file-name=libasan.so)
-            fi
-          fi
-          meson test -C build --suite integration --print-errorlogs
-          cd test
-          if [ "$RUNNER_OS" == "macOS" ]; then
-            rz-test -j `sysctl -n hw.activecpu` -L -o results.json
-          else
-            rz-test -j `nproc` -L -o results.json
-          fi
-        env:
-          ASAN: ${{ matrix.asan }}
-          ASAN_OPTIONS: ${{ matrix.asan_options }}
-          CC: ${{ matrix.compiler }}
-      - name: Run fuzz tests
-        if: matrix.run_tests && matrix.enabled && (github.event_name != 'pull_request' || contains(github.event.pull_request.head.ref, 'fuzz') || matrix.coverage)
-        continue-on-error: ${{ matrix.allow_failure }}
-        run: |
-          export PATH=${HOME}/bin:${HOME}/.local/bin:${PATH}
-          export LD_LIBRARY_PATH=${HOME}/lib/$(uname -m)-linux-gnu:${HOME}/lib:${HOME}/lib64:${LD_LIBRARY_PATH}
-          export PKG_CONFIG_PATH=${HOME}/lib/pkgconfig:${HOME}/lib/$(uname -m)-linux-gnu/pkgconfig:${PKG_CONFIG_PATH}
-          if [ "$ASAN" == "true" ] && [ "$CC" == "clang" ]; then
-            # Work around ASAN bug https://github.com/google/sanitizers/issues/1716
-            sudo sysctl vm.mmap_rnd_bits=28
-            export LD_LIBRARY_PATH=$(dirname $(clang -print-file-name=libclang_rt.asan-x86_64.so)):${LD_LIBRARY_PATH}
-          fi
-          cd test
-          rz-test -LF bins/fuzzed @fuzz
-          # some fuzzed bins are mem hungry and are killed by the runner.
-          # running them one threaded allows to be check them
-          rz-test -j1 -LF bins/fuzzed-memhungry @fuzz
-        env:
-          ASAN: ${{ matrix.asan }}
-          ASAN_OPTIONS: ${{ matrix.asan_options }}
-          CC: ${{ matrix.compiler }}
-      - name: Generate coverage data
-        if: matrix.coverage && matrix.enabled
-        run: |
-          gcovr --version
-          gcovr --gcov-ignore-parse-errors=all --txt build/coverage.txt --cobertura build/coverage.xml --merge-mode-functions=separate build
-      - name: Upload coverage to Codecov
-        if: matrix.coverage && matrix.enabled
-        uses: codecov/codecov-action@v7
+      - uses: ./.github/actions/meson-build-test
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          directory: build/
-          fail_ci_if_error: true
-          verbose: true
-      - name: Upload test results
-        if: always() && matrix.run_tests && matrix.enabled
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-results-${{ matrix.name }}
-          path: test/results.json
+          name: no-gpl-code
+          os: ubuntu-24.04
+          compiler: gcc
+          meson_options: -Dbuildtype=release -Duse_gpl=false --werror
 
   build-centos7:
     name: Build on CentOS 7
     runs-on: ubuntu-24.04
-    if: contains(github.head_ref, 'dist') || contains(github.head_ref, 'centos') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable' || github.event_name == 'schedule'
+    if: github.event_name != 'merge_group' && (contains(github.head_ref, 'dist') || contains(github.head_ref, 'centos') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable' || github.event_name == 'schedule') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     container: centos:7
     steps:
       - name: Fix mirrors list
@@ -406,7 +334,7 @@ jobs:
 
   build-debian:
     name: Build on old Debian ${{ matrix.container }}
-    if: contains(github.head_ref, 'dist') || contains(github.head_ref, 'debian') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable' || github.event_name == 'schedule'
+    if: github.event_name != 'merge_group' && (contains(github.head_ref, 'dist') || contains(github.head_ref, 'debian') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable' || github.event_name == 'schedule') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     strategy:
       matrix:
         container:
@@ -495,7 +423,7 @@ jobs:
 
   build-static:
     name: Build static
-    if: contains(github.head_ref, 'dist') || contains(github.head_ref, 'static') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable' || github.event_name == 'schedule'
+    if: github.event_name != 'merge_group' && (contains(github.head_ref, 'dist') || contains(github.head_ref, 'static') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable' || github.event_name == 'schedule') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     container:
       image: alpine:3.19
@@ -546,7 +474,7 @@ jobs:
 
   create-tarball:
     name: Create source tarball
-    if: contains(github.head_ref, 'dist') || contains(github.head_ref, 'extras') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable'
+    if: github.event_name != 'merge_group' && (contains(github.head_ref, 'dist') || contains(github.head_ref, 'extras') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.extract_version.outputs.version }}
@@ -574,7 +502,7 @@ jobs:
 
   test-tarball:
     name: Test source tarball
-    if: contains(github.head_ref, 'dist') || contains(github.head_ref, 'extras') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable'
+    if: github.event_name != 'merge_group' && (contains(github.head_ref, 'dist') || contains(github.head_ref, 'extras') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     needs: [ create-tarball ]
     steps:
@@ -613,8 +541,8 @@ jobs:
   build-macos-pkg:
     name: Build macOS package
     runs-on: macos-15
-    if: contains(github.head_ref, 'dist') || contains(github.head_ref, 'macos') || contains(github.head_ref, 'mac') || ((contains(github.ref, 'release-') || github.ref == 'refs/heads/stable') && github.event_name == 'push') || github.event_name == 'schedule'
-    needs: [ build-and-test ]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && github.event_name != 'merge_group' && (contains(github.head_ref, 'dist') || contains(github.head_ref, 'macos') || contains(github.head_ref, 'mac') || ((contains(github.ref, 'release-') || github.ref == 'refs/heads/stable') && github.event_name == 'push') || github.event_name == 'schedule') }}
+    needs: [ changes, linux-meson-gcc-tests, macos-meson-clang-tests, build-and-test, linux-meson-clang-tests, build-capstone, no-gpl-code ]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -638,8 +566,8 @@ jobs:
   build-windows:
     name: Build Windows zip/installer ${{ matrix.name }}
     runs-on: windows-latest
-    if: contains(github.head_ref, 'dist') || contains(github.head_ref, 'windows') || (github.event_name == 'push' && (contains(github.ref, 'release-') || github.ref == 'refs/heads/stable'))
-    needs: [ build-and-test ]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && github.event_name != 'merge_group' && (contains(github.head_ref, 'dist') || contains(github.head_ref, 'windows') || (github.event_name == 'push' && (contains(github.ref, 'release-') || github.ref == 'refs/heads/stable'))) }}
+    needs: [ changes, linux-meson-gcc-tests, macos-meson-clang-tests, build-and-test, linux-meson-clang-tests, build-capstone, no-gpl-code ]
     strategy:
       fail-fast: false
       matrix:
@@ -685,8 +613,8 @@ jobs:
   build-android:
     name: Build Android ${{ matrix.name }} package
     runs-on: ubuntu-24.04
-    if: contains(github.head_ref, 'dist') || contains(github.head_ref, 'android') || ((contains(github.ref, 'release-') || github.ref == 'refs/heads/stable') && github.event_name == 'push') || github.event_name == 'schedule'
-    needs: [ build-and-test ]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && github.event_name != 'merge_group' && (contains(github.head_ref, 'dist') || contains(github.head_ref, 'android') || ((contains(github.ref, 'release-') || github.ref == 'refs/heads/stable') && github.event_name == 'push') || github.event_name == 'schedule') }}
+    needs: [ changes, linux-meson-gcc-tests, macos-meson-clang-tests, build-and-test, linux-meson-clang-tests, build-capstone, no-gpl-code ]
     strategy:
       fail-fast: false
       matrix:
@@ -714,8 +642,8 @@ jobs:
   build-cpp-linux:
     name: Include Rizin headers from C++ program (Linux)
     runs-on: ubuntu-24.04
-    if: contains(github.head_ref, 'dist') || contains(github.head_ref, 'cpp') || ((contains(github.ref, 'release-') || github.ref == 'refs/heads/stable') && github.event_name == 'push') || github.event_name == 'schedule'
-    needs: [ build-and-test ]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && github.event_name != 'merge_group' && (contains(github.head_ref, 'dist') || contains(github.head_ref, 'cpp') || ((contains(github.ref, 'release-') || github.ref == 'refs/heads/stable') && github.event_name == 'push') || github.event_name == 'schedule') }}
+    needs: [ changes, linux-meson-gcc-tests, macos-meson-clang-tests, build-and-test, linux-meson-clang-tests, build-capstone, no-gpl-code ]
     steps:
       - uses: actions/checkout@v7
       - name: Install dependencies
@@ -740,8 +668,8 @@ jobs:
   test-extra-prefix:
     name: Test EXTRA_PREFIX works well
     runs-on: ubuntu-24.04
-    if: contains(github.head_ref, 'dist') || ((contains(github.ref, 'release-') || github.ref == 'refs/heads/stable') && github.event_name == 'push') || github.event_name == 'schedule'
-    needs: [ build-and-test ]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && github.event_name != 'merge_group' && (contains(github.head_ref, 'dist') || ((contains(github.ref, 'release-') || github.ref == 'refs/heads/stable') && github.event_name == 'push') || github.event_name == 'schedule') }}
+    needs: [ changes, linux-meson-gcc-tests, macos-meson-clang-tests, build-and-test, linux-meson-clang-tests, build-capstone, no-gpl-code ]
     steps:
       - uses: actions/checkout@v7
       - name: Install dependencies
@@ -767,7 +695,7 @@ jobs:
 
   build-rzpipe:
     name: Build rizin rzpipe
-    if: contains(github.head_ref, 'dist') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable' || github.event_name == 'schedule'
+    if: github.event_name != 'merge_group' && (contains(github.head_ref, 'dist') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable' || github.event_name == 'schedule')
     needs: [ test-tarball ]
     runs-on: ubuntu-24.04
     env:
@@ -796,7 +724,7 @@ jobs:
 
   build-bindgen:
     name: Build rz-bindgen
-    if: contains(github.head_ref, 'dist') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable' || github.event_name == 'schedule'
+    if: github.event_name != 'merge_group' && (contains(github.head_ref, 'dist') || contains(github.ref, 'release-') || github.ref == 'refs/heads/stable' || github.event_name == 'schedule')
     needs: [ test-tarball ]
     runs-on: ubuntu-24.04
     steps:
@@ -922,7 +850,12 @@ jobs:
 
   test-riscv-inside-qemu:
     name: Test Rizin on RISC-V 64-bit inside QEMU
+    needs: changes
+    if: ${{ needs.changes.outputs.riscv == 'true' }}
     runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ github.workflow }}-test-riscv-inside-qemu-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
       - name: Install dependencies
@@ -953,7 +886,12 @@ jobs:
 
   test-riscv32-in-qemu:
     name: Test Rizin on RISC-V 32-bit inside QEMU
+    needs: changes
+    if: ${{ needs.changes.outputs.riscv == 'true' }}
     runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ github.workflow }}-test-riscv32-in-qemu-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
       - name: Install dependencies
@@ -1010,7 +948,12 @@ jobs:
     if: github.event_name == 'push' && (contains(github.ref, 'release-') || github.ref == 'refs/heads/stable')
     needs:
       [
+        linux-meson-gcc-tests,
+        macos-meson-clang-tests,
         build-and-test,
+        linux-meson-clang-tests,
+        build-capstone,
+        no-gpl-code,
         build-centos7,
         build-debian,
         build-static,
@@ -1061,9 +1004,9 @@ jobs:
 
   publish-docker-image:
     name: Publish Docker image on Docker Hub
-    needs: [ build-and-test ]
+    needs: [ changes, linux-meson-gcc-tests, macos-meson-clang-tests, build-and-test, linux-meson-clang-tests, build-capstone, no-gpl-code ]
     runs-on: ubuntu-24.04
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.head_ref, 'container'))
+    if: ${{ !cancelled() && needs.changes.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && ((github.event_name == 'push' && needs.changes.outputs.docker == 'true') || (github.event_name == 'pull_request' && contains(github.head_ref, 'container'))) }}
     steps:
       - uses: actions/checkout@v7
       - name: Install dependencies
@@ -1098,8 +1041,12 @@ jobs:
           labels: ${{ steps.docker_meta.outputs.labels }}
   meson-subproject:
     name: Test use as meson subproject
-    needs: [ build-and-test ]
+    needs: [ changes ]
+    if: ${{ needs.changes.outputs.edited == 'true' && github.event_name != 'merge_group' }}
     runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ github.workflow }}-meson-subproject-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      cancel-in-progress: true
     steps:
     - uses: actions/checkout@v7
     - name: Install dependencies

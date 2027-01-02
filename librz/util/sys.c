@@ -163,7 +163,7 @@ static const struct {
 	{ "java", RZ_SYS_ARCH_JAVA },
 	{ "mips", RZ_SYS_ARCH_MIPS },
 	{ "sparc", RZ_SYS_ARCH_SPARC },
-	{ "xap", RZ_SYS_ARCH_XAP },
+	{ "xap2", RZ_SYS_ARCH_XAP2 },
 	{ "tms320", RZ_SYS_ARCH_TMS320 },
 	{ "msil", RZ_SYS_ARCH_MSIL },
 	{ "objd", RZ_SYS_ARCH_OBJD },
@@ -1994,6 +1994,12 @@ RZ_API int rz_sys_login_tty(int fd) {
 }
 
 RZ_API int rz_sys_truncate_fd(int fd, ut64 length) {
+	if (length > (ut64)INT64_MAX) {
+		// the size does not fit in a file offset; the MSVC CRT would abort
+		// the process via the invalid parameter handler.
+		errno = EINVAL;
+		return -1;
+	}
 #ifdef _MSC_VER
 	return _chsize_s(fd, length);
 #else
@@ -2001,7 +2007,11 @@ RZ_API int rz_sys_truncate_fd(int fd, ut64 length) {
 #endif
 }
 
-RZ_API int rz_sys_truncate(const char *file, int sz) {
+RZ_API int rz_sys_truncate(const char *file, ut64 sz) {
+	if (sz > (ut64)INT64_MAX) {
+		// the size does not fit in a file offset.
+		return false;
+	}
 #if __WINDOWS__
 	int fd = rz_sys_open(file, O_RDWR, 0644);
 	if (fd == -1) {
@@ -2016,7 +2026,7 @@ RZ_API int rz_sys_truncate(const char *file, int sz) {
 	close(fd);
 	return true;
 #else
-	return truncate(file, sz) == 0;
+	return truncate(file, (off_t)sz) == 0;
 #endif
 }
 

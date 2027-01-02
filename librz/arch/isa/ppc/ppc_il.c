@@ -73,10 +73,10 @@ RZ_IPI bool ppc_is_x_form(ut32 insn_id) {
 }
 
 /**
- * \brief Returns the memory access size in bytes for a given load/store instruction.
+ * \brief Returns the memory access size in bits for a given load/store instruction.
  *
  * \param insn_id The instruction id.
- * \return st32 The memory access size in bytes.
+ * \return st32 The memory access size in bits.
  * Or 0 if the load instruction does not access the memory.
  * Or -1 if the instruction is no load/store instruction.
  */
@@ -89,6 +89,8 @@ RZ_IPI st32 ppc_get_mem_acc_size(ut32 insn_id) {
 	case PPC_INS_LIS:
 		// Doesn't read from memory.
 		return 0;
+	case PPC_INS_DCBZ:
+		return DCACHE_LINE_SIZE * 8;
 	case PPC_INS_LBZ:
 	case PPC_INS_LBZU:
 	case PPC_INS_LBZUX:
@@ -127,6 +129,7 @@ RZ_IPI st32 ppc_get_mem_acc_size(ut32 insn_id) {
 	case PPC_INS_LWZUX:
 	case PPC_INS_LWZX:
 	case PPC_INS_LMW:
+	case PPC_INS_LSWI:
 	case PPC_INS_STW:
 	case PPC_INS_STWBRX:
 	case PPC_INS_STWCX:
@@ -134,6 +137,7 @@ RZ_IPI st32 ppc_get_mem_acc_size(ut32 insn_id) {
 	case PPC_INS_STWUX:
 	case PPC_INS_STWX:
 	case PPC_INS_STMW:
+	case PPC_INS_STSWI:
 	case PPC_INS_LWZCIX:
 	case PPC_INS_STWCIX:
 		return PPC_WORD;
@@ -528,7 +532,7 @@ RZ_IPI bool ppc_decrements_ctr(RZ_BORROW cs_insn *insn, const cs_mode mode) {
  * \return RzILOpBool* The value of the bit at position \p pos in the CR register.
  * Or IL_FALSE for invalid access.
  */
-static RZ_OWN RzILOpBool *get_cr_bit(const ut8 pos) {
+RZ_IPI RZ_OWN RzILOpBool *ppc_get_cr_bit(const ut8 pos) {
 	if (pos > 63 || pos < 32) {
 		RZ_LOG_WARN("Undefined access into CR register.\n");
 		return IL_FALSE;
@@ -536,28 +540,28 @@ static RZ_OWN RzILOpBool *get_cr_bit(const ut8 pos) {
 	ut8 field_bit;
 	RzILOpPure *cr_field;
 	if (pos < 36) {
-		field_bit = 0b1000 >> (pos - 32);
+		field_bit = 0x8 >> (pos - 32);
 		cr_field = VARG("cr0");
 	} else if (pos < 40) {
-		field_bit = 0b1000 >> (pos - 36);
+		field_bit = 0x8 >> (pos - 36);
 		cr_field = VARG("cr1");
 	} else if (pos < 44) {
-		field_bit = 0b1000 >> (pos - 40);
+		field_bit = 0x8 >> (pos - 40);
 		cr_field = VARG("cr2");
 	} else if (pos < 48) {
-		field_bit = 0b1000 >> (pos - 44);
+		field_bit = 0x8 >> (pos - 44);
 		cr_field = VARG("cr3");
 	} else if (pos < 52) {
-		field_bit = 0b1000 >> (pos - 48);
+		field_bit = 0x8 >> (pos - 48);
 		cr_field = VARG("cr4");
 	} else if (pos < 56) {
-		field_bit = 0b1000 >> (pos - 52);
+		field_bit = 0x8 >> (pos - 52);
 		cr_field = VARG("cr5");
 	} else if (pos < 60) {
-		field_bit = 0b1000 >> (pos - 56);
+		field_bit = 0x8 >> (pos - 56);
 		cr_field = VARG("cr6");
 	} else {
-		field_bit = 0b1000 >> (pos - 60);
+		field_bit = 0x8 >> (pos - 60);
 		cr_field = VARG("cr7");
 	}
 	return NON_ZERO(LOGAND(cr_field, UN(4, field_bit)));
@@ -655,6 +659,15 @@ static ut32 get_crx_cond(const csh handle, cs_insn *insn, size_t n) {
 }
 #endif
 
+#if CS_NEXT_VERSION >= 6
+static inline RzILOpBool *ppc_il_get_bool(const bool value) {
+	if (value) {
+		return IL_TRUE;
+	}
+	return IL_FALSE;
+}
+#endif
+
 /**
  * \brief Get the branch condition for a given instruction.
  * Checkout the "Simple Branch Mnemonics" in Appendix C in PowerISA v3.1B and
@@ -674,22 +687,22 @@ RZ_IPI RZ_OWN RzILOpPure *ppc_get_branch_cond(const csh handle, RZ_BORROW cs_ins
 #if CS_NEXT_VERSION >= 6
 	ut8 bi = PPC_DETAIL(insn).bc.bi;
 	ut8 bo = PPC_DETAIL(insn).bc.bo;
-	RzILOpBool *decr_ctr = cs_ppc_bc_decr_ctr(bo) ? IL_TRUE : IL_FALSE;
-	RzILOpBool *test_cr_bit = cs_ppc_bc_cr_is_tested(bo) ? IL_TRUE : IL_FALSE;
-	RzILOpBool *check_ctr_is_zero = cs_ppc_bc_tests_ctr_is_zero(bo) ? IL_TRUE : IL_FALSE;
-	RzILOpBool *check_cr_bit_is_one = cs_ppc_bc_cr_bit_is_one(bo) ? IL_TRUE : IL_FALSE;
+	RzILOpBool *decr_ctr = NULL;
+	RzILOpBool *test_cr_bit = NULL;
+	RzILOpBool *check_ctr_is_zero = NULL;
+	RzILOpBool *check_cr_bit_is_one = NULL;
 #else
 	ut8 bo = PPC_READ_BO_FIELD;
 	ut8 bi = PPC_READ_BI_FIELD;
-	RzILOpPure *bo_0;
-	RzILOpPure *bo_1;
-	RzILOpPure *bo_2;
-	RzILOpPure *bo_3;
-	RzILOpPure *cr;
-	RzILOpPure *cr_bit;
+	RzILOpPure *bo_0 = NULL;
+	RzILOpPure *bo_1 = NULL;
+	RzILOpPure *bo_2 = NULL;
+	RzILOpPure *bo_3 = NULL;
+	RzILOpPure *cr = NULL;
+	RzILOpPure *cr_bit = NULL;
 #endif
-	RzILOpPure *ctr_cond_fullfilled;
-	RzILOpPure *cr_cond_fullfilled;
+	RzILOpPure *ctr_cond_fullfilled = NULL;
+	RzILOpPure *cr_cond_fullfilled = NULL;
 
 	switch (id) {
 	default:
@@ -738,27 +751,33 @@ RZ_IPI RZ_OWN RzILOpPure *ppc_get_branch_cond(const csh handle, RZ_BORROW cs_ins
 	case PPC_INS_BCLR:
 	case PPC_INS_BCLRL:
 #if CS_NEXT_VERSION >= 6
+	{
+		decr_ctr = ppc_il_get_bool(cs_ppc_bc_decr_ctr(bo));
+		test_cr_bit = ppc_il_get_bool(cs_ppc_bc_cr_is_tested(bo));
+		check_ctr_is_zero = ppc_il_get_bool(cs_ppc_bc_tests_ctr_is_zero(bo));
+		check_cr_bit_is_one = ppc_il_get_bool(cs_ppc_bc_cr_bit_is_one(bo));
 		ctr_cond_fullfilled = ITE(decr_ctr, XOR(NON_ZERO(VARG("ctr")), check_ctr_is_zero), IL_TRUE);
-		cr_cond_fullfilled = ITE(test_cr_bit, XOR(get_cr_bit(bi + 32), INV(check_cr_bit_is_one)), IL_TRUE);
+		cr_cond_fullfilled = ITE(test_cr_bit, XOR(ppc_get_cr_bit(bi + 32), INV(check_cr_bit_is_one)), IL_TRUE);
 		return AND(ctr_cond_fullfilled, cr_cond_fullfilled);
+	}
 #else
 		// BO_2 == 0: Decrement CTR
 		// BO_2 == 1: Don't use CTR
-		bo_2 = NON_ZERO(LOGAND(UN(5, 0b00100), VARLP("bo")));
+		bo_2 = NON_ZERO(LOGAND(UN(5, 0x04), VARLP("bo")));
 
 		// BO_3 == 0: Check CTR != 0
 		// BO_3 == 1: Check CTR == 0
-		bo_3 = NON_ZERO(LOGAND(UN(5, 0b00010), VARLP("bo")));
+		bo_3 = NON_ZERO(LOGAND(UN(5, 0x02), VARLP("bo")));
 		ctr_cond_fullfilled = OR(bo_2, XOR(NON_ZERO(VARG("ctr")), bo_3)); // BO_2 | (CTR_M:63 ≠ 0) ⊕ BO_3
 
 		// BO_0 == 0: Check CR_bi
 		// BO_0 == 1: Don't check CR_bi
-		bo_0 = NON_ZERO(LOGAND(UN(5, 0b10000), VARLP("bo")));
+		bo_0 = NON_ZERO(LOGAND(UN(5, 0x10), VARLP("bo")));
 
 		// BO_1 == 0: Check CR_bi == 0
 		// BO_1 == 1: Check CR_bi == 1
-		bo_1 = NON_ZERO(LOGAND(UN(5, 0b01000), VARLP("bo")));
-		cr_cond_fullfilled = OR(bo_0, XOR(get_cr_bit(bi + 32), INV(bo_1))); //  BO_0 | (CR_BI+32 ≡ BO_1)
+		bo_1 = NON_ZERO(LOGAND(UN(5, 0x08), VARLP("bo")));
+		cr_cond_fullfilled = OR(bo_0, XOR(ppc_get_cr_bit(bi + 32), INV(bo_1))); //  BO_0 | (CR_BI+32 ≡ BO_1)
 		return LET("bo", UN(5, bo), AND(cr_cond_fullfilled, ctr_cond_fullfilled));
 #endif
 	case PPC_INS_BCCTR:
@@ -794,12 +813,14 @@ RZ_IPI RZ_OWN RzILOpPure *ppc_get_branch_cond(const csh handle, RZ_BORROW cs_ins
 	case PPC_INS_BGECTRL:
 #endif
 #if CS_NEXT_VERSION >= 6
-		cr_cond_fullfilled = AND(test_cr_bit, XOR(get_cr_bit(bi + 32), INV(check_cr_bit_is_one)));
+		test_cr_bit = ppc_il_get_bool(cs_ppc_bc_cr_is_tested(bo));
+		check_cr_bit_is_one = ppc_il_get_bool(cs_ppc_bc_cr_bit_is_one(bo));
+		cr_cond_fullfilled = AND(test_cr_bit, XOR(ppc_get_cr_bit(bi + 32), INV(check_cr_bit_is_one)));
 		return cr_cond_fullfilled;
 #else
-		bo_0 = NON_ZERO(LOGAND(UN(5, 0b10000), VARLP("bo")));
-		bo_1 = NON_ZERO(LOGAND(UN(5, 0b01000), VARLP("bo")));
-		cr_cond_fullfilled = OR(bo_0, XOR(get_cr_bit(bi + 32), INV(bo_1))); //  BO_0 | (CR_BI+32 ≡ BO_1)
+		bo_0 = NON_ZERO(LOGAND(UN(5, 0x10), VARLP("bo")));
+		bo_1 = NON_ZERO(LOGAND(UN(5, 0x08), VARLP("bo")));
+		cr_cond_fullfilled = OR(bo_0, XOR(ppc_get_cr_bit(bi + 32), INV(bo_1))); //  BO_0 | (CR_BI+32 ≡ BO_1)
 
 		return LET("bo", UN(5, bo), cr_cond_fullfilled);
 	// CTR != 0

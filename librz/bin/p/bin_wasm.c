@@ -11,6 +11,7 @@
 
 #include "wasm/wasm.h"
 #include "../format/wasm/wasm.h"
+#include "../format/wasm/wasm_structs.h"
 
 static bool check_buffer(RzBuffer *rbuf) {
 	ut8 buf[4] = { 0 };
@@ -90,7 +91,7 @@ static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 	RzBinSection *ptr = NULL;
 	RzBinWasmSection *sec;
 
-	if (!(ret = rz_pvector_new((RzPVectorFree)free))) {
+	if (!(ret = rz_pvector_new((RzPVectorFree)rz_bin_section_free))) {
 		return NULL;
 	}
 	if (!(secs = rz_bin_wasm_get_sections(bin))) {
@@ -100,7 +101,6 @@ static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 	RzListIter *iter;
 	rz_list_foreach (secs, iter, sec) {
 		if (!(ptr = RZ_NEW0(RzBinSection))) {
-			rz_list_free(secs);
 			rz_pvector_free(ret);
 			return NULL;
 		}
@@ -223,6 +223,64 @@ bad_alloc:
 	return NULL;
 }
 
+/**
+ * \brief Finds the symbol of a function by its index in the WASM function index space
+ *
+ * Imported functions come first, then the ones defined in the module. symbols() keeps
+ * that order, but also lists the imported tables, memories and globals, which have
+ * their own index spaces.
+ */
+static RZ_BORROW const RzBinSymbol *function_by_index(RzBinFile *bf, ut32 idx) {
+	const RzPVector *symbols = bf && bf->o ? rz_bin_object_get_symbols(bf->o) : NULL;
+	if (!symbols) {
+		return NULL;
+	}
+	void **it;
+	rz_pvector_foreach (symbols, it) {
+		const RzBinSymbol *sym = *it;
+		if (RZ_STR_NE(sym->type, RZ_BIN_TYPE_FUNC_STR)) {
+			continue;
+		}
+		if (!idx) {
+			return sym;
+		}
+		idx--;
+	}
+	return NULL;
+}
+
+/**
+ * \brief Returns the address of an item of the module, used to analyze WASM
+ *
+ * \param bf The binary file
+ * \param type 'f' function
+ * \param idx Index of the function
+ * \return The address; UT64_MAX when there is no such function or it is imported
+ */
+static ut64 get_offset(RzBinFile *bf, int type, int idx) {
+	const RzBinSymbol *sym = type == 'f' ? function_by_index(bf, (ut32)idx) : NULL;
+	if (!sym || sym->is_imported) {
+		return UT64_MAX;
+	}
+	return rz_bin_object_get_vaddr(bf->o, sym->paddr, sym->vaddr);
+}
+
+/**
+ * \brief Returns the name of an item of the module, used to disassemble WASM
+ *
+ * \param bf The binary file
+ * \param type 'f' function
+ * \param idx Index of the function
+ * \return The name, prefixed with "imp." for an import; NULL when there is no such function
+ */
+static RZ_OWN char *get_name(RzBinFile *bf, int type, int idx) {
+	const RzBinSymbol *sym = type == 'f' ? function_by_index(bf, (ut32)idx) : NULL;
+	if (!sym || !sym->name) {
+		return NULL;
+	}
+	return rz_str_newf("%s%s", sym->is_imported ? "imp." : "", sym->name);
+}
+
 static RzPVector /*<RzBinImport *>*/ *imports(RzBinFile *bf) {
 	RzBinWasmObj *bin = NULL;
 	RzList *imports = NULL;
@@ -300,22 +358,8 @@ static RzBinInfo *info(RzBinFile *bf) {
 }
 
 static ut64 size(RzBinFile *bf) {
-	if (!bf || !bf->buf) {
-		return 0;
-	}
-	return rz_buf_size(bf->buf);
-}
-
-/* inspired in http://www.phreedom.org/solar/code/tinype/tiny.97/tiny.asm */
-static RzBuffer *create(RzBin *bin, const ut8 *code, int codelen, const ut8 *data, int datalen, RzBinArchOptions *opt) {
-	RzBuffer *buf = rz_buf_new_with_bytes(NULL, 0);
-#define B(x, y) rz_buf_append_bytes(buf, (const ut8 *)(x), y)
-#define D(x)    rz_buf_append_ut32(buf, x)
-	B("\x00"
-	  "asm",
-		4);
-	B("\x01\x00\x00\x00", 4);
-	return buf;
+	RzBinWasmObj *bin = bf && bf->o ? bf->o->bin_obj : NULL;
+	return bin ? bin->size : 0;
 }
 
 static RzPVector /*<RzBinString *>*/ *strings(RzBinFile *bf) {
@@ -517,6 +561,11 @@ static RzStructuredData *wasm_memories_structure(RzBinFile *bf) {
 		if (!m) {
 			rz_structured_data_free(arr);
 			return NULL;
+		}
+		rz_structured_data_map_add_unsigned(m, "flags", memory->limits.flags, false);
+		rz_structured_data_map_add_unsigned(m, "initial", memory->limits.initial, false);
+		if (memory->limits.flags) {
+			rz_structured_data_map_add_unsigned(m, "maximum", memory->limits.maximum, false);
 		}
 
 		rz_structured_data_array_add(arr, m);
@@ -812,8 +861,10 @@ RzBinPlugin rz_bin_plugin_wasm = {
 	.imports = &imports,
 	.info = &info,
 	.libs = &libs,
-	.create = &create,
+	.create = &wasm_create,
 	.strings = &strings,
+	.get_offset = &get_offset,
+	.get_name = &get_name,
 	.bin_structure = &wasm_structure
 };
 

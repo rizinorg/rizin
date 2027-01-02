@@ -40,7 +40,7 @@ bool test_analysis_switch_op_load() {
 	mu_assert_eq(sop->min_val, 42, "min val");
 	mu_assert_eq(sop->max_val, 45, "max val");
 	mu_assert_eq(sop->def_val, 46, "def val");
-	mu_assert_true(rz_list_empty(sop->cases), "no cases");
+	mu_assert_true(rz_pvector_empty(sop->cases), "no cases");
 	rz_analysis_switch_op_free(sop);
 
 	str = strdup("{\"addr\":1337,\"min\":42,\"max\":45,\"def\":46,\"cases\":[{\"addr\":1339,\"jump\":57005,\"value\":42},{\"addr\":1340,\"jump\":48879,\"value\":43}]}");
@@ -53,12 +53,12 @@ bool test_analysis_switch_op_load() {
 	mu_assert_eq(sop->min_val, 42, "min val");
 	mu_assert_eq(sop->max_val, 45, "max val");
 	mu_assert_eq(sop->def_val, 46, "def val");
-	mu_assert_eq(rz_list_length(sop->cases), 2, "cases count");
-	RzAnalysisCaseOp *cop = rz_list_get_n(sop->cases, 0);
+	mu_assert_eq(rz_pvector_len(sop->cases), 2, "cases count");
+	RzAnalysisCaseOp *cop = rz_pvector_at(sop->cases, 0);
 	mu_assert_eq(cop->addr, 1339, "addr");
 	mu_assert_eq(cop->jump, 0xdead, "jump");
 	mu_assert_eq(cop->value, 42, "value");
-	cop = rz_list_get_n(sop->cases, 1);
+	cop = rz_pvector_at(sop->cases, 1);
 	mu_assert_eq(cop->addr, 1340, "addr");
 	mu_assert_eq(cop->jump, 0xbeef, "jump");
 	mu_assert_eq(cop->value, 43, "value");
@@ -638,6 +638,89 @@ bool test_analysis_var_load() {
 	mu_end;
 }
 
+bool test_analysis_var_dwarf_unresolved() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	rz_analysis_use(analysis, "x86");
+	rz_analysis_set_bits(analysis, 64);
+	rz_type_db_init(analysis->typedb, TEST_BUILD_TYPES_DIR, "x86", 64, "linux");
+
+	Sdb *db = sdb_new0();
+	sdb_set(db, "0x539",
+		"{\"name\":\"hirsch\",\"bits\":64,\"type\":0,\"stack\":0,\"maxstack\":0,\"ninstr\":0,\"bp_frame\":true,\"bbs\":[],"
+		"\"vars\":["
+		"{\"name\":\"dw_stack\",\"type\":\"int64_t\",\"storage\":{\"type\":\"stack\",\"stack\":-8},\"origin\":\"DWARF\",\"dw_var\":200},"
+		"{\"name\":\"dw_pending\",\"type\":\"int64_t\",\"storage\":{\"type\":\"eval_pending\",\"eval_pending\":100},\"origin\":\"DWARF\",\"dw_var\":100}"
+		"]}");
+
+	bool succ = rz_serialize_analysis_functions_load(db, analysis, NULL);
+	mu_assert("load success", succ);
+
+	RzAnalysisFunction *f = rz_analysis_get_function_at(analysis, 1337);
+	mu_assert_notnull(f, "function");
+	mu_assert_eq(rz_pvector_len(&f->vars), 2, "vars count");
+
+	RzAnalysisVar *v_stack = rz_analysis_function_get_var_byname(f, "dw_stack");
+	mu_assert_notnull(v_stack, "dw_stack var");
+	mu_assert_eq(v_stack->origin.kind, RZ_ANALYSIS_VAR_ORIGIN_DWARF, "dw_stack origin");
+	mu_assert_eq(v_stack->origin.dw_var_off, 200, "dw_stack dw_var_off");
+	mu_assert_null(rz_analysis_var_get_dwarf(analysis, v_stack), "dw_stack unresolved");
+
+	RzAnalysisVar *v_pending = rz_analysis_function_get_var_byname(f, "dw_pending");
+	mu_assert_notnull(v_pending, "dw_pending var");
+	mu_assert_eq(v_pending->origin.kind, RZ_ANALYSIS_VAR_ORIGIN_DWARF, "dw_pending origin");
+	mu_assert_eq(v_pending->origin.dw_var_off, 100, "dw_pending dw_var_off");
+	mu_assert_eq(v_pending->storage.type, RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING, "dw_pending storage type");
+	mu_assert_eq(v_pending->storage.dw_var_off, 100, "dw_pending storage dw_var_off");
+	mu_assert_null(rz_analysis_var_get_dwarf(analysis, v_pending), "dw_pending unresolved");
+
+	// Exercise var_comparator() with unresolved DWARF variables (100 should sort before 200)
+	RzAnalysisFcnVarsCache cache = { 0 };
+	rz_analysis_fcn_vars_cache_init(analysis, &cache, f);
+	mu_assert_eq(rz_list_length(cache.sorted_vars), 2, "sorted vars count");
+	mu_assert_ptreq(rz_list_get_n(cache.sorted_vars, 0), v_pending, "first sorted var");
+	mu_assert_ptreq(rz_list_get_n(cache.sorted_vars, 1), v_stack, "second sorted var");
+	rz_analysis_fcn_vars_cache_fini(&cache);
+
+	// Exercise storage_is_loclist() via rz_analysis_var_storage_to_string()
+	char *stor_str = rz_analysis_var_storage_to_string(analysis, v_pending, &v_pending->storage);
+	mu_assert_streq(stor_str, "...", "eval_pending storage string");
+	free(stor_str);
+
+	// Exercise rz_analysis_var_storage_dump_pj() for eval_pending
+	PJ *pj = pj_new();
+	pj_o(pj);
+	rz_analysis_var_storage_dump_pj(pj, v_pending, &v_pending->storage);
+	pj_end(pj);
+	mu_assert_streq(pj_string(pj), "{\"storage\":{\"type\":\"eval_pending\",\"eval_pending\":100}}", "eval_pending storage json");
+	pj_free(pj);
+
+	// Save back and verify lossless round-trip
+	Sdb *saved = sdb_new0();
+	rz_serialize_analysis_functions_save(saved, analysis);
+	assert_sdb_json_eq(saved, db, "unresolved dwarf vars round-trip save");
+	sdb_free(saved);
+
+	// Exercise debug_info replacement lifecycle (oob UAF regression check)
+	RzBinDwarfLocation dummy_loc = { .kind = RzBinDwarfLocationKind_LOCLIST };
+	RzAnalysisDwarfVariable dummy = { .offset = 100, .location = &dummy_loc };
+	ht_up_insert(analysis->debug_info->variable_by_offset, dummy.offset, &dummy);
+	mu_assert_ptreq(rz_analysis_var_get_dwarf(analysis, v_pending), &dummy, "dwarf var resolved");
+	stor_str = rz_analysis_var_storage_to_string(analysis, v_pending, &v_pending->storage);
+	mu_assert_streq(stor_str, "LOCLIST", "resolved loclist storage string");
+	free(stor_str);
+
+	rz_analysis_debug_info_free(rz_analysis_get_debug_info(analysis));
+	rz_analysis_set_debug_info(analysis, rz_analysis_debug_info_new());
+	mu_assert_null(rz_analysis_var_get_dwarf(analysis, v_pending), "dwarf var null after debug_info replace");
+	stor_str = rz_analysis_var_storage_to_string(analysis, v_pending, &v_pending->storage);
+	mu_assert_streq(stor_str, "...", "unresolved storage string after debug_info replace");
+	free(stor_str);
+
+	sdb_free(db);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 Sdb *xrefs_ref_db() {
 	Sdb *db = sdb_new0();
 	sdb_set(db, "0x29a", "[{\"to\":333,\"type\":\"s\"}]");
@@ -734,6 +817,30 @@ bool test_analysis_xrefs_load() {
 	mu_assert_eq(((RzAnalysisXRef *)rz_list_get_n(xrefs, 1))->to, 4243, "xref to");
 	mu_assert_eq(((RzAnalysisXRef *)rz_list_get_n(xrefs, 1))->type, RZ_ANALYSIS_XREF_TYPE_CODE, "xref type");
 	rz_list_free(xrefs);
+
+	sdb_free(db);
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
+static bool always_invalid_offset(RzIO *io, ut64 offset, int hasperm) {
+	(void)io;
+	(void)offset;
+	(void)hasperm;
+	return false;
+}
+
+bool test_analysis_xrefs_load_unmapped_io() {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	analysis->iob.is_valid_offset = always_invalid_offset;
+
+	mu_assert_false(rz_analysis_xrefs_set(analysis, 0x1337, 4242, RZ_ANALYSIS_XREF_TYPE_CALL),
+		"rz_analysis_xrefs_set should still honor is_valid_offset");
+
+	Sdb *db = xrefs_ref_db();
+	bool succ = rz_serialize_analysis_xrefs_load(db, analysis, NULL);
+	mu_assert("load success with unmapped io", succ);
+	mu_assert_eq(rz_analysis_xrefs_count(analysis), 7, "all serialized xrefs loaded despite empty io");
 
 	sdb_free(db);
 	rz_analysis_free(analysis);
@@ -1504,6 +1611,64 @@ bool test_analysis_load() {
 	mu_end;
 }
 
+bool test_analysis_function_lib_roundtrip(void) {
+	RzAnalysis *a = rz_analysis_new(NULL);
+	mu_assert_notnull(a, "analysis new");
+	RzAnalysisFunction *lib_f = rz_analysis_create_function(a, "flirt.puts", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *usr_f = rz_analysis_create_function(a, "fcn.00002000", 0x2000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(lib_f, "lib_f");
+	mu_assert_notnull(usr_f, "usr_f");
+	rz_analysis_function_set_lib(lib_f, true, "mingw64-crt");
+	mu_assert_true(lib_f->is_lib, "lib_f is_lib");
+	mu_assert_streq(lib_f->lib_name, "mingw64-crt", "lib_f lib_name");
+	mu_assert_false(usr_f->is_lib, "usr_f not is_lib");
+	mu_assert_null(usr_f->lib_name, "usr_f lib_name null");
+
+	Sdb *db = sdb_new0();
+	mu_assert_notnull(db, "sdb");
+	rz_serialize_analysis_functions_save(db, a);
+	rz_analysis_free(a);
+
+	RzAnalysis *b = rz_analysis_new(NULL);
+	mu_assert_notnull(b, "analysis reload");
+	mu_assert_true(rz_serialize_analysis_functions_load(db, b, NULL), "load functions");
+	sdb_free(db);
+
+	RzAnalysisFunction *rl = rz_analysis_get_function_at(b, 0x1000);
+	RzAnalysisFunction *ru = rz_analysis_get_function_at(b, 0x2000);
+	mu_assert_notnull(rl, "reloaded lib_f");
+	mu_assert_notnull(ru, "reloaded usr_f");
+	mu_assert_true(rl->is_lib, "reloaded is_lib");
+	mu_assert_streq(rl->lib_name, "mingw64-crt", "reloaded lib_name");
+	mu_assert_false(ru->is_lib, "reloaded usr is_lib");
+	mu_assert_null(ru->lib_name, "reloaded usr lib_name");
+
+	rz_analysis_function_set_lib(rl, false, "ignored");
+	mu_assert_false(rl->is_lib, "cleared is_lib");
+	mu_assert_null(rl->lib_name, "cleared lib_name");
+	rz_analysis_free(b);
+
+	// Malformed .rzdb entries: lib_name without lib=true or empty lib_name must normalize to NULL
+	Sdb *bad_db = sdb_new0();
+	mu_assert_notnull(bad_db, "bad_db");
+	sdb_set(bad_db, "0x3000", "{\"name\":\"orphan_lib\",\"bits\":64,\"type\":0,\"stack\":0,\"maxstack\":0,\"ninstr\":0,\"lib_name\":\"stray\",\"bbs\":[]}");
+	sdb_set(bad_db, "0x4000", "{\"name\":\"empty_lib\",\"bits\":64,\"type\":0,\"stack\":0,\"maxstack\":0,\"ninstr\":0,\"lib\":true,\"lib_name\":\"\",\"bbs\":[]}");
+	RzAnalysis *c = rz_analysis_new(NULL);
+	mu_assert_notnull(c, "analysis malformed");
+	mu_assert_true(rz_serialize_analysis_functions_load(bad_db, c, NULL), "load malformed functions");
+	sdb_free(bad_db);
+	RzAnalysisFunction *orphan = rz_analysis_get_function_at(c, 0x3000);
+	RzAnalysisFunction *empty = rz_analysis_get_function_at(c, 0x4000);
+	mu_assert_notnull(orphan, "orphan");
+	mu_assert_notnull(empty, "empty");
+	mu_assert_false(orphan->is_lib, "orphan is_lib false");
+	mu_assert_null(orphan->lib_name, "orphan lib_name cleared when lib is false");
+	mu_assert_true(empty->is_lib, "empty is_lib true");
+	mu_assert_null(empty->lib_name, "empty string lib_name normalized to NULL");
+	rz_analysis_free(c);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_analysis_switch_op_save);
 	mu_run_test(test_analysis_switch_op_load);
@@ -1511,12 +1676,15 @@ int all_tests() {
 	mu_run_test(test_analysis_block_load);
 	mu_run_test(test_analysis_function_save);
 	mu_run_test(test_analysis_function_load);
+	mu_run_test(test_analysis_function_lib_roundtrip);
 	mu_run_test(test_analysis_function_noreturn_save);
 	mu_run_test(test_analysis_function_noreturn_load);
 	mu_run_test(test_analysis_var_save);
 	mu_run_test(test_analysis_var_load);
+	mu_run_test(test_analysis_var_dwarf_unresolved);
 	mu_run_test(test_analysis_xrefs_save);
 	mu_run_test(test_analysis_xrefs_load);
+	mu_run_test(test_analysis_xrefs_load_unmapped_io);
 	mu_run_test(test_analysis_meta_save);
 	mu_run_test(test_analysis_meta_load);
 	mu_run_test(test_analysis_hints_save);

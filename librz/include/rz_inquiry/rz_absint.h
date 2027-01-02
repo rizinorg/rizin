@@ -194,6 +194,7 @@ struct rz_absint_instance_t {
 
 	RzAnalysisILContext *il_ctx; ///< Context about available global vars and memory
 	HtUP *var_name_hashes; ///< Map of DJB2 hashes to variable names.
+	RzPVector /*<RzAbsIntState *>*/ state_pool; ///< Reusable abstract state slots for cloning/branching.
 	RZ_DEPRECATE const char *arch_name; ///< Name of architecture. Used only by work-arounds until we have RzArch.
 };
 

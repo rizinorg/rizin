@@ -8,8 +8,8 @@ static void rebase_bytes_v1(RzDyldRebaseInfo1 *rebase_info, ut8 *buf, ut64 offse
 	if (count < 8 || !rebase_info->toc || !rebase_info->entries) {
 		return;
 	}
-	int in_buf = 0;
-	while (in_buf < count) {
+	ut64 in_buf = 0;
+	while (in_buf < (ut64)count) {
 		ut64 offset_in_data = offset - rebase_info->start_of_data;
 		ut64 page_index = offset_in_data / rebase_info->page_size;
 		ut64 page_offset = offset_in_data % rebase_info->page_size;
@@ -36,7 +36,7 @@ static void rebase_bytes_v1(RzDyldRebaseInfo1 *rebase_info, ut8 *buf, ut64 offse
 		ut8 b = entry[entry_index];
 
 		if (b & (1 << offset_in_entry)) {
-			if (count - in_buf < 8) {
+			if ((ut64)count - in_buf < 8) {
 				break;
 			}
 			ut64 value = rz_read_le64(buf + in_buf);
@@ -55,8 +55,8 @@ static void rebase_bytes_v2(RzDyldRebaseInfo2 *rebase_info, ut8 *buf, ut64 offse
 	if (count < 8) {
 		return;
 	}
-	int in_buf = 0;
-	while (in_buf < count) {
+	ut64 in_buf = 0;
+	while (in_buf < (ut64)count) {
 		ut64 offset_in_data = offset - rebase_info->start_of_data;
 		ut64 page_index = offset_in_data / rebase_info->page_size;
 		ut64 page_offset = offset_in_data % rebase_info->page_size;
@@ -106,8 +106,8 @@ static void rebase_bytes_v3(RzDyldRebaseInfo3 *rebase_info, ut8 *buf, ut64 offse
 	if (count < 8) {
 		return;
 	}
-	int in_buf = 0;
-	while (in_buf < count) {
+	ut64 in_buf = 0;
+	while (in_buf < (ut64)count) {
 		ut64 offset_in_data = offset - rebase_info->start_of_data;
 		ut64 page_index = offset_in_data / rebase_info->page_size;
 		ut64 page_offset = offset_in_data % rebase_info->page_size;
@@ -155,6 +155,9 @@ static void rebase_bytes_v3(RzDyldRebaseInfo3 *rebase_info, ut8 *buf, ut64 offse
 }
 
 static RzDyldRebaseInfo *rebase_info_by_range(RzDyldRebaseInfos *infos, ut64 offset, ut64 count) {
+	if (!infos || !infos->entries || !infos->length) {
+		return NULL;
+	}
 	int imid;
 	int imin = 0;
 	int imax = infos->length - 1;

@@ -2,14 +2,39 @@ NAME=asm/callflag
 FILE==
 CMDS=<<EOF
 e asm.arch=x86
-f+ eax @ 33
-pa call eax
-f+ test @ eax
+e asm.bits=64
+f+ rax @ 33
+pa call rax
+f+ test @ rax
 pa call test
 EOF
 EXPECT=<<EOF
 ffd0
-e8fbffffff
+e81c000000
+EOF
+RUN
+
+NAME=asm/flags named like registers or keywords
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+f+ eax @ 0x50
+f+ dword @ 0x60
+f+ test @ 0x21
+pa mov eax, test
+pa mov eax, [test+4]
+pa mov dword [eax], 1
+pa .byte test
+s 0x100
+pa jmp test
+EOF
+EXPECT=<<EOF
+b821000000
+a125000000
+c70001000000
+21
+e91cffffff
 EOF
 RUN
 
@@ -17,7 +42,8 @@ NAME=asm.assembler
 FILE==
 CMDS=<<EOF
 e asm.arch=x86
-pa call eax
+e asm.bits=64
+pa call rax
 e asm.assembler=java
 pa bipush 33
 EOF

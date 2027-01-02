@@ -27,18 +27,21 @@ static inline RZ_UNUSED RzILOpBool *pic_il_check_borrow(RzILOpPure *x, RzILOpPur
 		AND(MSB(DUP(x)), AND(MSB(DUP(y)), MSB(DUP(res)))));
 }
 
+/** \brief Bit 3 of x, the most significant bit of the low nibble. */
+#define BIT3(x) MSB(UNSIGNED(4, x))
+
 /** \brief Computes digit carry-out flag (bit 3) for 8-bit addition. */
 static inline RZ_UNUSED RzILOpBool *pic_il_check_digit_carry(RzILOpPure *x, RzILOpPure *y, RzILOpPure *res) {
 	return OR(
-		AND(BITN(x, 3), BITN(y, 3)),
-		AND(OR(BITN(DUP(x), 3), BITN(DUP(y), 3)), INV(BITN(res, 3))));
+		AND(BIT3(x), BIT3(y)),
+		AND(OR(BIT3(DUP(x)), BIT3(DUP(y))), INV(BIT3(res))));
 }
 
 /** \brief Computes digit borrow (bit 3) flag for 8-bit subtraction. */
 static inline RZ_UNUSED RzILOpBool *pic_il_check_digit_borrow(RzILOpPure *x, RzILOpPure *y, RzILOpPure *res) {
 	return OR(
-		OR(AND(INV(BITN(x, 3)), BITN(y, 3)), AND(INV(BITN(DUP(x), 3)), BITN(res, 3))),
-		AND(BITN(DUP(x), 3), AND(BITN(DUP(y), 3), BITN(DUP(res), 3))));
+		OR(AND(INV(BIT3(x)), BIT3(y)), AND(INV(BIT3(DUP(x))), BIT3(res))),
+		AND(BIT3(DUP(x)), AND(BIT3(DUP(y)), BIT3(DUP(res)))));
 }
 
 #define CHECK_OVERFLOW(x, y, res)     pic_il_check_overflow(x, y, res)
@@ -46,6 +49,9 @@ static inline RZ_UNUSED RzILOpBool *pic_il_check_digit_borrow(RzILOpPure *x, RzI
 #define CHECK_BORROW(x, y, res)       pic_il_check_borrow(x, y, res)
 #define CHECK_DIGIT_CARRY(x, y, res)  pic_il_check_digit_carry(x, y, res)
 #define CHECK_DIGIT_BORROW(x, y, res) pic_il_check_digit_borrow(x, y, res)
+// C and DC of a subtraction are set when there is no borrow
+#define CHECK_NO_BORROW(x, y, res)       INV(pic_il_check_borrow(x, y, res))
+#define CHECK_NO_DIGIT_BORROW(x, y, res) INV(pic_il_check_digit_borrow(x, y, res))
 
 static inline RzILOpPure *bit_set(RzILOpPure *v, ut32 b, bool x) {
 	if (x) {

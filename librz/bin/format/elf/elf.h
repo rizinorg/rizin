@@ -134,6 +134,7 @@ typedef struct rz_bin_elf_section_t {
 typedef struct Elf_(rz_bin_elf_segment_t) {
 	Elf_(Phdr) data;
 	bool is_valid;
+	bool is_program; ///< True if the segment is in the program memory of a Harvard machine (Microchip PIC).
 } RzBinElfSegment;
 
 typedef struct rz_bin_elf_symbol_t {
@@ -169,6 +170,30 @@ typedef struct rz_bin_elf_reloc_t {
 } RzBinElfReloc;
 
 typedef struct rz_bin_elf_dt_dynamic_t RzBinElfDtDynamic; // elf_dynamic.h
+
+/**
+ * \brief The GOT and the gp that rizin defines for a MIPS relocatable object.
+ *
+ * An object has neither: the linker lays out the GOT and chooses gp. The GOT,
+ * gp and how the relocations use them are described in elf_mips_got.c.
+ */
+/// The thread pointer of MIPS is this many bytes after the start of the TLS block of the module.
+#define MIPS_TLS_TP_OFFSET 0x7000
+/// The DTP-relative offsets of MIPS are this many bytes before the offsets in the TLS block.
+#define MIPS_TLS_DTP_OFFSET 0x8000
+
+typedef struct rz_bin_elf_mips_got_t {
+	ut64 vaddr; ///< address of the GOT, which follows the targets of the relocations
+	ut64 size; ///< size of the GOT in bytes
+	ut64 entry_size; ///< size of an entry: the size of an address of the ELF class
+	ut64 gp; ///< value of gp (and of analysis.gp)
+	ut64 gp0; ///< gp the object was assembled for (ri_gp_value), part of the addends of its gp-relative relocations
+	size_t first_reloc; ///< index of the first relocation of the global entries, appended after the ones of the file
+	ut64 gp_disp; ///< ordinal of the _gp_disp symbol, or UT64_MAX
+	ut64 gnu_local_gp; ///< ordinal of the __gnu_local_gp symbol, or UT64_MAX
+	RzBuffer *buf; ///< contents of the GOT
+	HtUU *entry_of; ///< index of a relocation of the file => offset of its entry from the start of the GOT
+} RzBinElfMipsGot;
 
 /// A single file entry in a PT_NOTE of type NT_FILE
 typedef struct Elf_(rz_bin_elf_note_file_t) {
@@ -225,6 +250,7 @@ struct Elf_(rz_bin_elf_obj_t) {
 	ut64 size;
 
 	bool big_endian;
+	bool is_gnu_debugdata;
 	int bits;
 	ut64 baddr;
 	ut64 boffset;
@@ -249,10 +275,13 @@ struct Elf_(rz_bin_elf_obj_t) {
 	RzVector /*<RzBinElfSymbol>*/ *imports; // RzVector<RzBinElfSymbol>
 
 	HtUU *got_sym_id_off; ///< symbol id to GOT offset map.
+
+	RzBinElfMipsGot *mips_got; ///< GOT and gp of a MIPS relocatable object (see elf_mips_got.c), or NULL
 };
 
 // elf.c
 RZ_OWN ELFOBJ *Elf_(rz_bin_elf_new_buf)(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RzBinObjectLoadOptions *options);
+RZ_OWN ELFOBJ *Elf_(rz_bin_elf_new_gnu_debugdata_buf)(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RzBinObjectLoadOptions *options);
 void Elf_(rz_bin_elf_free)(RZ_NULLABLE ELFOBJ *bin);
 ut64 Elf_(rz_bin_elf_p2v)(RZ_NONNULL ELFOBJ *bin, ut64 paddr);
 ut64 Elf_(rz_bin_elf_v2p)(RZ_NONNULL ELFOBJ *bin, ut64 vaddr);
@@ -306,6 +335,14 @@ RZ_BORROW RzBinElfSymbol *Elf_(rz_bin_elf_get_import)(RZ_NONNULL ELFOBJ *bin, ut
 RZ_OWN RzVector /*<RzBinElfSymbol>*/ *Elf_(rz_bin_elf_analyse_imports)(RZ_NONNULL ELFOBJ *bin);
 bool Elf_(rz_bin_elf_has_imports)(RZ_NONNULL ELFOBJ *bin);
 
+// elf_mips_got.c
+RZ_OWN RzBinElfMipsGot *Elf_(rz_bin_elf_mips_got_new)(RZ_NONNULL ELFOBJ *bin);
+void Elf_(rz_bin_elf_mips_got_free)(RZ_NULLABLE RZ_OWN RzBinElfMipsGot *got);
+ut64 Elf_(rz_bin_elf_mips_got_entry)(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL const RzBinElfReloc *reloc);
+bool Elf_(rz_bin_elf_mips_got_is_entry)(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL const RzBinElfReloc *reloc);
+void Elf_(rz_bin_elf_mips_got_set)(RZ_NONNULL ELFOBJ *bin, ut64 vaddr, ut64 value);
+ut64 Elf_(rz_bin_elf_mips_tls_offset)(RZ_NONNULL ELFOBJ *bin, ut64 vaddr);
+
 // elf_map.c
 ut64 Elf_(rz_bin_elf_get_targets_map_base)(ELFOBJ *bin);
 
@@ -329,6 +366,8 @@ bool Elf_(rz_bin_elf_is_big_endian)(RZ_NONNULL ELFOBJ *bin);
 bool Elf_(rz_bin_elf_is_executable)(RZ_NONNULL ELFOBJ *bin);
 bool Elf_(rz_bin_elf_is_relocatable)(RZ_NONNULL ELFOBJ *bin);
 RZ_IPI ut32 Elf_(rz_bin_elf_addr_scale)(RZ_NONNULL ELFOBJ *bin);
+RZ_IPI RzStrEnc Elf_(rz_bin_elf_string_encoding)(RZ_NONNULL ELFOBJ *bin);
+RZ_IPI ut32 Elf_(rz_bin_elf_program_addr_scale)(RZ_NONNULL ELFOBJ *bin);
 bool Elf_(rz_bin_elf_is_static)(RZ_NONNULL ELFOBJ *bin);
 bool Elf_(rz_bin_elf_is_stripped)(RZ_NONNULL ELFOBJ *bin);
 int Elf_(rz_bin_elf_get_bits)(RZ_NONNULL ELFOBJ *bin);
@@ -428,5 +467,10 @@ bool Elf_(rz_bin_elf_has_symbols)(RZ_NONNULL ELFOBJ *bin);
 
 // elf_relocs_addend.c
 void Elf_(rz_bin_elf_relocs_read_addends)(RZ_NONNULL ELFOBJ *bin);
+
+// elf_create.c
+RZ_IPI RZ_OWN RzBuffer *elf32_create(RZ_NULLABLE RzBin *bin, RZ_NULLABLE const ut8 *code, int codelen, RZ_NULLABLE const ut8 *data, int datalen, RZ_NONNULL RzBinArchOptions *opt);
+RZ_IPI RZ_OWN RzBuffer *cgc_create(RZ_NULLABLE RzBin *bin, RZ_NULLABLE const ut8 *code, int codelen, RZ_NULLABLE const ut8 *data, int datalen, RZ_NONNULL RzBinArchOptions *opt);
+RZ_IPI RZ_OWN RzBuffer *elf64_create(RZ_NULLABLE RzBin *bin, RZ_NULLABLE const ut8 *code, int codelen, RZ_NULLABLE const ut8 *data, int datalen, RZ_NONNULL RzBinArchOptions *opt);
 
 #endif

@@ -20,18 +20,24 @@ static int disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 	return op->size;
 }
 
-static int assemble(const RzAsm *a, RzAsmOp *ao, const char *str) {
-	st32 slen = strlen(str);
-
+/**
+ * \brief Assembles one instruction.
+ *
+ * \param a     The RzAsm in use
+ * \param op    The output op (op->buf and op->size are set on success)
+ * \param buf   The instruction
+ * \param error Set to the failure reason, when not NULL
+ * \return The assemble status.
+ */
+static RzAsmAssembleStatus assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error) {
 	ut8 buffer[16];
-	ut32 written = avr_assembler(str, slen, buffer, sizeof(buffer), a->pc, a->cpu, a->big_endian);
-
+	ut32 written = avr_assembler(buf, strlen(buf), buffer, sizeof(buffer), a->pc, a->cpu, a->big_endian);
 	if (written < 1) {
-		return -1;
+		return RZ_ASM_ASSEMBLE_INVALID_INSTRUCTION;
 	}
-
-	rz_strbuf_setbin(&ao->buf, (const ut8 *)&buffer, written);
-	return (int)written;
+	rz_strbuf_setbin(&op->buf, buffer, written);
+	op->size = written;
+	return RZ_ASM_ASSEMBLE_OK;
 }
 
 static char **avr_cpu_descriptions() {

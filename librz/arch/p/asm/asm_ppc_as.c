@@ -7,7 +7,16 @@
 
 #define ASSEMBLER "RZ_PPC_AS"
 
-static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
+/**
+ * \brief Assembles one instruction with GNU as.
+ *
+ * \param a     The RzAsm in use
+ * \param op    The output op (op->buf and op->size are set on success)
+ * \param buf   The instruction
+ * \param error Set to the failure reason, when not NULL
+ * \return The assemble status.
+ */
+static RzAsmAssembleStatus assemble(RZ_NONNULL const RzAsm *a, RZ_NONNULL RzAsmOp *op, RZ_NONNULL const char *buf, RZ_NULLABLE RZ_OUT char **error) {
 #if __powerpc__
 	char *as = "as";
 #else
@@ -17,7 +26,7 @@ static int assemble(const RzAsm *a, RzAsmOp *op, const char *buf) {
 	snprintf(cmd_opt, sizeof(cmd_opt), "-mregnames -a%d %s",
 		a->bits, a->big_endian ? "-be" : "-le");
 	return binutils_assemble(a, op, buf,
-		as, ASSEMBLER, "", cmd_opt);
+		as, ASSEMBLER, "", cmd_opt, error);
 }
 
 RzAsmPlugin rz_asm_plugin_ppc_as = {

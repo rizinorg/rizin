@@ -142,6 +142,9 @@ static bool has_already_been_processed(ELFOBJ *bin, ut64 offset, HtUU *set) {
 }
 
 static bool get_relocs_entry(ELFOBJ *bin, RzBinElfSection *section, RzVector /*<RzBinElfReloc>*/ *relocs, struct relocs_segment *segment, HtUU *set) {
+	if (!segment->entry_size) {
+		return false;
+	}
 	for (ut64 entry_offset = 0; entry_offset < segment->size; entry_offset += segment->entry_size) {
 		if (has_already_been_processed(bin, segment->offset + entry_offset, set)) {
 			continue;
@@ -172,6 +175,10 @@ static bool get_relocs_entry_from_dt_dynamic_aux(ELFOBJ *bin, RzVector /*<RzBinE
 	if (!Elf_(rz_bin_elf_get_dt_info)(bin, dt_addr, &addr) || !Elf_(rz_bin_elf_get_dt_info)(bin, dt_size, &size)) {
 		return true;
 	}
+	if (!size) {
+		// an empty table, whose address can be 0
+		return true;
+	}
 
 	ut64 offset = Elf_(rz_bin_elf_v2p)(bin, addr);
 	if (offset == UT64_MAX) {
@@ -199,6 +206,10 @@ static bool get_relocs_entry_from_dt_dynamic(ELFOBJ *bin, RzVector /*<RzBinElfRe
 	}
 
 	if (Elf_(rz_bin_elf_get_dt_info)(bin, DT_RELENT, &entry_size)) {
+		if (!entry_size) {
+			return false;
+		}
+
 		if (!get_relocs_entry_from_dt_dynamic_aux(bin, relocs, DT_REL, DT_RELSZ, entry_size, DT_REL, set)) {
 			return false;
 		}
@@ -241,6 +252,82 @@ static bool get_relocs_entry_from_sections(ELFOBJ *bin, RzVector /*<RzBinElfRelo
 	return true;
 }
 
+/**
+ * \brief Adds a relocation for each entry of the global part of the MIPS GOT.
+ *
+ * The MIPS ABI has no dynamic relocations for these entries: the dynamic
+ * linker sets the entries that follow the DT_MIPS_LOCAL_GOTNO local ones to the
+ * addresses of the dynamic symbols from DT_MIPS_GOTSYM to DT_MIPS_SYMTABNO, in
+ * order. Each entry gets a R_MIPS_GLOB_DAT relocation, which sets it to its
+ * symbol, unless a relocation of the file already targets it. The entries end
+ * at the first one outside of the file, which bounds the count read from it.
+ *
+ * \param bin The ELF object, whose dynamic section is already read.
+ * \param relocs The relocations read from the file, which the new ones are appended to.
+ * \return false on allocation failure, true otherwise.
+ */
+static bool get_relocs_entry_from_mips_got(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL RZ_INOUT RzVector /*<RzBinElfReloc>*/ *relocs) {
+	if (bin->ehdr.e_machine != EM_MIPS && bin->ehdr.e_machine != EM_MIPS_RS3_LE && bin->ehdr.e_machine != EM_MIPS_X) {
+		return true;
+	}
+
+	ut64 got, local_gotno, gotsym, symtabno;
+	if (!Elf_(rz_bin_elf_get_dt_info)(bin, DT_PLTGOT, &got) ||
+		!Elf_(rz_bin_elf_get_dt_info)(bin, DT_MIPS_LOCAL_GOTNO, &local_gotno) ||
+		!Elf_(rz_bin_elf_get_dt_info)(bin, DT_MIPS_GOTSYM, &gotsym) ||
+		!Elf_(rz_bin_elf_get_dt_info)(bin, DT_MIPS_SYMTABNO, &symtabno) ||
+		gotsym >= symtabno) {
+		return true;
+	}
+
+	const ut64 entry_size = sizeof(Elf_(Addr));
+	if (UT64_ADD_OVFCHK(local_gotno, symtabno - gotsym) ||
+		UT64_MUL_OVFCHK(local_gotno + symtabno - gotsym, entry_size) ||
+		UT64_ADD_OVFCHK(got, (local_gotno + symtabno - gotsym) * entry_size)) {
+		return true;
+	}
+
+	HtUU *relocated = ht_uu_new();
+	if (!relocated) {
+		return false;
+	}
+	RzBinElfReloc *reloc;
+	rz_vector_foreach (relocs, reloc) {
+		if (!ht_uu_update(relocated, reloc->vaddr, 1)) {
+			ht_uu_free(relocated);
+			return false;
+		}
+	}
+
+	bool ok = true;
+	ut64 offset = got + local_gotno * entry_size;
+	for (ut64 sym = gotsym; sym < symtabno; sym++, offset += entry_size) {
+		RzBinElfReloc tmp = {
+			.sym = sym,
+			.type = R_MIPS_GLOB_DAT,
+			.mode = DT_RELA, // the entry holds no addend
+			.offset = offset,
+			.paddr = Elf_(rz_bin_elf_v2p)(bin, offset),
+			.vaddr = offset,
+		};
+		if (tmp.paddr == UT64_MAX) {
+			break;
+		}
+		bool found = false;
+		ht_uu_find(relocated, offset, &found);
+		if (found) {
+			continue;
+		}
+		if (!rz_vector_push(relocs, &tmp)) {
+			ok = false;
+			break;
+		}
+	}
+
+	ht_uu_free(relocated);
+	return ok;
+}
+
 RZ_OWN RzVector /*<RzBinElfReloc>*/ *Elf_(rz_bin_elf_relocs_new)(RZ_NONNULL ELFOBJ *bin) {
 	rz_return_val_if_fail(bin, NULL);
 
@@ -261,7 +348,8 @@ RZ_OWN RzVector /*<RzBinElfReloc>*/ *Elf_(rz_bin_elf_relocs_new)(RZ_NONNULL ELFO
 		return NULL;
 	}
 
-	if (!get_relocs_entry_from_sections(bin, result, set)) {
+	if (!get_relocs_entry_from_sections(bin, result, set) ||
+		!get_relocs_entry_from_mips_got(bin, result)) {
 		rz_vector_free(result);
 		ht_uu_free(set);
 		return NULL;

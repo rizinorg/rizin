@@ -112,8 +112,6 @@ adresl = 0x00
 adcon0 = 0x00
 stkptr = 0x00
 _sram = 0x00
-_stack = 0x00
-_skip = 0x00
 wregs = 0x00
 statuss = 0x00
 bsrs = 0x00
@@ -134,19 +132,19 @@ EOF
 EXPECT=<<EOF
 0x00000000    2 9352 -> 30   fcn.00000000
 0x00000006    1 2            fcn.00000006
-0x0000002c   26 784  -> 780  fcn.0000002c
+0x0000002c   29 784          fcn.0000002c
 0x0000033c    8 312          fcn.0000033c
 0x000004fa    1 6            fcn.000004fa
-0x00000500   22 446          fcn.00000500
+0x00000500   27 482          fcn.00000500
 0x00000734   21 506          fcn.00000734
-0x0000092e   15 4492 -> 660  fcn.0000092e
+0x0000092e   18 4516 -> 682  fcn.0000092e
 0x00000ebe    5 366          fcn.00000ebe
 0x0000102c    1 32           fcn.0000102c
 0x0000104c    8 4280 -> 310  fcn.0000104c
 0x000010de    1 2            fcn.000010de
 0x000010e0   11 278          fcn.000010e0
-0x000011f6   74 1802 -> 1526 fcn.000011f6
-0x00001682    3 196          fcn.00001682
+0x000011f6   77 1826 -> 1548 fcn.000011f6
+0x00001682    6 220  -> 218  fcn.00001682
 0x00001766    2 48           fcn.00001766
 0x00001ad4    6 218          fcn.00001ad4
 0x00001bae    1 244          fcn.00001bae
@@ -159,10 +157,10 @@ EXPECT=<<EOF
 0x0000220c    5 176          fcn.0000220c
 0x000022bc    1 28           fcn.000022bc
 0x000022d8    1 8            fcn.000022d8
-0x000022fe    7 156  -> 152  fcn.000022fe
+0x000022fe   10 158          fcn.000022fe
 0x0000239c    6 52           fcn.0000239c
-0x000023d0    6 92   -> 86   fcn.000023d0
-0x0000242c    1 28           fcn.0000242c
+0x000023d0    8 92           fcn.000023d0
+0x0000242c    9 66           fcn.0000242c
             ; CALL XREFS from fcn.00002104 @ 0x213c, 0x2182
 / fcn.0000002c();
 |           0x0000002c      movff fsr2l, postinc1
@@ -420,12 +418,13 @@ EXPECT=<<EOF
 |  ||||||   0x000002c0      movlw 0x1
 |  ||||||   0x000002c2      movwf indf2, 0
 |  ||||||   0x000002c4      movf  postdec1, 1, 0
-|  ||||||   0x000002c6      btfsc indf1, 7, 0
-..
-| |||||||   ; CODE XREF from fcn.0000002c @ 0x88
-| ||||`---> 0x000002cc      setf  indf2, 0
-| |||| ||   ; CODE XREF from fcn.0000002c @ +0x29e
-| `-------> 0x000002ce      decf  indf2, 0, 0
+| ,=======< 0x000002c6      btfsc indf1, 7, 0
+| |||||||   0x000002c8      bsf   intcon, 7, 0
+| `-------> 0x000002ca      bra   0x1
+|  ||||||   ; CODE XREF from fcn.0000002c @ 0x88
+|  |||`---> 0x000002cc      setf  indf2, 0
+|  ||| ||   ; CODE XREF from fcn.0000002c @ 0x2ca
+|  ||| ||   0x000002ce      decf  indf2, 0, 0
 |  |||,===< 0x000002d0      bnz   0x25
 |  ||||||   0x000002d2      movf  fsr2l, 0, 0
 |  ||||||   0x000002d4      addlw 0xf2
@@ -656,5 +655,31 @@ EXPECT=<<EOF
 |                                                        v
 |                                                        |
 `--------------------------------------------------------'
+EOF
+RUN
+
+NAME=pic midrange and baseline: page of call and goto
+FILE=malloc://0x8000
+CMDS=<<EOF
+e asm.arch=pic
+e asm.cpu=midrange
+wx 0a128a153926 @ 0x19c8 # bcf pclath, 4; bsf pclath, 3; call 0xc72
+ao @ 0x19cc~^jump
+wx 8e31392e @ 0x100 # movlp 0xe; goto 0xc72
+ao @ 0x102~^jump
+wx 3926 @ 0x200 # call 0xc72 without page selection
+ao @ 0x200~^jump
+wx 8a150a163926 @ 0x300 # bsf pclath, 3; bsf pclath, 4; call 0xc72
+ao @ 0x304~^jump
+e asm.cpu=baseline
+wx a305100a @ 0x400 # bsf status, 5; goto 0x20
+ao @ 0x402~^jump
+EOF
+EXPECT=<<EOF
+jump: 0x00001c72
+jump: 0x00001c72
+jump: 0x00000c72
+jump: 0x00003c72
+jump: 0x00000420
 EOF
 RUN

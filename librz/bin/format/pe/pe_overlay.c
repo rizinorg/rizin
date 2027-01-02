@@ -13,7 +13,7 @@ static void computeOverlayOffset(ut64 offset, ut64 size, ut64 file_size, ut64 *l
 }
 
 /* Inspired from https://github.com/erocarrera/pefile/blob/master/pefile.py#L5425 */
-int PE_(bin_pe_get_overlay)(RzBinPEObj *bin, ut64 *size) {
+ut64 PE_(bin_pe_get_overlay)(const PeObj *bin, ut64 *size) {
 	ut64 largest_offset = 0;
 	ut64 largest_size = 0;
 	*size = 0;
@@ -32,7 +32,7 @@ int PE_(bin_pe_get_overlay)(RzBinPEObj *bin, ut64 *size) {
 			&largest_size);
 	}
 
-	struct rz_bin_pe_section_t *sects = bin->sections;
+	struct pe_section_t *sects = bin->sections;
 	for (i = 0; !sects[i].last; i++) {
 		computeOverlayOffset(
 			sects[i].paddr,
@@ -64,12 +64,11 @@ int PE_(bin_pe_get_overlay)(RzBinPEObj *bin, ut64 *size) {
 	return 0;
 }
 
-int PE_(bin_pe_init_overlay)(RzBinPEObj *bin) {
+RZ_IPI void PE_(bin_pe_init_overlay)(RZ_NONNULL PeObj *bin) {
 	ut64 pe_overlay_size;
 	ut64 pe_overlay_offset = PE_(bin_pe_get_overlay)(bin, &pe_overlay_size);
 	if (pe_overlay_offset) {
 		sdb_num_set(bin->kv, "pe_overlay.offset", pe_overlay_offset);
 		sdb_num_set(bin->kv, "pe_overlay.size", pe_overlay_size);
 	}
-	return 0;
 }

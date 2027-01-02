@@ -224,6 +224,26 @@ bool test_rz_bv_set_from(void) {
 	mu_end;
 }
 
+static bool test_rz_bv_toggle_all(void) {
+	// The bits above the length must stay clear, or they show up in the value.
+	RzBitVector *bv = rz_bv_new_from_ut64(5, 0x15);
+	mu_assert_true(rz_bv_toggle_all(bv), "toggle 5 bits");
+	mu_assert_eq(rz_bv_to_ut64(bv), 0x0a, "toggled 5 bits");
+	rz_bv_free(bv);
+
+	bv = rz_bv_new_from_ut64(64, 0x00ff00ff12345678);
+	mu_assert_true(rz_bv_toggle_all(bv), "toggle 64 bits");
+	mu_assert_eq(rz_bv_to_ut64(bv), 0xff00ff00edcba987, "toggled 64 bits");
+	rz_bv_free(bv);
+
+	bv = rz_bv_new(68);
+	mu_assert_true(rz_bv_set_all(bv, true), "set 68 bits");
+	mu_assert_true(rz_bv_toggle_all(bv), "toggle 68 bits");
+	mu_assert_true(rz_bv_is_zero_vector(bv), "toggled 68 bits");
+	rz_bv_free(bv);
+	mu_end;
+}
+
 bool test_rz_bv_logic_large(void) {
 	RzBitVector *x, *y, *z;
 	RzBitVector *result;
@@ -2030,6 +2050,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bv_operation);
 	mu_run_test(test_rz_bv_logic);
 	mu_run_test(test_rz_bv_logic_large);
+	mu_run_test(test_rz_bv_toggle_all);
 	mu_run_test(test_rz_bv_algorithm32);
 	mu_run_test(test_rz_bv_algorithm128);
 	mu_run_test(test_rz_bv_add);

@@ -124,9 +124,42 @@ static bool is_special_symbol(ELFOBJ *bin, Elf_(Sym) * sym, const char *name) {
 	}
 }
 
-static const char *symbol_type_to_str(ELFOBJ *bin, RzBinElfSymbol *ret, Elf_(Sym) * sym) {
+/**
+ * \brief Tells whether a symbol is a branch label of the TI compilers: they emit
+ * their local labels ($C$L1, $C$L2, ...) as local STT_FUNC symbols of size 0,
+ * which would split every function at its branch targets.
+ * \param bin The ELF object
+ * \param sym The ELF symbol
+ * \param name Its name
+ * \return true for a TI compiler label
+ */
+static bool is_ti_compiler_label(RZ_NONNULL ELFOBJ *bin, RZ_NONNULL const Elf_(Sym) * sym, RZ_NULLABLE const char *name) {
+	switch (bin->ehdr.e_machine) {
+	case EM_TI_C6000:
+	case EM_TI_C2000:
+	case EM_TI_C5500:
+		break;
+	default:
+		return false;
+	}
+	return name && rz_str_startswith(name, "$C$") && !sym->st_size &&
+		ELF_ST_TYPE(sym->st_info) == STT_FUNC && ELF_ST_BIND(sym->st_info) == STB_LOCAL;
+}
+
+/**
+ * \brief Gives the RzBin type of a symbol
+ * \param bin The ELF object
+ * \param ret The symbol, with its name
+ * \param sym The ELF symbol
+ * \return The type
+ */
+static const char *symbol_type_to_str(RZ_NULLABLE ELFOBJ *bin, RZ_NULLABLE RzBinElfSymbol *ret, RZ_NONNULL Elf_(Sym) * sym) {
 	if (bin && ret && is_special_symbol(bin, sym, ret->name)) {
 		return RZ_BIN_TYPE_SPECIAL_SYM_STR;
+	}
+
+	if (bin && ret && is_ti_compiler_label(bin, sym, ret->name)) {
+		return RZ_BIN_TYPE_NOTYPE_STR;
 	}
 
 	if (bin && bin->ehdr.e_machine == EM_PARISC && ELF_ST_TYPE(sym->st_info) == STT_PARISC_MILLICODE) {
@@ -225,7 +258,7 @@ static bool convert_elf_symbol_entry(ELFOBJ *bin, struct symbols_segment *segmen
 	if (symbol->st_size == 0 && symbol->st_shndx == SHN_UNDEF && symbol->st_value == 0) {
 		elf_symbol->paddr = elf_symbol->vaddr = UT64_MAX;
 	} else {
-		const ut32 scale = Elf_(rz_bin_elf_addr_scale)(bin);
+		const ut32 scale = section && section->type == SHT_PROGBITS ? Elf_(rz_bin_elf_program_addr_scale)(bin) : Elf_(rz_bin_elf_addr_scale)(bin);
 		if (Elf_(rz_bin_elf_is_relocatable)(bin) && section) {
 			elf_symbol->paddr = section->offset + (ut64)symbol->st_value * scale;
 			elf_symbol->vaddr = Elf_(rz_bin_elf_p2v)(bin, elf_symbol->paddr);
@@ -306,6 +339,10 @@ static bool get_dynamic_elf_symbols(ELFOBJ *bin, RzVector /*<RzBinElfSymbol>*/ *
 		return true;
 	}
 
+	if (!entry_size) {
+		return true;
+	}
+
 	ut64 offset = Elf_(rz_bin_elf_v2p)(bin, addr);
 	if (offset == UT64_MAX) {
 		return true;
@@ -369,6 +406,9 @@ static bool get_section_elf_symbols(ELFOBJ *bin, RzVector /*<RzBinElfSymbol>*/ *
 
 static bool get_gnu_debugdata_elf_symbols(ELFOBJ *bin, RzVector /*<RzBinElfSymbol>*/ *result, RzBinElfSymbolFilter filter, HtUU *set) {
 	// Get symbols from .gnu_debugdata according to https://sourceware.org/gdb/onlinedocs/gdb/MiniDebugInfo.html
+	if (bin->is_gnu_debugdata) {
+		return false;
+	}
 	bool res = false;
 	const RzBinElfSection *gnu_debugdata = Elf_(rz_bin_elf_get_section_with_name)(bin, ".gnu_debugdata");
 	if (!gnu_debugdata) {
@@ -394,7 +434,7 @@ static bool get_gnu_debugdata_elf_symbols(ELFOBJ *bin, RzVector /*<RzBinElfSymbo
 		.loadaddr = 0,
 		.elf_load_sections = true,
 	};
-	ELFOBJ *debug_data_bin = Elf_(rz_bin_elf_new_buf)(dec_buf, &obj_opts);
+	ELFOBJ *debug_data_bin = Elf_(rz_bin_elf_new_gnu_debugdata_buf)(dec_buf, &obj_opts);
 	if (!debug_data_bin) {
 		goto dec_buf_err;
 	}

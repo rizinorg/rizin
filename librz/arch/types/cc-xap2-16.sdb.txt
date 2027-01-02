@@ -1,0 +1,15 @@
+default.cc=xap2
+
+xap2=cc
+cc.xap2.arg0=AL
+cc.xap2.arg1=AH
+cc.xap2.argn=stack
+cc.xap2.maxargs=2
+cc.xap2.ret=AL
+
+xap2_ah=cc
+cc.xap2_ah.arg0=AH
+cc.xap2_ah.arg1=AL
+cc.xap2_ah.argn=stack
+cc.xap2_ah.maxargs=2
+cc.xap2_ah.ret=AH

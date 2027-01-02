@@ -424,6 +424,9 @@ static ut64 get_main_offset_linux_64_pie(ELFOBJ *bin, ut64 entry, ut8 *buf) {
 		if (!memcmp(buf + 19, "\x45\x31\xc0\x31\xc9", 5)) {
 			bo = 24;
 		}
+	} else if (!memcmp(buf + 15, "\x45\x31\xc0\x31\xc9", 5)) {
+		// glibc >= 2.34 without CET endbr64: double xor for init and fini at +15
+		bo = 20;
 	}
 	if (buf[bo] == 0x48) {
 		ut8 ch = buf[bo + 1];
@@ -805,14 +808,10 @@ static riscv_attr_type get_riscv_attribute_from_section(RzBuffer *sec, ut64 attr
 	// now parse the tag-value array
 	while (curr < rz_buf_size(sec)) {
 		ut64 tag = 0;
-		ut32 num_bytes_read = rz_buf_uleb128_at(sec, curr, &tag);
-		curr += num_bytes_read;
-
-		if (num_bytes_read > 8) {
-			RZ_LOG_WARN("Can't interpret tag value between offsets %" PFMT64u "-%" PFMT64u ": "
-				    "tag is too large at %d bytes, parser can only represent 64-bit tags (skipped)\n",
-				curr - num_bytes_read, curr, num_bytes_read);
-			continue;
+		ut64 tag_offset = curr;
+		if (!rz_buf_read_uleb128_offset(sec, &curr, &tag)) {
+			RZ_LOG_ERROR("elf: cannot read the RISCV attribute tag at offset %" PFMT64u ": malformed or larger than 64 bits\n", tag_offset);
+			return RISCV_ATTR_NONE;
 		}
 		if (tag != attr_tag) {
 			continue;
@@ -1344,7 +1343,7 @@ static int get_modes_from_arm_aeabi_vendor_data(const char *data, ut32 size, boo
 			break;
 		}
 		ut32 subsubsection_size = rz_read_ble32(data + 1, big_endian);
-		if (subsubsection_size > size) {
+		if (subsubsection_size < 5 || subsubsection_size > size) {
 			RZ_LOG_WARN("ARM aeabi: sub-subsection size does not fit in subsection\n");
 			break;
 		}
@@ -1386,7 +1385,7 @@ static int get_modes_from_arm_attributes_section(ELFOBJ *bin) {
 		free(buf);
 		return modes;
 	}
-	const char *buf_end = buf + section->size + 1;
+	const char *buf_end = buf + section->size;
 
 	// The current format-version is just 'A'.
 	if (buf[0] != 'A') {
@@ -1397,9 +1396,9 @@ static int get_modes_from_arm_attributes_section(ELFOBJ *bin) {
 	bool big_endian = Elf_(rz_bin_elf_is_big_endian)(bin);
 
 	char *subsection_ptr = buf + 1;
-	while (buf_end > subsection_ptr + 4) {
+	while ((ut64)(buf_end - subsection_ptr) >= 4) {
 		const ut32 subsection_size = rz_read_ble32(subsection_ptr, big_endian);
-		if (subsection_size <= 4 || buf_end <= subsection_ptr + subsection_size) {
+		if (subsection_size <= 4 || subsection_size > (ut64)(buf_end - subsection_ptr)) {
 			RZ_LOG_WARN("ARM aeabi: subsection size\n");
 			break;
 		}
@@ -1407,7 +1406,7 @@ static int get_modes_from_arm_attributes_section(ELFOBJ *bin) {
 
 		// We are only interested in public ("aeabi") attributes subsection
 		const char aeabi[] = "aeabi";
-		if (!rz_str_cmp(&subsection_ptr[i], aeabi, sizeof(aeabi))) {
+		if (subsection_size >= i + sizeof(aeabi) && !rz_str_cmp(&subsection_ptr[i], aeabi, sizeof(aeabi))) {
 			i += sizeof(aeabi);
 			modes |= get_modes_from_arm_aeabi_vendor_data(&subsection_ptr[i], subsection_size - i, big_endian);
 		}
@@ -1545,6 +1544,41 @@ static char *get_cpu_c2000(ELFOBJ *bin) {
 	return rz_str_dup("c28x");
 }
 
+#define PIC_FAMILY_BASELINE 0x20
+#define PIC_FAMILY_MIDRANGE 0x40
+#define PIC_FAMILY_HIGHEND  0x80
+
+/**
+ * \brief Read the PIC family of an object built by Microchip XC8.
+ *
+ * XC8 does not use EI_OSABI for an OS ABI: its high nibble holds the family
+ * (0x20 baseline, 0x40/0x41/0x42 midrange and enhanced midrange, 0x80/0x82 PIC18),
+ * while e_flags is the same for every family.
+ * \param bin The ELF object
+ * \return One of the PIC_FAMILY_* values, or another value for an unknown family
+ */
+static ut8 pic_family(RZ_NONNULL ELFOBJ *bin) {
+	return bin->ehdr.e_ident[EI_OSABI] & 0xf0;
+}
+
+/**
+ * \brief Get the asm.cpu of a Microchip PIC object.
+ * \param bin The ELF object
+ * \return The CPU name, or NULL for an unknown family
+ */
+static RZ_OWN char *get_cpu_pic(RZ_NONNULL ELFOBJ *bin) {
+	switch (pic_family(bin)) {
+	case PIC_FAMILY_BASELINE:
+		return rz_str_dup("baseline");
+	case PIC_FAMILY_MIDRANGE:
+		return rz_str_dup("midrange");
+	case PIC_FAMILY_HIGHEND:
+		return rz_str_dup("highend");
+	default:
+		return NULL;
+	}
+}
+
 static char *get_cpu_h8xx(ELFOBJ *bin) {
 	if (bin->ehdr.e_machine == EM_H8_300H) {
 		return rz_str_dup("h8300h");
@@ -1562,8 +1596,8 @@ static char *get_cpu_h8xx(ELFOBJ *bin) {
 		// H8S
 		return rz_str_dup("h8300s");
 	} else if (bin->ehdr.e_flags == 0x830000) {
-		// cannot find this anywhere but is not H8300
-		return rz_str_dup("h8300h");
+		// E_H8_MACH_H8300HN of binutils: H8/300H in normal mode
+		return rz_str_dup("h8300hn");
 	}
 	return rz_str_dup("h8300");
 }
@@ -2182,6 +2216,8 @@ RZ_OWN char *Elf_(rz_bin_elf_get_cpu)(RZ_NONNULL ELFOBJ *bin) {
 		return get_cpu_h8xx(bin);
 	} else if (arch_is_riscv(bin)) {
 		return get_cpu_riscv(bin);
+	} else if (bin->ehdr.e_machine == EM_MCHP_PIC) {
+		return get_cpu_pic(bin);
 	}
 	return NULL;
 }
@@ -2432,6 +2468,51 @@ RZ_IPI ut32 Elf_(rz_bin_elf_addr_scale)(RZ_NONNULL ELFOBJ *bin) {
 }
 
 /**
+ * \brief Encoding of the strings of the object, when the target decides it.
+ *
+ * The char of the TI C2000 and C55x compilers has 16 bits, so their strings are
+ * UTF-16 in the byte order of the object.
+ *
+ * \param bin The ELF object
+ * \return UTF-16 for EM_TI_C2000 and EM_TI_C5500, otherwise RZ_STRING_ENC_GUESS
+ */
+RZ_IPI RzStrEnc Elf_(rz_bin_elf_string_encoding)(RZ_NONNULL ELFOBJ *bin) {
+	rz_return_val_if_fail(bin, RZ_STRING_ENC_GUESS);
+	switch (bin->ehdr.e_machine) {
+	case EM_TI_C2000:
+	case EM_TI_C5500:
+		return Elf_(rz_bin_elf_is_big_endian)(bin) ? RZ_STRING_ENC_UTF16BE : RZ_STRING_ENC_UTF16LE;
+	default:
+		return RZ_STRING_ENC_GUESS;
+	}
+}
+
+/**
+ * \brief How many bytes one unit of the object's program memory addresses covers.
+ *
+ * The Microchip PIC baseline and midrange families address the program memory in
+ * instruction words and the data memory in bytes, so XC8 writes the addresses of the
+ * program memory (sh_addr of SHT_PROGBITS sections, p_vaddr of their segments and
+ * st_value of their symbols) in words, and every size in bytes.
+ *
+ * \param bin The ELF object
+ * \return 2 for the PIC baseline and midrange families, otherwise rz_bin_elf_addr_scale()
+ */
+RZ_IPI ut32 Elf_(rz_bin_elf_program_addr_scale)(RZ_NONNULL ELFOBJ *bin) {
+	rz_return_val_if_fail(bin, 1);
+	if (bin->ehdr.e_machine != EM_MCHP_PIC) {
+		return Elf_(rz_bin_elf_addr_scale)(bin);
+	}
+	switch (pic_family(bin)) {
+	case PIC_FAMILY_BASELINE:
+	case PIC_FAMILY_MIDRANGE:
+		return 2;
+	default:
+		return 1;
+	}
+}
+
+/**
  * \brief Check if the binary is statically-linked library
  * \param elf binary
  * \return is_static ?
@@ -2600,7 +2681,8 @@ ut64 Elf_(rz_bin_elf_get_entry_offset)(RZ_NONNULL ELFOBJ *bin) {
 		return UT64_MAX;
 	}
 
-	ut64 entry = bin->ehdr.e_entry;
+	// e_entry counts 16-bit words on the C2000
+	ut64 entry = (ut64)bin->ehdr.e_entry * Elf_(rz_bin_elf_addr_scale)(bin);
 	if (entry) {
 		ut64 tmp = Elf_(rz_bin_elf_v2p)(bin, entry);
 		if (tmp == UT64_MAX) {

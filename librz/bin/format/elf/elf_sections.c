@@ -223,7 +223,8 @@ static bool set_elf_section_aux(ELFOBJ *bin, RzBinElfSection *section, Elf_(Shdr
 	} else {
 		if (shdr->sh_flags & SHF_ALLOC) {
 			// widen before scaling; see the note in elf_relocs.c
-			section->rva = (ut64)shdr->sh_addr * Elf_(rz_bin_elf_addr_scale)(bin);
+			const ut32 scale = shdr->sh_type == SHT_PROGBITS ? Elf_(rz_bin_elf_program_addr_scale)(bin) : Elf_(rz_bin_elf_addr_scale)(bin);
+			section->rva = (ut64)shdr->sh_addr * scale;
 		} else {
 			section->rva = UT64_MAX;
 		}

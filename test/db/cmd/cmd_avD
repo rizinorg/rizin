@@ -1519,7 +1519,6 @@ EXPECT=<<EOF
 / void call()
 |           ; var unsigned long arg4 @ rcx
 |           ; var int64_t arg3 @ rdx
-|           ; var unsigned long arg7 @ xmm0
 |           ; arg struct &dyn rust_any::Pet p @ COMPOSITE
 |           ; arg struct &dyn core::any::Any a @ COMPOSITE
 |           0x00013a80      push  r15                                  ; rust_any.rs:23 ; rust_any::call::he67fe7e46be4f205
@@ -1534,7 +1533,7 @@ EXPECT=<<EOF
 |           0x00013a98      mov   rsi, r14                             ; any.rs:201
 |           0x00013a9b      call  qword [rbx+0x18]                     ; Any::type_id: impl_T
 |           0x00013a9e      movdqa xmm0, xmmword [rsp]                 ; any.rs:764
-|           0x00013aa3      pcmpeqb xmm0, xmmword [data.00004d30]      ; arg7 ; Any downcast: impl_T
+|           0x00013aa3      pcmpeqb xmm0, xmmword [data.00004d30]      ; Any downcast: impl_T
 |           0x00013aab      pmovmskb ecx, xmm0
 |           0x00013aaf      xor   eax, eax
 |           0x00013ab1      cmp   ecx, data.0000ffff                   ; 0xffff ; "" ; arg4
@@ -1575,7 +1574,7 @@ EXPECT=<<EOF
 |           0x00008174      stp   fp, lr, [var_20h]
 |           0x00008178      stp   x20, x19, [var_10h]
 |           0x0000817c      add   fp, sp, 0x10
-|           ; DATA XREF from method._addr2line_1dc6989b2d131d62_::Context_gimli_a40298600a05aaa2_::read::endian_slice::EndianSlice_gimli_a40298600a05aaa2_::endianity::LittleEndian___.find_unit @ 0x17d38
+|           ; DATA XREF from dbg.find_unit<gimli::read::endian_slice::EndianSlice<gimli::endianity::LittleEndian>> @ 0x17d38
 |           0x00008180      ldr   x8, [x1, 0x18]                       ; rust_any.rs:21 ; arg2
 |           0x00008184      mov   x19, x3                              ; rust_any.rs ; arg4
 |           0x00008188      mov   x20, x2                              ; arg3

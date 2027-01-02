@@ -1,0 +1,123 @@
+NAME=xap2 analysis of a BlueLab VM application
+FILE=bins/xap/xap2_vm.app
+CMDS=<<EOF
+af @ 0x6ae
+af @ 0x6b4
+af @ 0xe192
+af @ 0xe19e
+af @ 0x26708
+afi~size @ 0x6ae
+afi~size @ 0x6b4
+afi~size @ 0xe192
+afi~size @ 0x26708
+e asm.bytes=true
+pdf @ 0xe19e
+afb @ 0xe19e
+ao @ 0x36~type,jump,fail,size
+ao @ 0xe192~type,stackop,stackptr
+ao @ 0xe19c~type,stackop,stackptr
+ao @ 0xe1aa~type,cond
+pi 1 @ 0x3dcf4
+ao @ 0x3dcf4~type,reg
+pi 1 @ 0x3f0
+ao @ 0x3f0~type
+pi 1 @ 0xa00
+ao @ 0xa00~type
+arp~=
+pi 1 @ 0x48a
+ao @ 0x48a~type
+e io.cache=true
+s 0xe19e
+aezi
+aezv Y 0x1000
+aezv X 0x1234
+aezv XH 0x1
+aezs 6
+aezv PC
+aezv Y
+p8 4 @ 0x2001ffc
+EOF
+EXPECT=<<EOF
+size: 6
+size: 6
+size: 12
+size: 10
+/ fcn.0000e19e();
+|           0x0000e19e      0bfe           enterl #0x0002
+|           0x0000e1a0      1400           ld    AL, #0x0000
+|           0x0000e1a2      00051936       ld    X, @0x0536
+|           0x0000e1a6      007d9a04       tst   @(0x7d04, X)
+|       ,=< 0x0000e1aa      f404           beq   0xe1b2
+|       |   0x0000e1ac      007d1a04       ld    X, @(0x7d04, X)
+|       |   0x0000e1b0      1600           ld    AL, @(0x0000, X)
+\       `-> 0x0000e1b2      0ffe           leavel #0x0002
+0x0000e19e 0x0000e1ac 00:0000 14 j 0x0000e1b2 f 0x0000e1ac
+0x0000e1ac 0x0000e1b2 00:0000 6 j 0x0000e1b2
+0x0000e1b2 0x0000e1b4 00:0000 2
+size: 4
+type: call
+jump: 0x00004fa0
+fail: 0x0000003a
+type: push
+stackop: inc
+stackptr: 2
+type: ret
+stackop: inc
+stackptr: -2
+type: cjmp
+cond: eq
+bsr -0x1ee73, X
+type: rcall
+reg: X
+bra @0xfffd
+type: mjmp
+brxl
+type: rjmp
+=PC	PC
+=SP	Y
+=BP	Y
+=A0	AL
+=A1	AH
+=R0	AL
+ld X, @0xffe1
+type: mov
+Y = 0x1000
+X = 0x1234
+XH = 0x1
+ PC: 0x00022468
+ Y: 0x1000
+34120100
+EOF
+RUN
+
+NAME=xap2 calling convention and firmware traps of a BlueLab VM application
+FILE=bins/xap/blutunode.app
+CMDS=<<EOF
+e analysis.cc=xap2_ah
+aa
+af @ 0x388
+af @ 0x30
+afcl
+afc @ 0x388
+afvl @ 0x388
+pdf @ 0x30
+pi 1 @ 0x376
+ao @ 0x376~type,val
+aoi 1 @ 0x376
+EOF
+EXPECT=<<EOF
+reg
+xap2
+xap2_ah
+xap2_ah
+arg int16_t arg1 @ AH
+arg int16_t arg2 @ AL
+/ fcn.00000030();
+|           0x00000030      trap  #0x0003
+\           0x00000032      rts
+trap #0x0024
+val: 0x00000024
+type: swi
+0x376 (seq (set _trap (bv 8 0x24)) (goto trap))
+EOF
+RUN

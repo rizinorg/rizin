@@ -266,8 +266,8 @@ static RzILOpEffect *status_add(PicHighendILContext *ctx, RzILOpPure *a, RzILOpP
 
 static RzILOpEffect *status_sub(PicHighendILContext *ctx, RzILOpPure *a, RzILOpPure *b, RzILOpPure *res) {
 	return SEQ5(
-		SETG("c", CHECK_BORROW(a, b, res)),
-		SETG("dc", CHECK_DIGIT_BORROW(DUP(a), DUP(b), DUP(res))),
+		SETG("c", CHECK_NO_BORROW(a, b, res)),
+		SETG("dc", CHECK_NO_DIGIT_BORROW(DUP(a), DUP(b), DUP(res))),
 		SETG("z", IS_ZERO(DUP(res))),
 		SETG("ov", CHECK_OVERFLOW(DUP(a), DUP(b), DUP(res))),
 		SETG("n", MSB(DUP(res))));
@@ -341,13 +341,6 @@ static RzILOpEffect *load_shadows_opt(PicHighendILContext *ctx) {
 			  : NOP();
 }
 
-static RzILOpEffect *op_call(PicHighendILContext *ctx) {
-	return SEQ3(
-		SETG("tos", UN(24, PC + 4)),
-		load_shadows_opt(ctx),
-		JMP(UN(24, K)));
-}
-
 static RzILOpEffect *op_and(PicHighendILContext *ctx, const char *dst,
 	RzILOpPure *a, RzILOpPure *b) {
 	return SEQ3(
@@ -356,8 +349,11 @@ static RzILOpEffect *op_and(PicHighendILContext *ctx, const char *dst,
 		SET_DST_RES);
 }
 
+/**
+ * \brief Skip the next instruction, whose length the analysis found, if the condition holds.
+ */
 static RzILOpEffect *op_skip_if(PicHighendILContext *ctx, RzILOpPure *condition) {
-	return BRANCH(condition, SETG("_skip", U8(1)), NOP());
+	return BRANCH(condition, JMP(U24(ctx->skip_target)), NOP());
 }
 
 static RzILOpEffect *set_prod16(PicHighendILContext *ctx, RzILOpPure *res) {
@@ -367,10 +363,16 @@ static RzILOpEffect *set_prod16(PicHighendILContext *ctx, RzILOpPure *res) {
 		SETG("prodl", UNSIGNED(8, VARL("__res"))));
 }
 
+/**
+ * The return stack is not in the data memory, so it has its own memory, whose
+ * address is stkptr.
+ */
+#define RETURN_STACK_MEM 1
+
 static RzILOpEffect *op_pop(PicHighendILContext *ctx) {
 	return SEQ2(
 		SETG("stkptr", SUB(VARG("stkptr"), U8(4))),
-		SETG("tos", LOADW(24, UNSIGNED(24, ADD(VARG("_stack"), VARG("stkptr"))))));
+		SETG("tos", LOADWI(RETURN_STACK_MEM, 24, VARG("stkptr"))));
 }
 
 static RzILOpEffect *op_pop_jmp(PicHighendILContext *ctx) {
@@ -383,8 +385,18 @@ static RzILOpEffect *op_pop_jmp(PicHighendILContext *ctx) {
 static RzILOpEffect *op_push(PicHighendILContext *ctx, RzILOpPure *x) {
 	return SEQ3(
 		SETG("stkptr", ADD(VARG("stkptr"), U8(4))),
-		STOREW(UNSIGNED(24, ADD(VARG("_stack"), VARG("stkptr"))), x),
+		STOREWI(RETURN_STACK_MEM, VARG("stkptr"), x),
 		SETG("tos", DUP(x)));
+}
+
+/**
+ * \brief CALL pushes the address of the next instruction, like RCALL.
+ */
+static RzILOpEffect *op_call(PicHighendILContext *ctx) {
+	return SEQ3(
+		op_push(ctx, UN(24, PC + 4)),
+		load_shadows_opt(ctx),
+		JMP(UN(24, K)));
 }
 
 static RzILOpEffect *op_lfsr(PicHighendILContext *ctx) {
@@ -519,7 +531,7 @@ static RzILOpEffect *pic_highend_il_op(PicHighendILContext *ctx) {
 	case PIC_HIGHEND_OPCODE_NOP: return NOP();
 	case PIC_HIGHEND_OPCODE_NEGF: return SETG(RF, complement_2(VRF));
 	case PIC_HIGHEND_OPCODE_POP: return op_pop(ctx);
-	case PIC_HIGHEND_OPCODE_PUSH: return op_push(ctx, UN(24, PC));
+	case PIC_HIGHEND_OPCODE_PUSH: return op_push(ctx, UN(24, PC + 2));
 	case PIC_HIGHEND_OPCODE_RCALL:
 		return SEQ2(
 			op_push(ctx, UN(24, PC + 2)),
@@ -631,9 +643,7 @@ static RzILOpEffect *pic_highend_il_op_finally(PicHighendILContext *ctx) {
 			break;
 		}
 	}
-	return BRANCH(NON_ZERO(VARG("_skip")),
-		SETG("_skip", U8(0)),
-		op);
+	return op;
 }
 
 #undef K
@@ -667,15 +677,38 @@ static const char *pic_highend_reg_bindings[] = {
 	"statuss",
 	"bsrs",
 	"_sram",
-	"_stack",
-	"_skip",
 	NULL
 };
+
+/**
+ * \brief Adds the memory of the return stack to the VM.
+ */
+static void pic_highend_il_init(RZ_NONNULL RzAnalysisILVM *vm, RZ_NULLABLE RzReg *reg) {
+	RzBuffer *buf = rz_buf_new_sparse(0);
+	if (!buf) {
+		return;
+	}
+	RzILMem *mem = rz_il_mem_new_owned(buf, 8);
+	if (!mem) {
+		rz_buf_free(buf);
+		return;
+	}
+	rz_il_vm_add_mem(vm->vm, RETURN_STACK_MEM, mem);
+}
 
 RzAnalysisILConfig *pic_highend_il_config(
 	RZ_NONNULL RzAnalysis *analysis) {
 	RzAnalysisILConfig *cfg = rz_analysis_il_config_new(24, false, 24);
+	if (!cfg) {
+		return NULL;
+	}
 	cfg->reg_bindings = pic_highend_reg_bindings;
+	cfg->init_state = rz_analysis_il_init_state_new();
+	if (!cfg->init_state) {
+		rz_analysis_il_config_free(cfg);
+		return NULL;
+	}
+	cfg->init_state->cb = pic_highend_il_init;
 	return cfg;
 }
 

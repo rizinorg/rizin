@@ -220,14 +220,14 @@ Detailed help for w <string> is provided by w??.
 
 Usage: e[?]   # List/get/set config evaluable vars
 | e <key>[=<val|?>] [<key>[=<val|?>] ...]] # Get/Set value of config variable <key>
-| el[jqlJ] [<key>]       # List config variables with their descriptions
-| e-                     # Reset config variables
-| e! <key>               # Invert the boolean value of config variable <key>
-| ec[?]                  # Set color for given key (prompt, offset, ...)
-| ee <key>               # Open editor to change the value of config variable <key>
-| er <key>               # Set config variable <key> as read-only
-| es [<key>]             # List all config variable spaces or sub-keys/sub-spaces if a <key> is provided
-| et <key>               # Show type of given config variable <key>
+| el[jqlJ] [<key>]          # List config variables with their descriptions
+| e- [<key>]                # Reset all config variables or only config variable <key>
+| e! <key>                  # Invert the boolean value of config variable <key>
+| ec[?]                     # Set color for given key (prompt, offset, ...)
+| ee <key>                  # Open editor to change the value of config variable <key>
+| er <key>                  # Set config variable <key> as read-only
+| es [<key>]                # List all config variable spaces or sub-keys/sub-spaces if a <key> is provided
+| et <key>                  # Show type of given config variable <key>
 
 Detailed help for e <key>[=<val|?>] [<key>[=<val|?>] ...]] is provided by e??.
 EOF
@@ -377,5 +377,22 @@ RzTableQuery> colon-separated (e.g. <cmd>t:c/gt/0x800:c/sort/rev:*/head/10). 'c'
  :fancy            fancy table output with lines
  :simple           simple table output without lines
  :quiet            do not print column names header, implies :simple
+EOF
+RUN
+
+NAME=table query skipped when command fails
+FILE==
+CMDS=<<EOF
+afvlt:?
+aflj
+aflj:?
+aflt:quiet
+EOF
+EXPECT=<<EOF
+[]
+[]
+EOF
+EXPECT_ERR=<<EOF
+ERROR: No function found in 0x00000000.
 EOF
 RUN

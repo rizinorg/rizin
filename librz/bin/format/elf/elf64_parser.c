@@ -33,10 +33,6 @@ ut64 elf64_baddr(RzBinFile *bf) {
 	return baddr(bf);
 }
 
-ut64 elf64_boffset(RzBinFile *bf) {
-	return boffset(bf);
-}
-
 RzBinAddr *elf64_binsym(RzBinFile *bf, RzBinSpecialSymbol sym) {
 	return binsym(bf, sym);
 }
@@ -55,6 +51,10 @@ RzPVector /*<RzBinMap *>*/ *elf64_maps(RzBinFile *bf) {
 
 RzPVector /*<RzBinSection *>*/ *elf64_sections(RzBinFile *bf) {
 	return sections(bf);
+}
+
+RzPVector /*<RzBinString *>*/ *elf64_strings(RzBinFile *bf) {
+	return strings_in_target_encoding(bf);
 }
 
 RzPVector /*<RzBinSymbol *>*/ *elf64_symbols_obj(void *elf_obj) {
@@ -107,10 +107,6 @@ void elf64_destroy(RzBinFile *bf) {
 
 int elf64_check_buffer_aux(RzBuffer *buf) {
 	return check_buffer_aux(buf);
-}
-
-RzBuffer *elf64_create_elf(RzBin *bin, const ut8 *code, int codelen, const ut8 *data, int datalen, RzBinArchOptions *opt) {
-	return create_elf(bin, code, codelen, data, datalen, opt);
 }
 
 RzPVector /*<RzBinMap *>*/ *elf64_maps_unpatched_obj(void *elf_obj, size_t size) {

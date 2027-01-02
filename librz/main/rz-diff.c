@@ -448,6 +448,9 @@ static DiffIO *rz_diff_io_open(const char *file) {
 		rz_diff_error("cannot allocate io\n");
 		goto rz_diff_io_open_end;
 	}
+	// like the core does: the bin plugins probe and read past the end of the
+	// file, which has to be filled with 0xff instead of being logged as an error.
+	io->ff = true;
 
 	desc = rz_io_open_nomap(io, file, RZ_PERM_R, 0);
 	if (!desc) {
@@ -1732,15 +1735,14 @@ static void graphviz_dot_edges(RzCore *core, RzAnalysisFunction *fcn) {
 			print_color_node(core, bbi);
 		}
 		if (bbi->switch_op) {
-			RzAnalysisCaseOp *caseop;
-			RzListIter *iter2;
-
 			if (bbi->fail != UT64_MAX) {
 				rz_cons_printf(core->cons, "\t\"0x%08" PFMT64x "\" -> \"0x%08" PFMT64x "\" [color=\"" PAL_FAIL "\"];\n",
 					bbi->addr, bbi->fail);
 				print_color_node(core, bbi);
 			}
-			rz_list_foreach (bbi->switch_op->cases, iter2, caseop) {
+			void **iter2;
+			rz_pvector_foreach (bbi->switch_op->cases, iter2) {
+				const RzAnalysisCaseOp *caseop = *iter2;
 				rz_cons_printf(core->cons, "\t\"0x%08" PFMT64x "\" -> \"0x%08" PFMT64x "\" [color2=\"" PAL_FAIL "\"];\n",
 					caseop->addr, caseop->jump);
 				print_color_node(core, bbi);
@@ -1777,10 +1779,10 @@ static void graph_basic_block_json(const char *name, RzAnalysisBlock *bbi, PJ *p
 		return;
 	}
 
-	RzAnalysisCaseOp *caseop;
-	RzListIter *iter;
+	void **iter;
 	pj_ka(pj, "switch"); // [ -- "switch" begin
-	rz_list_foreach (bbi->switch_op->cases, iter, caseop) {
+	rz_pvector_foreach (bbi->switch_op->cases, iter) {
+		const RzAnalysisCaseOp *caseop = *iter;
 		pj_o(pj); // { -- caseop object begin
 		pj_kn(pj, "address", caseop->addr);
 		pj_kn(pj, "jump", caseop->jump);

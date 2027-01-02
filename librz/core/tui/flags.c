@@ -51,6 +51,15 @@ static void sort_flags(RzList /*<RzFlagItem *>*/ *l, int sort) {
 	}
 }
 
+/* Move flag \p name by \p delta bytes, resetting its size to 1 (same as `f name @ name+delta`). */
+static void flag_shift(RzCore *core, const char *name, st64 delta) {
+	RzFlagItem *fi = name ? rz_flag_get(core->flags, name) : NULL;
+	if (!fi) {
+		return;
+	}
+	rz_flag_set_if_free(core->flags, name, fi->offset + delta, 1);
+}
+
 RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 	const char *fs = NULL, *fs2 = NULL;
 	int hit, i, j, ch;
@@ -113,18 +122,18 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 				// Honor MAX_FORMATS here
 				switch (format) {
 				case 0:
-					snprintf(cmd, sizeof(cmd), "px %d @ %s!64", rows * 16, fs2);
+					snprintf(cmd, sizeof(cmd), "px %d @ %s @!64", rows * 16, fs2);
 					visual->printidx = 0;
 					break;
 				case 1:
-					snprintf(cmd, sizeof(cmd), "pd %d @ %s!64", rows, fs2);
+					snprintf(cmd, sizeof(cmd), "pd %d @ %s @!64", rows, fs2);
 					visual->printidx = 1;
 					break;
 				case 2:
-					snprintf(cmd, sizeof(cmd), "ps @ %s!64", fs2);
+					snprintf(cmd, sizeof(cmd), "ps @ %s @!64", fs2);
 					visual->printidx = 5;
 					break;
-				case 3: strcpy(cmd, "f="); break;
+				case 3: strcpy(cmd, "fl="); break;
 				default: format = 0; continue;
 				}
 				if (*cmd) {
@@ -250,14 +259,14 @@ RZ_IPI int rz_core_visual_trackflags(RzCore *core) {
 			break;
 		case '+':
 			if (menu == 1) {
-				rz_core_cmdf(core, "f %s @ %s+1", fs2, fs2);
+				flag_shift(core, fs2, 1);
 			} else {
 				rz_core_block_size(core, core->blocksize + 1);
 			}
 			break;
 		case '-':
 			if (menu == 1) {
-				rz_core_cmdf(core, "f %s @ %s-1", fs2, fs2);
+				flag_shift(core, fs2, -1);
 			} else {
 				rz_core_block_size(core, core->blocksize - 1);
 			}

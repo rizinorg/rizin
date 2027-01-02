@@ -27,16 +27,18 @@ static int avr_skip_next(RzAnalysis *analysis, RzAnalysisOp *op, const AVROp *ao
 	op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 	op->fail = aop->next_pc;
 	ut8 word[2];
-	if (op->fail != op->addr + aop->size) {
-		// The next instruction is at the start of this flash bank.
+	bool is_next = op->fail == op->addr + aop->size;
+	if (is_next && len - aop->size >= 2) {
+		buf += aop->size;
+	} else if (is_next && (mask & RZ_ANALYSIS_OP_MASK_INPUT_SIZE)) {
+		return -(aop->size + 2);
+	} else {
+		// The next instruction is at the start of this flash bank, or after the buffer
+		// (i.e. the caller reads only the basic block, which ends with the skip).
 		if (!analysis->iob.nread_at || analysis->iob.nread_at(analysis->iob.io, op->fail, word, sizeof(word)) != sizeof(word)) {
 			return op->size;
 		}
 		buf = word;
-	} else if (len - aop->size < 2) {
-		return mask & RZ_ANALYSIS_OP_MASK_INPUT_SIZE ? -(aop->size + 2) : op->size;
-	} else {
-		buf += aop->size;
 	}
 	// The first word identifies the width even when the skipped operand is outside the buffer.
 	next_op->size = avr_instruction_size(rz_read_ble16(buf, analysis->big_endian));

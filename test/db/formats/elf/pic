@@ -1,0 +1,123 @@
+NAME=ELF PIC18 (highend): byte addresses, program memory r-x over the RAM
+FILE=bins/pic/emulateme.pic18f2520.elf
+CMDS=<<EOF
+e asm.cpu
+oml
+iS
+is~FUNC
+EOF
+EXPECT=<<EOF
+highend
+ 1 fd: 4 +0x00000000 0x00000001 - 0x0000001d rw- mmap.LOAD4
+ 2 fd: 3 +0x00000034 0x000006d0 * 0x000006df r-x fmap.LOAD0
+ 3 fd: 3 +0x00000044 0x00000614 - 0x000006ce r-x fmap.LOAD1
+ 4 fd: 3 +0x000000ff 0x00000000 - 0x00000003 r-x fmap.LOAD2
+ 5 fd: 3 +0x00000103 0x00000600 - 0x00000613 r-x fmap.LOAD3
+     paddr  size      vaddr vsize align perm name            type     flags       
+----------------------------------------------------------------------------------
+0x00000000   0x0 ----------   0x0   0x0 ----                 NULL     
+0x00000034  0x10 0x000006d0  0x10   0x0 -r-x text0           PROGBITS write,alloc
+0x00000044  0xbb 0x00000614  0xbb   0x0 -r-x text1           PROGBITS write,alloc
+0x000000ff   0x4 0x00000000   0x4   0x0 -r-x reset_vec       PROGBITS write,alloc
+0x00000103  0x14 0x00000600  0x14   0x0 -r-x smallconst      PROGBITS write,alloc
+0x00000117   0x0 0x00000001  0x1d   0x0 -rw- dataCOMRAM      NOBITS   write,alloc
+0x00000117 0x2d4 ---------- 0x2d4   0x0 ---- .strtab         STRTAB   
+0x000003eb 0x3e0 ---------- 0x3e0   0x0 ---- .symtab         SYMTAB   
+0x000007cb  0x8c ----------  0x8c   0x0 ---- .debug_abbrev   NOTE     
+0x00000857 0x6f7 ---------- 0x6f7   0x0 ---- .debug_info     NOTE     
+0x00000f4e 0x548 ---------- 0x548   0x0 ---- .debug_line     NOTE     
+0x00001496  0x20 ----------  0x20   0x0 ---- .debug_ranges   NOTE     
+0x000014b6  0x27 ----------  0x27   0x0 ---- .debug_pubnames NOTE     
+0x000014dd 0x160 ---------- 0x160   0x0 ---- .debug_aranges  NOTE     
+0x0000163d  0x9a ----------  0x9a   0x0 ---- .shstrtab       STRTAB   
+ 39 0x00000034 0x000006d0 GLOBAL FUNC      0     _main
+ 41 0x00000044 0x00000614 GLOBAL FUNC      0     _decrypt
+EOF
+RUN
+
+NAME=ELF PIC16F505 (baseline): program memory addresses in words
+FILE=bins/pic/emulateme.pic16f505.elf
+CMDS=<<EOF
+e asm.cpu
+oml
+iS
+is~FUNC
+EOF
+EXPECT=<<EOF
+baseline
+ 1 fd: 4 +0x00000000 0x00000010 - 0x00000018 rw- mmap.LOAD1
+ 2 fd: 5 +0x00000000 0x00000030 - 0x0000003f rw- mmap.LOAD5
+ 3 fd: 6 +0x00000000 0x00000008 - 0x0000000f rw- mmap.LOAD6
+ 4 fd: 3 +0x00000034 0x00000200 * 0x0000028f r-x fmap.LOAD0
+ 5 fd: 3 +0x000000c4 0x00000000 - 0x000000b3 r-x fmap.LOAD2
+ 6 fd: 7 +0x00000000 0x000007fe - 0x000007ff r-x mmap.LOAD3
+ 7 fd: 3 +0x00000178 0x000001d0 - 0x000001ff r-x fmap.LOAD4
+     paddr  size      vaddr vsize align perm name            type     flags       
+----------------------------------------------------------------------------------
+0x00000000   0x0 ----------   0x0   0x0 ----                 NULL     
+0x00000034  0x90 0x00000200  0x90   0x0 -r-x text1           PROGBITS write,alloc
+0x000000c4   0x0 0x00000010   0x9   0x0 -rw- cstackBANK0     NOBITS   write,alloc
+0x000000c4  0xb4 0x00000000  0xb4   0x0 -r-x reset_wrap      PROGBITS write,alloc
+0x00000178   0x2 0x000007fe   0x2   0x0 -r-x reset_vec       PROGBITS write,alloc
+0x00000178  0x30 0x000001d0  0x30   0x0 -r-x strings         PROGBITS write,alloc
+0x000001a8   0x0 0x00000030  0x10   0x0 -rw- dataBANK1       NOBITS   write,alloc
+0x000001a8   0x0 0x00000008   0x8   0x0 -rw- dabs_0          NOBITS   write,alloc
+0x000001a8 0x3ea ---------- 0x3ea   0x0 ---- .strtab         STRTAB   
+0x00000592 0x600 ---------- 0x600   0x0 ---- .symtab         SYMTAB   
+0x00000b92  0x8e ----------  0x8e   0x0 ---- .debug_abbrev   NOTE     
+0x00000c20 0x2db ---------- 0x2db   0x0 ---- .debug_info     NOTE     
+0x00000efb 0x209 ---------- 0x209   0x0 ---- .debug_line     NOTE     
+0x00001104  0x27 ----------  0x27   0x0 ---- .debug_pubnames NOTE     
+0x0000112b  0x88 ----------  0x88   0x0 ---- .debug_aranges  NOTE     
+0x000011b3  0xa0 ----------  0xa0   0x0 ---- .shstrtab       STRTAB   
+ 69 0x000000ae 0x0000027a GLOBAL FUNC      0     _main
+ 70 0x00000034 0x00000200 GLOBAL FUNC      0     _decrypt
+EOF
+RUN
+
+NAME=ELF PIC16F13113 (enhanced midrange): program memory addresses in words
+FILE=bins/pic/emulateme.16F13113.elf
+CMDS=<<EOF
+e asm.cpu
+oml
+iS
+is~FUNC
+EOF
+EXPECT=<<EOF
+midrange
+ 1 fd: 4 +0x00000000 0x00000070 - 0x0000007d rw- mmap.LOAD3
+ 2 fd: 5 +0x00000000 0x00000020 - 0x00000030 rw- mmap.LOAD8
+ 3 fd: 6 +0x00000000 0x0000007e - 0x0000007f rw- mmap.LOAD9
+ 4 fd: 3 +0x00000034 0x00000fe8 * 0x00000fff r-x fmap.LOAD0
+ 5 fd: 3 +0x0000004c 0x00000f72 - 0x00000fe7 r-x fmap.LOAD1
+ 6 fd: 3 +0x000000c2 0x00000f18 - 0x00000f2b r-x fmap.LOAD2
+ 7 fd: 3 +0x000000d6 0x00000f0c - 0x00000f17 r-x fmap.LOAD4
+ 8 fd: 3 +0x000000e2 0x00000f4e - 0x00000f71 r-x fmap.LOAD5
+ 9 fd: 3 +0x00000106 0x00000000 - 0x00000003 r-x fmap.LOAD6
+10 fd: 3 +0x0000010a 0x00000f2c - 0x00000f4d r-x fmap.LOAD7
+     paddr  size      vaddr vsize align perm name            type     flags       
+----------------------------------------------------------------------------------
+0x00000000   0x0 ----------   0x0   0x0 ----                 NULL     
+0x00000034  0x18 0x00000fe8  0x18   0x0 -r-x cinit           PROGBITS write,alloc
+0x0000004c  0x76 0x00000f72  0x76   0x0 -r-x text1           PROGBITS write,alloc
+0x000000c2  0x14 0x00000f18  0x14   0x0 -r-x maintext        PROGBITS write,alloc
+0x000000d6   0x0 0x00000070   0xe   0x0 -rw- cstackCOMMON    NOBITS   write,alloc
+0x000000d6   0xc 0x00000f0c   0xc   0x0 -r-x inittext        PROGBITS write,alloc
+0x000000e2  0x24 0x00000f4e  0x24   0x0 -r-x stringtext1     PROGBITS write,alloc
+0x00000106   0x4 0x00000000   0x4   0x0 -r-x reset_vec       PROGBITS write,alloc
+0x0000010a  0x22 0x00000f2c  0x22   0x0 -r-x idataBANK0      PROGBITS write,alloc
+0x0000012c   0x0 0x00000020  0x11   0x0 -rw- dataBANK0       NOBITS   write,alloc
+0x0000012c   0x0 0x0000007e   0x2   0x0 -rw- dabs_0          NOBITS   write,alloc
+0x0000012c 0x289 ---------- 0x289   0x0 ---- .strtab         STRTAB   
+0x000003b5 0x390 ---------- 0x390   0x0 ---- .symtab         SYMTAB   
+0x00000745  0x8c ----------  0x8c   0x0 ---- .debug_abbrev   NOTE     
+0x000007d1 0x305 ---------- 0x305   0x0 ---- .debug_info     NOTE     
+0x00000ad6 0x225 ---------- 0x225   0x0 ---- .debug_line     NOTE     
+0x00000cfb  0x10 ----------  0x10   0x0 ---- .debug_ranges   NOTE     
+0x00000d0b  0x27 ----------  0x27   0x0 ---- .debug_pubnames NOTE     
+0x00000d32  0x88 ----------  0x88   0x0 ---- .debug_aranges  NOTE     
+0x00000dba  0xcb ----------  0xcb   0x0 ---- .shstrtab       STRTAB   
+ 39 0x0000004c 0x00000f72 GLOBAL FUNC      0     _decrypt
+ 41 0x000000c2 0x00000f18 GLOBAL FUNC      0     _main
+EOF
+RUN

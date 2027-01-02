@@ -124,7 +124,7 @@ static bool coff_guess_endianness(RzBuffer *b, bool *big_endian) {
 	return false;
 }
 
-RZ_API bool rz_coff_supported_arch(RzBuffer *b) {
+RZ_IPI bool rz_coff_supported_arch(RzBuffer *b) {
 	bool big_endian = false;
 	return coff_guess_endianness(b, &big_endian);
 }
@@ -140,7 +140,7 @@ RZ_API bool rz_coff_supported_arch(RzBuffer *b) {
  * data. Debug sections are byte streams even on these targets and are excluded
  * by the caller.
  */
-RZ_API ut32 rz_coff_addr_scale(RZ_NONNULL struct rz_bin_coff_obj *obj) {
+RZ_IPI ut32 rz_coff_addr_scale(RZ_NONNULL struct rz_bin_coff_obj *obj) {
 	rz_return_val_if_fail(obj, 1);
 	switch (obj->target_id) {
 	case COFF_FILE_TARGET_TI_TMS320C1x2x5x:
@@ -154,7 +154,40 @@ RZ_API ut32 rz_coff_addr_scale(RZ_NONNULL struct rz_bin_coff_obj *obj) {
 	}
 }
 
-RZ_API ut64 rz_coff_perms_from_section_flags(ut32 flags) {
+/**
+ * \brief Byte order of the data of the target of \p obj
+ * \param obj COFF object
+ * \return true when the target is big endian: the TI flags tell it (the C55x has little
+ * endian headers and big endian data), otherwise the byte order of the headers
+ */
+static bool coff_target_big_endian(RZ_NONNULL struct rz_bin_coff_obj *obj) {
+	if (coff_is_ti_machine(obj) && (obj->hdr.f_flags & (COFF_FLAGS_TI_F_BIG | COFF_FLAGS_TI_F_LITTLE))) {
+		return (obj->hdr.f_flags & COFF_FLAGS_TI_F_BIG) != 0;
+	}
+	return obj->big_endian;
+}
+
+/**
+ * \brief Encoding of the strings of \p obj, when the target decides it.
+ * \param obj COFF object
+ * \return UTF-16 in the byte order of the file for the TI DSPs whose char has 16 bits
+ * (C1x/C2x/C5x, C54x, C55x and C28x), otherwise RZ_STRING_ENC_GUESS
+ */
+RZ_IPI RzStrEnc rz_coff_string_encoding(RZ_NONNULL struct rz_bin_coff_obj *obj) {
+	rz_return_val_if_fail(obj, RZ_STRING_ENC_GUESS);
+	switch (obj->target_id) {
+	case COFF_FILE_TARGET_TI_TMS320C1x2x5x:
+	case COFF_FILE_TARGET_TI_TMS320C5400:
+	case COFF_FILE_TARGET_TI_TMS320C5500:
+	case COFF_FILE_TARGET_TI_TMS320C5500_PLUS:
+	case COFF_FILE_TARGET_TI_TMS320C2800:
+		return coff_target_big_endian(obj) ? RZ_STRING_ENC_UTF16BE : RZ_STRING_ENC_UTF16LE;
+	default:
+		return RZ_STRING_ENC_GUESS;
+	}
+}
+
+RZ_IPI ut64 rz_coff_perms_from_section_flags(ut32 flags) {
 	ut32 r = 0;
 	if (flags & COFF_SCN_MEM_READ) {
 		r |= RZ_PERM_R;
@@ -179,7 +212,7 @@ RZ_API ut64 rz_coff_perms_from_section_flags(ut32 flags) {
  *
  * \return     Returns always a valid pointer.
  */
-RZ_API RZ_OWN char *rz_coff_symbol_name(RZ_NONNULL struct rz_bin_coff_obj *obj, RZ_NULLABLE const ut8 *ptr) {
+RZ_IPI RZ_OWN char *rz_coff_symbol_name(RZ_NONNULL struct rz_bin_coff_obj *obj, RZ_NULLABLE const ut8 *ptr) {
 	rz_return_val_if_fail(obj, NULL);
 	if (!ptr) {
 		return rz_str_dup("");
@@ -201,12 +234,55 @@ RZ_API RZ_OWN char *rz_coff_symbol_name(RZ_NONNULL struct rz_bin_coff_obj *obj, 
 	return rz_str_dup(n);
 }
 
-static bool coff_rebase_sym(struct rz_bin_coff_obj *obj, RzBinAddr *addr, struct coff_symbol *sym) {
+/**
+ * \brief Fills the addresses of an entry point from its virtual address, when
+ * a loaded section with data in the file contains it.
+ * \param obj The COFF object
+ * \param addr The entry point to fill
+ * \param vaddr The virtual address, in bytes
+ * \return true when a section contains \p vaddr
+ */
+static bool coff_entry_from_vaddr(RZ_NONNULL struct rz_bin_coff_obj *obj, RZ_NONNULL RZ_OUT RzBinAddr *addr, ut64 vaddr) {
+	if (!obj->scn_va) {
+		return false;
+	}
+	const ut32 loadable = COFF_SCN_CNT_CODE | COFF_SCN_CNT_INIT_DATA;
+	const ut32 scale = rz_coff_addr_scale(obj);
+	size_t i = 0;
+	CoffScnHdr *scn_hdr;
+	rz_vector_enumerate (obj->scn_hdrs, scn_hdr, i) {
+		if (!(scn_hdr->s_flags & loadable) || !scn_hdr->s_scnptr) {
+			continue;
+		}
+		const ut64 start = obj->scn_va[i];
+		const ut64 size = (ut64)scn_hdr->s_size * scale;
+		if (vaddr >= start && vaddr - start < size) {
+			addr->vaddr = vaddr;
+			addr->paddr = scn_hdr->s_scnptr + (vaddr - start);
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Fills the addresses of an entry point from a symbol.
+ * \param obj The COFF object
+ * \param addr The entry point to fill
+ * \param sym The symbol
+ * \return true when the symbol is defined in a section of the file
+ */
+static bool coff_rebase_sym(RZ_NONNULL struct rz_bin_coff_obj *obj, RZ_NONNULL RZ_OUT RzBinAddr *addr, RZ_NONNULL const struct coff_symbol *sym) {
 	if (sym->n_scnum < 1 || sym->n_scnum > obj->hdr.f_nscns) {
 		return false;
 	}
+	const ut64 value = (ut64)sym->n_value * rz_coff_addr_scale(obj);
+	if (obj->hdr.f_flags & COFF_FLAGS_TI_F_EXEC) {
+		// the value of a symbol of a linked file is its address
+		return coff_entry_from_vaddr(obj, addr, value);
+	}
 	CoffScnHdr *scn_hdr = rz_vector_index_ptr(obj->scn_hdrs, sym->n_scnum - 1);
-	addr->paddr = scn_hdr->s_scnptr + sym->n_value;
+	addr->paddr = scn_hdr->s_scnptr + value;
 	return true;
 }
 
@@ -219,9 +295,15 @@ static inline bool coff_is_symbol_name(const char *name, const char *expected) {
 	return RZ_STR_EQ(name, expected);
 }
 
-/* Try to get a valid entrypoint using the methods outlined in
- * http://ftp.gnu.org/old-gnu/Manuals/ld-2.9.1/html_mono/ld.html#SEC24 */
-RZ_API RzBinAddr *rz_coff_get_entry(struct rz_bin_coff_obj *obj) {
+/**
+ * \brief Finds the entry point, using the methods outlined in
+ * http://ftp.gnu.org/old-gnu/Manuals/ld-2.9.1/html_mono/ld.html#SEC24:
+ * the address of the optional header, else the start or main symbol.
+ * \param obj The COFF object
+ * \return The entry point, or NULL when the file has no symbols
+ */
+RZ_IPI RZ_OWN RzBinAddr *rz_coff_get_entry(RZ_NONNULL struct rz_bin_coff_obj *obj) {
+	rz_return_val_if_fail(obj, NULL);
 	if (rz_vector_empty(obj->symbols)) {
 		return NULL;
 	}
@@ -230,9 +312,12 @@ RZ_API RzBinAddr *rz_coff_get_entry(struct rz_bin_coff_obj *obj) {
 	if (!addr) {
 		return NULL;
 	}
-	/* Simplest case, the header provides the entrypoint address */
+	/* Simplest case, the header provides the entrypoint address, in target
+	 * address units (16-bit words on the C28x and C54x) */
 	if (obj->hdr.f_opthdr) {
-		addr->paddr = obj->opt_hdr.entry;
+		if (!coff_entry_from_vaddr(obj, addr, (ut64)obj->opt_hdr.entry * rz_coff_addr_scale(obj))) {
+			addr->paddr = obj->opt_hdr.entry;
+		}
 		return addr;
 	}
 
@@ -344,7 +429,7 @@ static bool bin_coff_init_scn_hdr(RzBuffer *b, struct rz_bin_coff_obj *obj, ut64
 		return false;
 	}
 
-	const bool ti_v2 = coff_is_ti_machine(obj);
+	const bool ti_v2 = obj->hdr.f_magic == COFF_FILE_MACHINE_TI_2;
 	for (size_t i = 0; i < obj->hdr.f_nscns; ++i) {
 		struct coff_scn_hdr scn = { 0 };
 		const bool ok = ti_v2
@@ -422,7 +507,7 @@ static bool bin_coff_init_scn_va(struct rz_bin_coff_obj *obj) {
 	return true;
 }
 
-RZ_API struct rz_bin_coff_obj *rz_bin_coff_new_buf(RzBuffer *buf) {
+RZ_IPI struct rz_bin_coff_obj *rz_bin_coff_new_buf(RzBuffer *buf) {
 	ut64 offset = 0;
 	struct rz_bin_coff_obj *obj = RZ_NEW0(struct rz_bin_coff_obj);
 	if (!obj) {
@@ -463,7 +548,7 @@ RZ_API struct rz_bin_coff_obj *rz_bin_coff_new_buf(RzBuffer *buf) {
 	return obj;
 }
 
-RZ_API void rz_bin_coff_free(struct rz_bin_coff_obj *obj) {
+RZ_IPI void rz_bin_coff_free(struct rz_bin_coff_obj *obj) {
 	if (!obj) {
 		return;
 	}

@@ -662,7 +662,7 @@ static RzAnalysisLiftedILOp op_callx4(XtensaContext *ctx) {
 		WindowCheck(ctx, U32(0), U32(0), U32(1)),
 		PS_field_set(PS_CALLINC, U32(1)),
 		SETL("next", IREG(0)),
-		SETG("a4", U32(0x1 << 29 | (nextPC & 0x3fffffff))),
+		SETG("a4", U32(0x40000000 | (nextPC & 0x3fffffff))),
 		JMP(VARL("next")));
 }
 
@@ -671,7 +671,7 @@ static RzAnalysisLiftedILOp op_callx8(XtensaContext *ctx) {
 		WindowCheck(ctx, U32(0), U32(0), U32(2)),
 		PS_field_set(PS_CALLINC, U32(2)),
 		SETL("next", IREG(0)),
-		SETG("a8", U32(0x2 << 29 | (nextPC & 0x3fffffff))),
+		SETG("a8", U32(0x80000000 | (nextPC & 0x3fffffff))),
 		JMP(VARL("next")));
 }
 
@@ -680,7 +680,7 @@ static RzAnalysisLiftedILOp op_callx12(XtensaContext *ctx) {
 		WindowCheck(ctx, U32(0), U32(0), U32(3)),
 		PS_field_set(PS_CALLINC, U32(3)),
 		SETL("next", IREG(0)),
-		SETG("a12", U32(0x3 << 29 | (nextPC & 0x3fffffff))),
+		SETG("a12", U32(0xc0000000 | (nextPC & 0x3fffffff))),
 		JMP(VARL("next")));
 }
 
@@ -756,14 +756,41 @@ static RzAnalysisLiftedILOp op_dsync(XtensaContext *ctx) {
 	return NOP();
 }
 
+/**
+ * \brief Returns the index of the register (a0-a15), or the size of xAR when it is not one of them.
+ */
+static size_t x_ar_number(RZ_NULLABLE const char *name) {
+	for (size_t i = 0; name && i < RZ_ARRAY_SIZE(xAR); ++i) {
+		if (RZ_STR_EQ(name, xAR[i])) {
+			return i;
+		}
+	}
+	return RZ_ARRAY_SIZE(xAR);
+}
+
+/**
+ * WindowCheck (00, PS.CALLINC, 00)
+ * if s > 3 | PS.WOE = 0 | PS.EXCM = 1 then
+ *   -- undefined operation
+ *   -- may raise illegal instruction exception
+ * else
+ *   AR[PS.CALLINC || s1..0] <- AR[s] - imm
+ *   WindowBase <- WindowBase + (00 || PS.CALLINC)
+ *   WindowStart[WindowBase] <- 1
+ * endif
+ */
 static RzAnalysisLiftedILOp op_entry(XtensaContext *ctx) {
+	size_t s = x_ar_number(REGN(0));
+	if (s > 3) {
+		return NOP();
+	}
 	return SEQ2(
 		WindowCheck(ctx, U32(0), PS_field_get(PS_CALLINC), U32(0)),
-		BRANCH(OR(UGT(IREG(0), U32(3)), OR(IS_ZERO(PS_field_get(PS_WOE)), EQ(PS_field_get(PS_EXCM), U32(1)))),
+		BRANCH(OR(IS_ZERO(PS_field_get(PS_WOE)), EQ(PS_field_get(PS_EXCM), U32(1))),
 			NOP(),
-			SEQ3(ARi_set(PS_field_get(PS_CALLINC), SUB(IREG(0), U32(IMM(1)))),
+			SEQ3(ARi_set(LOGOR(SHIFTL0(PS_field_get(PS_CALLINC), U32(2)), U32(s)), SUB(IREG(0), U32(IMM(1)))),
 				SETG("windowbase", ADD(VARG("windowbase"), PS_field_get(PS_CALLINC))),
-				SETG("windowstart", U32(1)))));
+				SETG("windowstart", DEPOSIT32(VARG("windowstart"), VARG("windowbase"), U32(1), U32(1))))));
 }
 
 static RzAnalysisLiftedILOp op_esync(XtensaContext *ctx) {
@@ -975,7 +1002,7 @@ static RzAnalysisLiftedILOp op_movnez(XtensaContext *ctx) {
 }
 
 /*
-if Windowed Register Option & WindowStartWindowBase-0011..WindowBase-0001 = 03 then
+if Windowed Register Option & WindowStart[WindowBase-3..WindowBase-1] = 000 then
     Exception (AllocaCause)
 else
     AR[t] ← AR[s]
@@ -983,8 +1010,7 @@ endif
 */
 static RzAnalysisLiftedILOp op_movsp(XtensaContext *ctx) {
 	return BRANCH(
-		EQ(EXTRACT32(VARG("windowstart"), SUB(VARG("windowbase"), U32(1)), U32(3)),
-			U32(0x03)),
+		IS_ZERO(EXTRACT32(VARG("windowstart"), SUB(VARG("windowbase"), U32(3)), U32(3))),
 		NOP(),
 		SETG(REGN(0), IREG(1)));
 }
@@ -1329,14 +1355,15 @@ static RzAnalysisLiftedILOp op_retw(XtensaContext *ctx) {
 						    U32(1)),
 						U32(3),
 						U32(0))))),
-		BRANCH(OR(AND(NE(VARL("m"), U32(0)), NE(VARL("m"), VARL("n"))),
-			       OR(EQ(PS_field_get(PS_WOE), U32(0)),
-				       EQ(PS_field_get(PS_EXCM), U32(1)))),
+		BRANCH(OR(IS_ZERO(VARL("n")),
+			       OR(AND(NE(VARL("m"), U32(0)), NE(VARL("m"), VARL("n"))),
+				       OR(EQ(PS_field_get(PS_WOE), U32(0)),
+					       EQ(PS_field_get(PS_EXCM), U32(1))))),
 			// Undefined operation, may raise illegal instruction exception
 			NOP(),
 			SEQ4(
-				BRANCH(NE(SUB(VARG("windowstart"), LOGOR(U32(2), VARL("n"))), U32(0)),
-					SETG("windowstart", U32(0)),
+				BRANCH(NON_ZERO(EXTRACT32(VARG("windowstart"), SUB(VARG("windowbase"), VARL("n")), U32(1))),
+					SETG("windowstart", DEPOSIT32(VARG("windowstart"), VARL("owb"), U32(1), U32(0))),
 					SEQ4(
 						PS_field_set(PS_EXCM, U32(1)),
 						SETG("epc1", U32(PC)),
@@ -1345,7 +1372,7 @@ static RzAnalysisLiftedILOp op_retw(XtensaContext *ctx) {
 							ITE(EQ(VARL("n"), U32(1)), VARG("windowunderflow4"),
 								ITE(EQ(VARL("n"), U32(2)), VARG("windowunderflow8"),
 									VARG("windowunderflow12")))))),
-				SETG("windowbase", SUB(VARG("windowbase"), LOGOR(U32(2), VARL("n")))),
+				SETG("windowbase", SUB(VARG("windowbase"), VARL("n"))),
 				PS_field_set(PS_CALLINC, VARL("n")),
 				JMP(VARL("nextPC")))));
 }

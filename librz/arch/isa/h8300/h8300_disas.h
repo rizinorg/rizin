@@ -403,9 +403,10 @@ typedef struct {
 } H8300Operand;
 
 typedef enum {
-	CPU_H8300H,
+	CPU_H8300H, ///< H8/300H in advanced mode: 24-bit addresses
 	CPU_H8300,
 	CPU_H8300L,
+	CPU_H8300HN, ///< H8/300H in normal mode: 32-bit registers, 16-bit addresses
 } H8300CpuType;
 
 typedef struct h8300_instruction_t {
@@ -429,6 +430,9 @@ int h8300_decode_command(const ut8 *instr, ut64 len, H8300Instruction *cmd, ut64
 bool h8300_make_opstr(H8300Instruction *cmd, H8300InstructionStr *ins_str);
 RzAnalysisILConfig *h8300_il_config(RzAnalysis *a);
 H8300CpuType h8300_cpu_type(const char *cpu);
+RZ_IPI bool h8300_cpu_has_er(H8300CpuType cpu);
+RZ_IPI ut32 h8300_cpu_address_mask(H8300CpuType cpu);
+RZ_IPI ut8 h8300_cpu_pc_size(H8300CpuType cpu);
 
 const char *h8300_get_opcode_name(H8300InsnId id);
 const char *h8300_get_register_name(H8300Register id);

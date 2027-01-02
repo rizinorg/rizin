@@ -12,18 +12,18 @@
 
 static Sdb *mdmp_get_sdb(RzBinFile *bf) {
 	rz_return_val_if_fail(bf && bf->o, NULL);
-	MiniDmpObj *obj = (MiniDmpObj *)bf->o->bin_obj;
+	const MiniDmpObj *obj = bf->o->bin_obj;
 	return (obj && obj->kv) ? obj->kv : NULL;
 }
 
 static void mdmp_destroy(RzBinFile *bf) {
-	rz_bin_mdmp_free((MiniDmpObj *)bf->o->bin_obj);
+	mdmp_free((MiniDmpObj *)bf->o->bin_obj);
 }
 
 static RzPVector /*<RzBinAddr *>*/ *mdmp_entries(RzBinFile *bf) {
-	MiniDmpObj *obj;
-	struct Pe32_rz_bin_mdmp_pe_bin *pe32_bin;
-	struct Pe64_rz_bin_mdmp_pe_bin *pe64_bin;
+	const MiniDmpObj *obj;
+	const struct Pe32_mdmp_pe_bin *pe32_bin;
+	const struct Pe64_mdmp_pe_bin *pe64_bin;
 	RzListIter *it;
 	RzPVector *ret, *vec;
 
@@ -31,17 +31,17 @@ static RzPVector /*<RzBinAddr *>*/ *mdmp_entries(RzBinFile *bf) {
 		return NULL;
 	}
 
-	obj = (MiniDmpObj *)bf->o->bin_obj;
+	obj = bf->o->bin_obj;
 
 	rz_list_foreach (obj->pe32_bins, it, pe32_bin) {
-		vec = Pe32_rz_bin_mdmp_pe_get_entrypoint(pe32_bin);
+		vec = Pe32_mdmp_pe_get_entrypoint(pe32_bin);
 		if (vec) {
 			rz_pvector_join(ret, vec);
 		}
 		rz_pvector_free(vec);
 	}
 	rz_list_foreach (obj->pe64_bins, it, pe64_bin) {
-		vec = Pe64_rz_bin_mdmp_pe_get_entrypoint(pe64_bin);
+		vec = Pe64_mdmp_pe_get_entrypoint(pe64_bin);
 		if (vec) {
 			rz_pvector_join(ret, vec);
 		}
@@ -52,7 +52,7 @@ static RzPVector /*<RzBinAddr *>*/ *mdmp_entries(RzBinFile *bf) {
 }
 
 static RzBinInfo *mdmp_info(RzBinFile *bf) {
-	MiniDmpObj *obj;
+	const MiniDmpObj *obj;
 	RzBinInfo *ret;
 
 	if (!(ret = RZ_NEW0(RzBinInfo))) {
@@ -60,7 +60,7 @@ static RzBinInfo *mdmp_info(RzBinFile *bf) {
 	}
 
 	char tmpbuf[32];
-	obj = (MiniDmpObj *)bf->o->bin_obj;
+	obj = bf->o->bin_obj;
 
 	ret->big_endian = false;
 	ret->claimed_checksum = rz_str_newf("0x%08x", obj->hdr->check_sum);
@@ -128,8 +128,7 @@ static RzBinInfo *mdmp_info(RzBinFile *bf) {
 
 static RzPVector /*<char *>*/ *mdmp_libs(RzBinFile *bf) {
 	char *ptr = NULL;
-	MiniDmpObj *obj;
-	RzPVector *libs = NULL;
+	const MiniDmpObj *obj;
 	RzPVector *ret = NULL;
 	RzListIter *it;
 
@@ -140,13 +139,14 @@ static RzPVector /*<char *>*/ *mdmp_libs(RzBinFile *bf) {
 		return NULL;
 	}
 
-	obj = (MiniDmpObj *)bf->o->bin_obj;
+	obj = bf->o->bin_obj;
 
 	/* TODO: Resolve module name for lib, or filter to remove duplicates,
 	** rather than the vaddr :) */
-	struct Pe32_rz_bin_mdmp_pe_bin *pe32_bin;
+	const struct Pe32_mdmp_pe_bin *pe32_bin;
 	rz_list_foreach (obj->pe32_bins, it, pe32_bin) {
-		if (!(libs = Pe32_rz_bin_pe_get_libs(pe32_bin->bin))) {
+		const RzPVector *libs = Pe32_bin_pe_get_libs(pe32_bin->bin);
+		if (!libs) {
 			continue;
 		}
 		void **libs_iter;
@@ -154,11 +154,11 @@ static RzPVector /*<char *>*/ *mdmp_libs(RzBinFile *bf) {
 			ptr = rz_str_newf("[0x%.08" PFMT64x "] - %s", pe32_bin->vaddr, (char *)*libs_iter);
 			rz_pvector_push(ret, ptr);
 		}
-		rz_pvector_free(libs);
 	}
-	struct Pe64_rz_bin_mdmp_pe_bin *pe64_bin;
+	const struct Pe64_mdmp_pe_bin *pe64_bin;
 	rz_list_foreach (obj->pe64_bins, it, pe64_bin) {
-		if (!(libs = Pe64_rz_bin_pe_get_libs(pe64_bin->bin))) {
+		const RzPVector *libs = Pe64_bin_pe_get_libs(pe64_bin->bin);
+		if (!libs) {
 			continue;
 		}
 		void **libs_iter;
@@ -166,14 +166,13 @@ static RzPVector /*<char *>*/ *mdmp_libs(RzBinFile *bf) {
 			ptr = rz_str_newf("[0x%.08" PFMT64x "] - %s", pe64_bin->vaddr, (char *)*libs_iter);
 			rz_pvector_push(ret, ptr);
 		}
-		rz_pvector_free(libs);
 	}
 	return ret;
 }
 
 static bool mdmp_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb) {
 	rz_return_val_if_fail(buf, false);
-	MiniDmpObj *res = rz_bin_mdmp_new_buf(buf);
+	MiniDmpObj *res = mdmp_new_buf(buf);
 	if (res) {
 		sdb_ns_set(sdb, "mdmp_info", res->kv);
 		obj->bin_obj = res;
@@ -183,7 +182,7 @@ static bool mdmp_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb
 }
 
 static RzPVector /*<RzBinMap *>*/ *mdmp_maps(RzBinFile *bf) {
-	MiniDmpObj *obj = (MiniDmpObj *)bf->o->bin_obj;
+	const MiniDmpObj *obj = bf->o->bin_obj;
 	RzPVector *ret = rz_pvector_new((RzPVectorFree)rz_bin_map_free);
 	if (!ret) {
 		return NULL;
@@ -200,7 +199,7 @@ static RzPVector /*<RzBinMap *>*/ *mdmp_maps(RzBinFile *bf) {
 		map->psize = (memory->memory).data_size;
 		map->vaddr = memory->start_of_memory_range;
 		map->vsize = (memory->memory).data_size;
-		map->perm = rz_bin_mdmp_get_perm(obj, map->vaddr);
+		map->perm = mdmp_get_perm(obj, map->vaddr);
 		map->name = rz_str_newf("memory.0x%" PFMT64x, map->vaddr);
 		rz_pvector_push(ret, map);
 	}
@@ -216,7 +215,7 @@ static RzPVector /*<RzBinMap *>*/ *mdmp_maps(RzBinFile *bf) {
 		map->psize = memory64->data_size;
 		map->vaddr = memory64->start_of_memory_range;
 		map->vsize = memory64->data_size;
-		map->perm = rz_bin_mdmp_get_perm(obj, map->vaddr);
+		map->perm = mdmp_get_perm(obj, map->vaddr);
 		map->name = rz_str_newf("memory64.0x%" PFMT64x, map->vaddr);
 		rz_pvector_push(ret, map);
 		index += memory64->data_size;
@@ -227,17 +226,15 @@ static RzPVector /*<RzBinMap *>*/ *mdmp_maps(RzBinFile *bf) {
 
 static RzPVector /*<RzBinSection *>*/ *mdmp_sections(RzBinFile *bf) {
 	MiniDmpModule *module;
-	MiniDmpObj *obj;
-	struct Pe32_rz_bin_mdmp_pe_bin *pe32_bin;
-	struct Pe64_rz_bin_mdmp_pe_bin *pe64_bin;
+	const MiniDmpObj *obj;
+	const struct Pe32_mdmp_pe_bin *pe32_bin;
+	const struct Pe64_mdmp_pe_bin *pe64_bin;
 	RzPVector *pe_secs;
 	RzPVector *ret;
 	RzListIter *it, *it0;
 	RzBinSection *ptr;
-	ut8 str_buffer[512];
-	ut32 str_length = 0;
 
-	obj = (MiniDmpObj *)bf->o->bin_obj;
+	obj = bf->o->bin_obj;
 
 	if (!(ret = rz_pvector_new((RzPVectorFree)rz_bin_section_free))) {
 		return NULL;
@@ -245,38 +242,21 @@ static RzPVector /*<RzBinSection *>*/ *mdmp_sections(RzBinFile *bf) {
 
 	// XXX: Never add here as they are covered above
 	rz_list_foreach (obj->streams.modules, it, module) {
-		if (!rz_buf_read_le32_at(obj->b, module->module_name_rva, &str_length)) {
-			RZ_LOG_ERROR("bin: mdmp: failed to read utf16 string length\n");
-			break;
-		}
-
-		size_t ptr_name_len = (str_length + 2) * 4;
-		if (ptr_name_len < 1 || ptr_name_len > (sizeof(str_buffer) + sizeof(str_length))) {
+		// a module whose name cannot be read is not listed
+		if (!module->name) {
 			continue;
-		} else if ((module->module_name_rva + sizeof(str_length) + str_length) > rz_buf_size(obj->b)) {
-			break;
 		}
-
-		memset(str_buffer, 0, sizeof(str_buffer));
-
-		// best effor reading
-		if (rz_buf_read_at(obj->b, module->module_name_rva + sizeof(str_length), str_buffer, sizeof(str_buffer)) < 2) {
-			RZ_LOG_ERROR("bin: mdmp: failed to read utf16 string\n");
-			break;
-		}
-
 		if (!(ptr = RZ_NEW0(RzBinSection))) {
 			return ret;
 		}
-
-		ptr->name = (char *)rz_str_utf16_to_utf8(str_buffer, str_length, false);
+		ptr->name = rz_str_dup(module->name);
 		if (!ptr->name) {
 			free(ptr);
 			continue;
 		}
 		ptr->vaddr = module->base_of_image;
 		ptr->vsize = module->size_of_image;
-		ptr->paddr = rz_bin_mdmp_get_paddr(obj, ptr->vaddr);
+		ptr->paddr = mdmp_get_paddr(obj, ptr->vaddr);
 		ptr->size = module->size_of_image;
 		ptr->has_strings = false;
 		/* As this is an encompassing section we will set the RWX to 0 */
@@ -290,14 +270,14 @@ static RzPVector /*<RzBinSection *>*/ *mdmp_sections(RzBinFile *bf) {
 		/* Grab the pe sections */
 		rz_list_foreach (obj->pe32_bins, it0, pe32_bin) {
 			if (pe32_bin->vaddr == module->base_of_image && pe32_bin->bin) {
-				pe_secs = Pe32_rz_bin_mdmp_pe_get_sections(pe32_bin);
+				pe_secs = Pe32_mdmp_pe_get_sections(pe32_bin);
 				rz_pvector_join(ret, pe_secs);
 				rz_pvector_free(pe_secs);
 			}
 		}
 		rz_list_foreach (obj->pe64_bins, it0, pe64_bin) {
 			if (pe64_bin->vaddr == module->base_of_image && pe64_bin->bin) {
-				pe_secs = Pe64_rz_bin_mdmp_pe_get_sections(pe64_bin);
+				pe_secs = Pe64_mdmp_pe_get_sections(pe64_bin);
 				rz_pvector_join(ret, pe_secs);
 				rz_pvector_free(pe_secs);
 			}
@@ -313,7 +293,7 @@ static RzPVector /*<RzBinMem *>*/ *mdmp_mem(RzBinFile *bf) {
 	MiniDmpMemDescr32 *module;
 	MiniDmpMemDescr64 *module64;
 	MiniDmpMemInfo *mem_info;
-	MiniDmpObj *obj;
+	const MiniDmpObj *obj;
 	RzPVector *ret;
 	RzListIter *it;
 	RzBinMem *ptr;
@@ -324,7 +304,7 @@ static RzPVector /*<RzBinMem *>*/ *mdmp_mem(RzBinFile *bf) {
 		return NULL;
 	}
 
-	obj = (MiniDmpObj *)bf->o->bin_obj;
+	obj = bf->o->bin_obj;
 
 	/* [1] As there isnt a better place to put this mdmp_info at the moment we will
 	** mash it into the name field, but without enumeration for now  */
@@ -334,11 +314,11 @@ static RzPVector /*<RzBinMem *>*/ *mdmp_mem(RzBinFile *bf) {
 		}
 		ptr->addr = module->start_of_memory_range;
 		ptr->size = location ? location->data_size : 0;
-		ptr->perms = rz_bin_mdmp_get_perm(obj, ptr->addr);
+		ptr->perms = mdmp_get_perm(obj, ptr->addr);
 
 		/* [1] */
 		state = type = a_protect = 0;
-		if ((mem_info = rz_bin_mdmp_get_mem_info(obj, ptr->addr))) {
+		if ((mem_info = mdmp_get_mem_info(obj, ptr->addr))) {
 			state = mem_info->state;
 			type = mem_info->type;
 			a_protect = mem_info->allocation_protect;
@@ -358,11 +338,11 @@ static RzPVector /*<RzBinMem *>*/ *mdmp_mem(RzBinFile *bf) {
 		}
 		ptr->addr = module64->start_of_memory_range;
 		ptr->size = module64->data_size;
-		ptr->perms = rz_bin_mdmp_get_perm(obj, ptr->addr);
+		ptr->perms = mdmp_get_perm(obj, ptr->addr);
 
 		/* [1] */
 		state = type = a_protect = 0;
-		if ((mem_info = rz_bin_mdmp_get_mem_info(obj, ptr->addr))) {
+		if ((mem_info = mdmp_get_mem_info(obj, ptr->addr))) {
 			state = mem_info->state;
 			type = mem_info->type;
 			a_protect = mem_info->allocation_protect;
@@ -380,9 +360,9 @@ static RzPVector /*<RzBinMem *>*/ *mdmp_mem(RzBinFile *bf) {
 }
 
 static RzPVector /*<RzBinImport *>*/ *mdmp_imports(RzBinFile *bf) {
-	MiniDmpObj *obj;
-	struct Pe32_rz_bin_mdmp_pe_bin *pe32_bin;
-	struct Pe64_rz_bin_mdmp_pe_bin *pe64_bin;
+	const MiniDmpObj *obj;
+	const struct Pe32_mdmp_pe_bin *pe32_bin;
+	const struct Pe64_mdmp_pe_bin *pe64_bin;
 	RzPVector *vec;
 	RzListIter *it;
 
@@ -391,17 +371,17 @@ static RzPVector /*<RzBinImport *>*/ *mdmp_imports(RzBinFile *bf) {
 		return NULL;
 	}
 
-	obj = (MiniDmpObj *)bf->o->bin_obj;
+	obj = bf->o->bin_obj;
 
 	rz_list_foreach (obj->pe32_bins, it, pe32_bin) {
-		vec = Pe32_rz_bin_mdmp_pe_get_imports(pe32_bin);
+		vec = Pe32_mdmp_pe_get_imports(pe32_bin);
 		if (vec) {
 			rz_pvector_join(ret, vec);
 			rz_pvector_free(vec);
 		}
 	}
 	rz_list_foreach (obj->pe64_bins, it, pe64_bin) {
-		vec = Pe64_rz_bin_mdmp_pe_get_imports(pe64_bin);
+		vec = Pe64_mdmp_pe_get_imports(pe64_bin);
 		if (vec) {
 			rz_pvector_join(ret, vec);
 			rz_pvector_free(vec);
@@ -411,45 +391,40 @@ static RzPVector /*<RzBinImport *>*/ *mdmp_imports(RzBinFile *bf) {
 }
 
 static RzPVector /*<RzBinSymbol *>*/ *mdmp_symbols(RzBinFile *bf) {
-	MiniDmpObj *obj;
-	struct Pe32_rz_bin_mdmp_pe_bin *pe32_bin;
-	struct Pe64_rz_bin_mdmp_pe_bin *pe64_bin;
-	RzList *list;
-	RzPVector *ret;
-	RzListIter *it, *iter;
-	RzBinSymbol *sym;
+	const MiniDmpObj *obj = bf->o->bin_obj;
+	const struct Pe32_mdmp_pe_bin *pe32_bin;
+	const struct Pe64_mdmp_pe_bin *pe64_bin;
+	RzListIter *it;
 
-	if (!(ret = rz_pvector_new((RzPVectorFree)rz_bin_symbol_free))) {
+	RzPVector *ret = rz_pvector_new((RzPVectorFree)rz_bin_symbol_free);
+	if (!ret) {
 		return NULL;
 	}
 
-	obj = (MiniDmpObj *)bf->o->bin_obj;
-
 	rz_list_foreach (obj->pe32_bins, it, pe32_bin) {
-		list = Pe32_rz_bin_mdmp_pe_get_symbols(bf->rbin, pe32_bin);
-		rz_list_foreach (list, iter, sym) {
-			rz_pvector_push(ret, sym);
+		RzPVector *symbols = Pe32_mdmp_pe_get_symbols(bf->rbin, pe32_bin);
+		if (!symbols) {
+			continue;
 		}
-		list->length = 0;
-		list->head = list->tail = NULL;
-		rz_list_free(list);
+		rz_pvector_join(ret, symbols);
+		rz_pvector_free(symbols);
 	}
 	rz_list_foreach (obj->pe64_bins, it, pe64_bin) {
-		list = Pe64_rz_bin_mdmp_pe_get_symbols(bf->rbin, pe64_bin);
-		rz_list_foreach (list, iter, sym) {
-			rz_pvector_push(ret, sym);
+		RzPVector *symbols = Pe64_mdmp_pe_get_symbols(bf->rbin, pe64_bin);
+		if (!symbols) {
+			continue;
 		}
-		list->length = 0;
-		list->head = list->tail = NULL;
-		rz_list_free(list);
+		rz_pvector_join(ret, symbols);
+		rz_pvector_free(symbols);
 	}
 	return ret;
 }
 
 static bool mdmp_check_buffer(RzBuffer *b) {
 	ut8 magic[6];
-	if (rz_buf_read_at(b, 0, magic, sizeof(magic)) == 6) {
-		return !memcmp(magic, MDMP_MAGIC, 6);
+	ut64 offset = 0;
+	if (rz_buf_read_offset(b, &offset, magic, sizeof(magic))) {
+		return !memcmp(magic, MDMP_MAGIC, sizeof(magic));
 	}
 	return false;
 }

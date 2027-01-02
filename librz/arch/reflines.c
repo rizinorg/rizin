@@ -99,9 +99,9 @@ static bool refline_add_op(ReflineRange *range, const RzAnalysisOp *op, bool lin
 		break;
 	case RZ_ANALYSIS_OP_TYPE_SWITCH:
 		if (op->switch_op) {
-			RzListIter *it;
-			RzAnalysisCaseOp *c;
-			rz_list_foreach (op->switch_op->cases, it, c) {
+			void **it;
+			rz_pvector_foreach (op->switch_op->cases, it) {
+				const RzAnalysisCaseOp *c = *it;
 				if (rz_pvector_len(range->refs) >= range->max) {
 					break;
 				}

@@ -110,6 +110,24 @@ static void op_fillval(RzAnalysis *a, RzAnalysisOp *op, csh handle, cs_insn *ins
 	}
 }
 
+/**
+ * \brief Sign extends the displacements of the memory operands.
+ * Capstone returns the simm13 field of some instructions as an unsigned value (0x1ff8 instead of -8).
+ * The displacements which are already signed do not change.
+ * \param insn The capstone instruction to fix.
+ */
+static void sign_extend_displacements(RZ_NONNULL RZ_INOUT cs_insn *insn) {
+	if (!insn->detail) {
+		return;
+	}
+	cs_sparc *x = &insn->detail->sparc;
+	for (size_t i = 0; i < x->op_count; i++) {
+		if (x->operands[i].type == SPARC_OP_MEM) {
+			x->operands[i].mem.disp = (st32)rz_bits_sign_ext32(x->operands[i].mem.disp & 0x1fff, 13);
+		}
+	}
+}
+
 static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	RzAnalysisValueSPARC *sparc = (RzAnalysisValueSPARC *)a->plugin_data;
 	cs_insn *insn;
@@ -150,6 +168,7 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 		op->type = RZ_ANALYSIS_OP_TYPE_ILL;
 		return 0;
 	}
+	sign_extend_displacements(insn);
 #if CS_API_MAJOR >= 6
 	if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 		bool has_delayed_branch = false;
@@ -183,10 +202,12 @@ static int analyze_op(RzAnalysis *a, RzAnalysisOp *op, ut64 addr, const ut8 *buf
 							delayed_branch->perform_jmp)),
 						rz_il_op_new_nop());
 				} else {
+					// The condition uses the flags before the delay slot, which can change them.
+					RzILOpEffect *set_cond = rz_il_op_new_set("branch_cond", true, delayed_branch->cond);
 					op->il_op = rz_il_op_new_seq(
-						delayed_branch->set_ea, rz_il_op_new_seq(
+						rz_il_op_new_seq(delayed_branch->set_ea, set_cond), rz_il_op_new_seq(
 						op->il_op,
-						rz_il_op_new_branch(delayed_branch->cond,
+						rz_il_op_new_branch(rz_il_op_new_var("branch_cond", RZ_IL_VAR_KIND_LOCAL),
 							delayed_branch->perform_jmp,
 							rz_il_op_new_nop())));
 				}

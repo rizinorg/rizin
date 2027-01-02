@@ -61,7 +61,7 @@ va       true
 static   true
 linenum  false
 lsyms    false
-canary   true
+canary   false
 pie      true
 relrocs  false
 nx       false

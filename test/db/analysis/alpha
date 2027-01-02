@@ -61,7 +61,7 @@ RUN
 
 NAME=Alpha BR and BSR targets across the 32-bit address boundary
 FILE=malloc://16
-ARGS=-a alpha -b 64 -m 0xfffffffc
+ARGS=-a alpha -b 64 -E little -m 0xfffffffc
 CMDS=<<EOF
 s 0xfffffffc
 wx 0080e0c3feff5fd3

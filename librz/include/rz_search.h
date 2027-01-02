@@ -79,6 +79,15 @@ typedef struct rz_search_value_range_t {
 	bool big_endian; ///< Byte ordering.
 } RzSearchValueRange;
 
+/**
+ * \brief A byte pattern repeated in a range, found by rz_search_pattern_find().
+ */
+typedef struct rz_search_pattern_t {
+	ut8 *bytes; ///< The bytes of the pattern
+	size_t size; ///< The number of bytes
+	RzVector /*<ut64>*/ *addresses; ///< Where the bytes occur, in increasing order
+} RzSearchPattern;
+
 #ifdef RZ_API
 
 #define RZ_SEARCH_AES_BOX_SIZE 31
@@ -120,7 +129,9 @@ RZ_API int rz_search_begin(RzSearch *s);
 
 /* pattern search */
 RZ_API void rz_search_pattern_size(RzSearch *s, int size);
-RZ_API bool rz_search_pattern(RzSearch *s, ut64 from, ut64 to);
+RZ_API void rz_search_pattern_free(RZ_NULLABLE RzSearchPattern *pattern);
+RZ_API RZ_OWN RzPVector /*<RzSearchPattern *>*/ *rz_search_pattern_find(RZ_NONNULL RzSearch *s, ut64 from, ut64 to);
+RZ_API bool rz_search_pattern(RZ_NONNULL RzSearch *s, ut64 from, ut64 to);
 
 #endif // RZ_API
 
@@ -191,7 +202,7 @@ typedef enum {
 RZ_API RZ_OWN RzSearchOpt *rz_search_opt_new();
 RZ_API void rz_search_opt_free(RZ_NULLABLE RzSearchOpt *opt);
 RZ_API bool rz_search_opt_set_max_hits(RZ_NONNULL RzSearchOpt *opt, size_t max_hits);
-RZ_API bool rz_search_opt_set_chunk_size(RZ_NONNULL RzSearchOpt *opt, ut64 chunk_size);
+RZ_API bool rz_search_opt_set_chunk_size(RZ_NONNULL RzSearchOpt *opt, ut64 element_size);
 RZ_API bool rz_search_opt_set_max_threads(RZ_NONNULL RzSearchOpt *opt, RzThreadNCores max_threads);
 RZ_API size_t rz_search_opt_get_max_threads(RZ_NONNULL const RzSearchOpt *opt);
 RZ_API bool rz_search_opt_set_show_progress_from_str(RZ_NONNULL RzSearchOpt *opt, const char *show_progress);
@@ -217,6 +228,7 @@ typedef enum {
 	RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_ECC,
 	RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_PKCS8_PRIVKEY,
 	RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_X509,
+	RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_PGP,
 	RZ_SEARCH_COLLECTION_CRYPTOGRAPHIC_CONSTANTS,
 
 	// Always the last element to define enum size
@@ -228,6 +240,7 @@ typedef enum {
 RZ_API RZ_OWN RzSearchCollection *rz_search_collection_cryptographic();
 RZ_API bool rz_search_collection_cryptographic_add(RZ_NONNULL RzSearchCollection *col, RzSearchCollectionCryptographicType type);
 RZ_API bool rz_search_collection_cryptographic_name_to_type(RZ_NONNULL const char *name, RzSearchCollectionCryptographicType *type);
+RZ_API ut64 rz_search_cryptographic_get_element_size(RZ_NONNULL RzSearchCollection *col);
 
 RZ_API RZ_OWN RzSearchCollection *rz_search_collection_hash();
 RZ_API bool rz_search_collection_hash_add(RZ_NONNULL RzSearchCollection *col, RZ_NONNULL const RzHash *rz_hash, RZ_NONNULL const char *algo_name, RZ_NONNULL const char *expected_digest, ut64 block_size);

@@ -239,6 +239,7 @@ static void list_vars(RzCore *core, RzAnalysisFunction *fcn, PJ *pj, int type, c
 static bool core_analysis_name_print(RzCore *core, RzCmdStateOutput *state) {
 	RzCoreAnalysisName *p = rz_core_analysis_name(core, core->offset);
 	if (!p) {
+		RZ_LOG_ERROR("core: Cannot find a variable, function, flag or address referenced at 0x%" PFMT64x ".\n", core->offset);
 		return false;
 	}
 	PJ *pj = state->d.pj;
@@ -464,7 +465,7 @@ static void core_analysis_bytes_json(RzCore *core, const ut8 *buf, int len, int 
 		if (strcmp(p1, "null") != 0) {
 			PJ_KS(pj, "stack", p1);
 		}
-		pj_kn(pj, "stackptr", op->stackptr);
+		pj_kN(pj, "stackptr", op->stackptr);
 		PJ_KS(pj, "cond", (op->type & RZ_ANALYSIS_OP_TYPE_COND) ? rz_type_cond_tostring(op->cond) : NULL);
 		PJ_KS(pj, "family", rz_analysis_op_family_to_string(op->family));
 		pj_end(pj);
@@ -2043,6 +2044,9 @@ RZ_IPI RzCmdStatus rz_analysis_function_signature_handler(RzCore *core, int argc
 			rz_warn_if_reached();
 			return RZ_CMD_STATUS_ERROR;
 		}
+		if (!str) {
+			return RZ_CMD_STATUS_ERROR;
+		}
 		rz_cons_println(core->cons, str);
 		free(str);
 	}
@@ -2245,8 +2249,9 @@ static void var_show(RZ_NONNULL VarShowContext *ctx, RZ_NONNULL RzAnalysisFuncti
 	char *constr = rz_analysis_var_get_constraints_readable(var);
 	char *var_type_string = rz_type_as_string(typedb, var->type);
 	char *storage_string = rz_analysis_var_storage_to_string(ctx->core->analysis, var, &var->storage);
+	RzAnalysisDwarfVariable *dw_var = rz_analysis_var_get_dwarf(ctx->core->analysis, var);
 	RzBinDWARFDumpOption dump_opt = {
-		.dwarf_register_mapping = debug_info->dwarf_register_mapping,
+		.dwarf_register_mapping = debug_info ? debug_info->dwarf_register_mapping : NULL,
 		.loclist_sep = ",\t",
 		.loclist_indent = "",
 		.loclist_breaklines = false,
@@ -2257,8 +2262,9 @@ static void var_show(RZ_NONNULL VarShowContext *ctx, RZ_NONNULL RzAnalysisFuncti
 		.composite_indent = "",
 		.compose_breaklines = false,
 	};
-	char *loc_string = var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF ? rz_bin_dwarf_location_to_string(var->origin.dw_var->location, &dump_opt)
-									    : NULL;
+	char *loc_string = dw_var && dw_var->location
+		? rz_bin_dwarf_location_to_string(dw_var->location, &dump_opt)
+		: NULL;
 	switch (ctx->out->mode) {
 	case RZ_OUTPUT_MODE_JSON: {
 		pj_o(ctx->out->d.pj);
@@ -2285,7 +2291,7 @@ static void var_show(RZ_NONNULL VarShowContext *ctx, RZ_NONNULL RzAnalysisFuncti
 			constr ? "} " : "");
 
 		if (ctx->out->mode == RZ_OUTPUT_MODE_LONG && var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF) {
-			rz_cons_printf(ctx->core->cons, "%sorigin=DWARF @ %s\n", ctx->color_reset, loc_string);
+			rz_cons_printf(ctx->core->cons, "%sorigin=DWARF @ %s\n", ctx->color_reset, loc_string ? loc_string : storage_string);
 		} else {
 			rz_cons_printf(ctx->core->cons, "@ %s%s\n", storage_string, ctx->color_reset);
 		}
@@ -2298,7 +2304,7 @@ static void var_show(RZ_NONNULL VarShowContext *ctx, RZ_NONNULL RzAnalysisFuncti
 			var_type_string,
 			constr,
 			var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF ? "DWARF" : "rizin",
-			var->origin.kind == RZ_ANALYSIS_VAR_ORIGIN_DWARF ? loc_string : storage_string);
+			loc_string ? loc_string : storage_string);
 		break;
 	}
 	default: break;
@@ -2382,12 +2388,15 @@ RZ_IPI RzCmdStatus rz_analysis_function_vars_handler(RzCore *core, int argc, con
 		pj_o(state->d.pj);
 		for (int i = 0; i <= RZ_ANALYSIS_VAR_STORAGE_EVAL_PENDING; ++i) {
 			RzList *list = rz_analysis_var_list(fcn, i);
-			if (!(list && !rz_list_empty(list))) {
+			if (!list) {
 				continue;
 			}
-			pj_k(state->d.pj, rz_analysis_var_storage_type_to_string(i));
-			var_list_show(core, fcn, state, list);
-		};
+			if (!rz_list_empty(list)) {
+				pj_k(state->d.pj, rz_analysis_var_storage_type_to_string(i));
+				var_list_show(core, fcn, state, list);
+			}
+			rz_list_free(list);
+		}
 		pj_end(state->d.pj);
 		break;
 	default:
@@ -2575,8 +2584,7 @@ RZ_IPI RzCmdStatus rz_analysis_function_vars_stackframe_handler(RzCore *core, in
 RZ_IPI RzCmdStatus rz_analysis_function_vars_rename_handler(RzCore *core, int argc, const char **argv) {
 	const char *newname = argv[1];
 	const char *oldname = argv[2];
-	bool result = rz_core_analysis_var_rename(core, oldname, newname);
-	return result ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_OK;
+	return bool2status(rz_core_analysis_var_rename(core, oldname, newname));
 }
 
 static RzCmdStatus analysis_function_vars_accesses(RzCore *core, int access_type, const char *varname, RzCmdStateOutput *state) {
@@ -3558,6 +3566,10 @@ static void function_print_to_json(RzCore *core, RzAnalysisFunction *fcn, RzCmdS
 	}
 	pj_kn(state->d.pj, "size", rz_analysis_function_linear_size(fcn));
 	pj_kb(state->d.pj, "is-pure", rz_analysis_function_purity(fcn));
+	pj_kb(state->d.pj, "is-lib", fcn->is_lib);
+	if (fcn->lib_name) {
+		pj_ks(state->d.pj, "lib", fcn->lib_name);
+	}
 	pj_kn(state->d.pj, "realsz", rz_analysis_function_realsize(fcn));
 	pj_kb(state->d.pj, "noreturn", fcn->is_noreturn);
 	pj_ki(state->d.pj, "stackframe", fcn->maxstack);
@@ -3688,12 +3700,8 @@ static RzList /*<RzAnalysisFunction *>*/ *functions_sorted_by_addr(RzAnalysis *a
 	return sorted;
 }
 
-RZ_IPI RzCmdStatus rz_analysis_function_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+static RzCmdStatus function_list_output(RzCore *core, RzList /*<RzAnalysisFunction *>*/ *list, RzCmdStateOutput *state) {
 	RzCmdStatus res = RZ_CMD_STATUS_OK;
-	RzList *list = functions_sorted_by_addr(core->analysis);
-	if (!list) {
-		return RZ_CMD_STATUS_ERROR;
-	}
 	switch (state->mode) {
 	case RZ_OUTPUT_MODE_STANDARD:
 		function_list_print(core, list);
@@ -3720,7 +3728,39 @@ RZ_IPI RzCmdStatus rz_analysis_function_list_handler(RzCore *core, int argc, con
 		res = RZ_CMD_STATUS_WRONG_ARGS;
 		break;
 	}
+	return res;
+}
+
+RZ_IPI RzCmdStatus rz_analysis_function_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	RzList *list = functions_sorted_by_addr(core->analysis);
+	if (!list) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzCmdStatus res = function_list_output(core, list, state);
 	rz_list_free(list);
+	return res;
+}
+
+RZ_IPI RzCmdStatus rz_analysis_function_list_user_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	RzList *fcns = rz_analysis_function_list(core->analysis);
+	if (!fcns) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzList *user = rz_list_new();
+	if (!user) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzListIter *it;
+	RzAnalysisFunction *fcn;
+	rz_list_foreach (fcns, it, fcn) {
+		if (!fcn->is_lib && !rz_list_append(user, fcn)) {
+			rz_list_free(user);
+			return RZ_CMD_STATUS_ERROR;
+		}
+	}
+	rz_list_sort(user, fcn_cmp_addr, NULL);
+	RzCmdStatus res = function_list_output(core, user, state);
+	rz_list_free(user);
 	return res;
 }
 
@@ -3943,6 +3983,12 @@ static void fcn_print_info(RzCore *core, RzAnalysisFunction *fcn, RzCmdStateOutp
 		}
 	}
 	rz_cons_printf(core->cons, "\n%snoreturn: %s%s\n", pal->offset, pal->offset, rz_str_bool(fcn->is_noreturn));
+	if (fcn->is_lib) {
+		rz_cons_printf(core->cons, "%sis-lib: %strue\n", pal->offset, pal->offset);
+		if (fcn->lib_name) {
+			rz_cons_printf(core->cons, "%slib: %s%s\n", pal->offset, pal->offset, fcn->lib_name);
+		}
+	}
 	rz_cons_printf(core->cons, "%sin-degree: %s%d\n", pal->offset, pal->num, indegree);
 	rz_cons_printf(core->cons, "%sout-degree: %s%d\n", pal->offset, pal->num, outdegree);
 	rz_cons_printf(core->cons, "%sdata-xrefs:", pal->offset);
@@ -4303,7 +4349,9 @@ RZ_IPI RzCmdStatus rz_analysis_function_strings_handler(RzCore *core, int argc, 
 		return RZ_CMD_STATUS_ERROR;
 	}
 	PJ *pj = state->mode == RZ_OUTPUT_MODE_JSON ? state->d.pj : NULL;
+	rz_cmd_state_output_array_start(state);
 	rz_core_analysis_function_strings_print(core, fcn, pj);
+	rz_cmd_state_output_array_end(state);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -5052,41 +5100,50 @@ static void analysis_class_print(RzAnalysis *analysis, const char *class_name, b
 	}
 }
 
+/** \brief Share the base class records of `acij`, `aclj` and `acblj`. */
+static void class_bases_json(PJ *pj, const RzVector /*<RzAnalysisBaseClass>*/ *bases) {
+	pj_a(pj);
+	RzAnalysisBaseClass *base;
+	rz_vector_foreach (bases, base) {
+		pj_o(pj);
+		pj_ks(pj, "id", base->id);
+		pj_ks(pj, "name", base->class_name);
+		pj_kn(pj, "offset", base->offset);
+		pj_end(pj);
+	}
+	pj_end(pj);
+}
+
+/** \brief Only `acvl` reports sizes. Keep the vtable records of `acij` and `aclj` unchanged. */
+static void class_vtables_json(PJ *pj, const RzVector /*<RzAnalysisVTable>*/ *vtables, bool with_size) {
+	pj_a(pj);
+	RzAnalysisVTable *vtable;
+	rz_vector_foreach (vtables, vtable) {
+		pj_o(pj);
+		pj_ks(pj, "id", vtable->id);
+		pj_kn(pj, "addr", vtable->addr);
+		pj_kn(pj, "offset", vtable->offset);
+		if (with_size) {
+			pj_kn(pj, "size", vtable->size);
+		}
+		pj_end(pj);
+	}
+	pj_end(pj);
+}
+
 static void analysis_class_print_to_json(RzAnalysis *analysis, PJ *pj, const char *class_name) {
 	pj_o(pj);
 	pj_ks(pj, "name", class_name);
 
 	pj_k(pj, "bases");
-	pj_a(pj);
 	RzVector *bases = rz_analysis_class_base_get_all(analysis, class_name);
-	if (bases) {
-		RzAnalysisBaseClass *base;
-		rz_vector_foreach (bases, base) {
-			pj_o(pj);
-			pj_ks(pj, "id", base->id);
-			pj_ks(pj, "name", base->class_name);
-			pj_kn(pj, "offset", base->offset);
-			pj_end(pj);
-		}
-		rz_vector_free(bases);
-	}
-	pj_end(pj);
+	class_bases_json(pj, bases);
+	rz_vector_free(bases);
 
 	pj_k(pj, "vtables");
-	pj_a(pj);
 	RzVector *vtables = rz_analysis_class_vtable_get_all(analysis, class_name);
-	if (vtables) {
-		RzAnalysisVTable *vtable;
-		rz_vector_foreach (vtables, vtable) {
-			pj_o(pj);
-			pj_ks(pj, "id", vtable->id);
-			pj_kn(pj, "addr", vtable->addr);
-			pj_kn(pj, "offset", vtable->offset);
-			pj_end(pj);
-		}
-		rz_vector_free(vtables);
-	}
-	pj_end(pj);
+	class_vtables_json(pj, vtables, false);
+	rz_vector_free(vtables);
 
 	pj_k(pj, "methods");
 	pj_a(pj);
@@ -5218,7 +5275,15 @@ RZ_IPI RzCmdStatus rz_analysis_class_rename_handler(RzCore *core, int argc, cons
 }
 
 RZ_IPI RzCmdStatus rz_analysis_class_graph_handler(RzCore *core, int argc, const char **argv) {
-	RzGraph *graph = rz_analysis_class_get_inheritance_graph(core->analysis);
+	RzGraph *graph = NULL;
+	if (argc > 1) {
+		if (!rz_analysis_class_exists(core->analysis, argv[1])) {
+			return class_error(RZ_ANALYSIS_CLASS_ERR_NONEXISTENT_CLASS);
+		}
+		graph = rz_analysis_class_get_inheritance_graph_by_name(core->analysis, argv[1]);
+	} else {
+		graph = rz_analysis_class_get_inheritance_graph(core->analysis);
+	}
 	if (!graph) {
 		RZ_LOG_ERROR("Couldn't create graph.\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -5304,23 +5369,40 @@ RZ_IPI RzCmdStatus rz_analysis_class_base_del_handler(RzCore *core, int argc, co
 	return class_base_error(err);
 }
 
-RZ_IPI RzCmdStatus rz_analysis_class_base_list_handler(RzCore *core, int argc, const char **argv) {
-	const char *class_name = argv[1];
+/** \brief Distinguish a missing class from an empty list. Only text lists have a heading. */
+static bool class_list_begin(RzCore *core, const char *class_name, RzOutputMode mode) {
 	if (!rz_analysis_class_exists(core->analysis, class_name)) {
 		log_err_nonexist_class();
-		return RZ_CMD_STATUS_ERROR;
+		return false;
 	}
-	char *class_name_sanitized = rz_str_sanitize_sdb_key(class_name);
-	if (!class_name_sanitized) {
-		return RZ_CMD_STATUS_ERROR;
+	if (mode == RZ_OUTPUT_MODE_STANDARD) {
+		char *name = rz_str_sanitize_sdb_key(class_name);
+		if (!name) {
+			return false;
+		}
+		rz_cons_printf(core->cons, "%s:\n", name);
+		free(name);
 	}
-	rz_cons_printf(core->cons, "%s:\n", class_name_sanitized);
-	free(class_name_sanitized);
+	return true;
+}
 
+RZ_IPI RzCmdStatus rz_analysis_class_base_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	const char *class_name = argv[1];
+	if (!class_list_begin(core, class_name, state->mode)) {
+		return RZ_CMD_STATUS_ERROR;
+	}
 	RzVector *bases = rz_analysis_class_base_get_all(core->analysis, class_name);
-	RzAnalysisBaseClass *base;
-	rz_vector_foreach (bases, base) {
-		rz_cons_printf(core->cons, "  %4s %s @ +0x%" PFMT64x "\n", base->id, base->class_name, base->offset);
+	if (!bases) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		class_bases_json(state->d.pj, bases);
+	} else {
+		RzAnalysisBaseClass *base;
+		rz_vector_foreach (bases, base) {
+			rz_cons_printf(core->cons, "  %4s %s @ +0x%" PFMT64x "\n",
+				base->id, base->class_name, base->offset);
+		}
 	}
 	rz_vector_free(bases);
 	return RZ_CMD_STATUS_OK;
@@ -5364,74 +5446,129 @@ RZ_IPI RzCmdStatus rz_analysis_class_vtable_del_handler(RzCore *core, int argc, 
 	return class_vtable_error(err);
 }
 
-RZ_IPI RzCmdStatus rz_analysis_class_vtable_list_handler(RzCore *core, int argc, const char **argv) {
+RZ_IPI RzCmdStatus rz_analysis_class_vtable_list_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	const char *class_name = argv[1];
-	if (!rz_analysis_class_exists(core->analysis, class_name)) {
-		log_err_nonexist_class();
+	if (!class_list_begin(core, class_name, state->mode)) {
 		return RZ_CMD_STATUS_ERROR;
 	}
-	char *class_name_sanitized = rz_str_sanitize_sdb_key(class_name);
-	if (!class_name_sanitized) {
-		return RZ_CMD_STATUS_ERROR;
-	}
-	rz_cons_printf(core->cons, "%s:\n", class_name_sanitized);
-	free(class_name_sanitized);
-
 	RzVector *vtables = rz_analysis_class_vtable_get_all(core->analysis, class_name);
-	if (vtables) {
+	if (!vtables) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		class_vtables_json(state->d.pj, vtables, true);
+	} else {
 		RzAnalysisVTable *vtable;
 		rz_vector_foreach (vtables, vtable) {
-			rz_cons_printf(core->cons, "  %4s vtable 0x%" PFMT64x " @ +0x%" PFMT64x " size:+0x%" PFMT64x "\n", vtable->id, vtable->addr, vtable->offset, vtable->size);
-		}
-		rz_vector_free(vtables);
-	}
-	return RZ_CMD_STATUS_OK;
-}
-
-static void list_all_functions_at_vtable_offset(RzCons *cons, RzAnalysis *analysis, const char *class_name, ut64 offset) {
-	RVTableContext vtableContext;
-	rz_analysis_vtable_begin(analysis, &vtableContext);
-	ut8 function_ptr_size = vtableContext.word_size;
-	RzVector *vtables = rz_analysis_class_vtable_get_all(analysis, class_name);
-
-	if (!vtables) {
-		return;
-	}
-
-	RzAnalysisVTable *vtable;
-	rz_vector_foreach (vtables, vtable) {
-		if (vtable->size < offset + function_ptr_size || offset % function_ptr_size) {
-			continue;
-		}
-		ut64 func_address;
-		if (vtableContext.read_addr(analysis, vtable->addr + offset, &func_address)) {
-			rz_cons_printf(cons, "Function address: 0x%08" PFMT64x ", in %s vtable %s\n", func_address, class_name, vtable->id);
+			rz_cons_printf(core->cons, "  %4s vtable 0x%" PFMT64x " @ +0x%" PFMT64x " size:+0x%" PFMT64x "\n", vtable->id, vtable->addr,
+				vtable->offset, vtable->size);
 		}
 	}
 	rz_vector_free(vtables);
+	return RZ_CMD_STATUS_OK;
 }
 
-RZ_IPI RzCmdStatus rz_analysis_class_vtable_lookup_handler(RzCore *core, int argc, const char **argv) {
-	ut64 offset = rz_num_math(core->num, argv[1]);
+/**
+ * \brief Read a complete function pointer within the bounds of one vtable.
+ *
+ * A mapped read can succeed with only part of the slot backed by data.
+ * Require every byte so padding cannot become part of a function address.
+ */
+static bool class_vtable_read(RzCore *core, const RzAnalysisVTable *vtable, ut64 offset,
+	ut8 word_size, RZ_OUT ut64 *addr) {
+	if (vtable->size < word_size || offset > vtable->size - word_size ||
+		UT64_ADD_OVFCHK(vtable->addr, offset + word_size - 1)) {
+		return false;
+	}
+	ut8 buf[sizeof(ut64)];
+	if (rz_io_nread_at(core->io, vtable->addr + offset, buf, word_size) != word_size) {
+		return false;
+	}
+	*addr = rz_read_ble(buf, rz_analysis_is_big_endian_set(core->analysis), word_size * 8);
+	return true;
+}
+
+/** \brief Keep a result for each matching vtable, even when several share a method. */
+static bool class_vtable_lookup(RzCore *core, const char *class_name, ut64 offset,
+	ut8 word_size, RzCmdStateOutput *state) {
+	RzVector *vtables = rz_analysis_class_vtable_get_all(core->analysis, class_name);
+	if (!vtables) {
+		return false;
+	}
+	RzAnalysisVTable *vtable;
+	rz_vector_foreach (vtables, vtable) {
+		ut64 addr;
+		if (!class_vtable_read(core, vtable, offset, word_size, &addr)) {
+			continue;
+		}
+		if (state->mode == RZ_OUTPUT_MODE_JSON) {
+			PJ *pj = state->d.pj;
+			pj_o(pj);
+			pj_ks(pj, "class", class_name);
+			pj_ks(pj, "vtable", vtable->id);
+			pj_kn(pj, "addr", addr);
+			pj_end(pj);
+		} else {
+			rz_cons_printf(core->cons, "Function address: 0x%08" PFMT64x ", in %s vtable %s\n",
+				addr, class_name, vtable->id);
+		}
+	}
+	rz_vector_free(vtables);
+	return true;
+}
+
+/** \brief Visit classes in the same order as `acl`. */
+static bool class_vtable_lookup_all(RzCore *core, ut64 offset, ut8 word_size, RzCmdStateOutput *state) {
+	RzPVector *classes = rz_analysis_class_get_all(core->analysis, true);
+	if (!classes) {
+		return false;
+	}
+	bool ok = true;
+	void **iter;
+	rz_pvector_foreach (classes, iter) {
+		SdbKv *kv = *iter;
+		if (!class_vtable_lookup(core, sdbkv_key(kv), offset, word_size, state)) {
+			ok = false;
+			break;
+		}
+	}
+	rz_pvector_free(classes);
+	return ok;
+}
+
+RZ_IPI RzCmdStatus rz_analysis_class_vtable_lookup_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	const char *class_name = argc == 3 ? argv[2] : NULL;
 	if (class_name && !rz_analysis_class_exists(core->analysis, class_name)) {
 		log_err_nonexist_class();
 		return RZ_CMD_STATUS_ERROR;
 	}
 
-	if (class_name) {
-		list_all_functions_at_vtable_offset(core->cons, core->analysis, class_name, offset);
-		return RZ_CMD_STATUS_OK;
+	ut64 offset;
+	if (!rz_num_math_ut64_checked(core->num, argv[1], &offset)) {
+		RZ_LOG_ERROR("Invalid vtable offset '%s'.\n", argv[1]);
+		return RZ_CMD_STATUS_ERROR;
 	}
-	RzPVector *classes = rz_analysis_class_get_all(core->analysis, true);
-	void **iter;
-	rz_pvector_foreach (classes, iter) {
-		SdbKv *kv = *iter;
-		const char *name = sdbkv_key(kv);
-		list_all_functions_at_vtable_offset(core->cons, core->analysis, name, offset);
+
+	RVTableContext ctx;
+	if (!rz_analysis_vtable_begin(core->analysis, &ctx)) {
+		RZ_LOG_ERROR("Unsupported vtable pointer size.\n");
+		return RZ_CMD_STATUS_ERROR;
 	}
-	rz_pvector_free(classes);
-	return RZ_CMD_STATUS_OK;
+
+	rz_cmd_state_output_array_start(state);
+	bool ok = true;
+	if (offset % ctx.word_size == 0) {
+		if (class_name) {
+			// Use the same name as the unfiltered listing, which reads the SDB key.
+			char *name = rz_str_sanitize_sdb_key(class_name);
+			ok = name && class_vtable_lookup(core, name, offset, ctx.word_size, state);
+			free(name);
+		} else {
+			ok = class_vtable_lookup_all(core, offset, ctx.word_size, state);
+		}
+	}
+	rz_cmd_state_output_array_end(state);
+	return bool2status(ok);
 }
 
 RZ_IPI RzCmdStatus rz_analyze_bytes_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
@@ -5444,6 +5581,7 @@ RZ_IPI RzCmdStatus rz_analyze_bytes_handler(RzCore *core, int argc, const char *
 
 	len = rz_hex_str2bin(argv[1], buf);
 	if (len <= 0) {
+		RZ_LOG_ERROR("core: Invalid hexpairs '%s'.\n", argv[1]);
 		free(buf);
 		return RZ_CMD_STATUS_ERROR;
 	}
@@ -5731,6 +5869,7 @@ RZ_IPI RzCmdStatus rz_list_mne_handler(RzCore *core, int argc, const char **argv
 	char *nl, *ptr, *ops = rz_asm_mnemonics(core->rasm, -1, false);
 
 	if (!ops) {
+		RZ_LOG_ERROR("core: Cannot list the mnemonics of %s.\n", rz_config_get(core->config, "asm.arch"));
 		return RZ_CMD_STATUS_ERROR;
 	}
 	ptr = ops;
@@ -6547,25 +6686,34 @@ RZ_IPI RzCmdStatus rz_analysis_data_function_gaps_handler(RzCore *core, int argc
 	return RZ_CMD_STATUS_OK;
 }
 
-RZ_IPI RzCmdStatus rz_analysis_data_kind_handler(RzCore *core, int argc, const char **argv) {
+RZ_IPI RzCmdStatus rz_analysis_data_kind_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	RzAnalysisDataKind kind = rz_analysis_data_kind(core->analysis,
 		core->offset, core->block, core->blocksize);
+	const char *kind_str;
 	switch (kind) {
 	case RZ_ANALYSIS_DATA_KIND_INVALID:
-		rz_cons_println(core->cons, "invalid");
+		kind_str = "invalid";
 		break;
 	case RZ_ANALYSIS_DATA_KIND_CODE:
-		rz_cons_println(core->cons, "code");
+		kind_str = "code";
 		break;
 	case RZ_ANALYSIS_DATA_KIND_STRING:
-		rz_cons_println(core->cons, "text");
+		kind_str = "text";
 		break;
 	case RZ_ANALYSIS_DATA_KIND_DATA:
-		rz_cons_println(core->cons, "data");
+		kind_str = "data";
 		break;
 	default:
-		rz_cons_println(core->cons, "unknown");
+		kind_str = "unknown";
 		break;
+	}
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		pj_o(state->d.pj);
+		pj_kn(state->d.pj, "offset", core->offset);
+		pj_ks(state->d.pj, "kind", kind_str);
+		pj_end(state->d.pj);
+	} else {
+		rz_cons_println(core->cons, kind_str);
 	}
 	return RZ_CMD_STATUS_OK;
 }

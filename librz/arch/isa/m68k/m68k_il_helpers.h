@@ -74,14 +74,6 @@
 #define M68K_FRESTORE_BUSY_68881 0x1fb4u
 #define M68K_FRESTORE_BUSY_68882 0x1fd4u
 
-// Capstone 4 and 5 do not expose the bitfield register encoding helpers that
-// newer releases provide. Keep the encoding local to the M68K lifter.
-#ifndef M68K_BF_REG_FLAG
-#define M68K_BF_REG_FLAG   0x80
-#define M68K_BF_IS_REG(v)  ((v) & M68K_BF_REG_FLAG)
-#define M68K_BF_REG_NUM(v) ((v) & 7)
-#endif
-
 /** Capstone decode context and addresses for one lifted instruction. */
 typedef struct {
 	csh handle; ///< Capstone handle used for register names

@@ -12,8 +12,8 @@ EXPECT=<<EOF
 -- oneline
 0x0 (seq (storew 0 (- (cast 32 false (var sp)) (bv 32 0x3)) (bv 32 0x2)) (set sp (- (var sp) (bv 16 0x4))) (jmp (bv 32 0x2)))
 0x2 (seq (storew 0 (- (cast 32 false (var sp)) (bv 32 0x3)) (bv 32 0x4)) (set sp (- (var sp) (bv 16 0x4))) (jmp (bv 32 0x4)))
-0x4 (set r28 (cast 8 false (>> (var sp) (bv 32 0x8) false)))
-0x6 (set r29 (cast 8 false (var sp)))
+0x4 (set r28 (cast 8 false (var sp)))
+0x6 (set r29 (cast 8 false (>> (var sp) (bv 32 0x8) false)))
 0x8 (set r24 (bv 8 0x1))
 -- pretty
 0x0
@@ -50,15 +50,15 @@ EXPECT=<<EOF
 (set r28
   (cast 8
     false
-    (>>
-      (var sp)
-      (bv 32 0x8)
-      false)))
+    (var sp)))
 0x6
 (set r29
   (cast 8
     false
-    (var sp)))
+    (>>
+      (var sp)
+      (bv 32 0x8)
+      false)))
 0x8
 (set r24
   (bv 8 0x1))
@@ -404,6 +404,11 @@ aezi
 aezse 2~name
 EOF
 EXPECT=<<EOF
+var_write(name: zf, old: 0x0, new: 0x0)
+var_write(name: vf, old: 0x0, new: 0x0)
+var_write(name: nf, old: 0x0, new: 0x0)
+var_write(name: cf, old: 0x0, new: 0x0)
+var_write(name: sf, old: 0x0, new: 0x0)
 var_write(name: r25, old: 0x0, new: 0x0)
 var_write(name: r24, old: 0x0, new: 0x1)
 var_write(name: zf, old: 0x0, new: 0x0)
@@ -413,11 +418,6 @@ var_write(name: cf, old: 0x0, new: 0x0)
 var_write(name: sf, old: 0x0, new: 0x0)
 var_write(name: r31, old: 0x0, new: 0x0)
 var_write(name: r30, old: 0x0, new: 0x3f)
-var_write(name: zf, old: 0x0, new: 0x0)
-var_write(name: vf, old: 0x0, new: 0x0)
-var_write(name: nf, old: 0x0, new: 0x0)
-var_write(name: cf, old: 0x0, new: 0x0)
-var_write(name: sf, old: 0x0, new: 0x0)
 EOF
 RUN
 
@@ -572,7 +572,7 @@ wx "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE" @ 0x70
 wa "ldi r16, 0x7F" @ 0
 wa "ldi r17, 0xFC" @ 2
 # set stack to 0x7F
-wa "out 0x3e, r16" @ 4
+wa "out 0x3d, r16" @ 4
 # call subroutine at 16
 wa "call 0x10" @ 6
 
@@ -622,7 +622,7 @@ EXPECT=<<EOF
 instructions
 0x00000000 ldi r16, 0x7f
 0x00000002 ldi r17, 0xfc
-0x00000004 out 0x3e, r16
+0x00000004 out 0x3d, r16
 0x00000006 call 0x10
 0x0000000a nop
 0x00000010 push r16

@@ -3,6 +3,7 @@
 
 #include <rz_cmp.h>
 #include "../core_private.h"
+#include <limits.h>
 
 static void rizin_compare_words(RzCore *core, ut64 of, ut64 od, int len, int ws) {
 	rz_return_if_fail(core && (ws == 1 || ws == 2 || ws == 4 || ws == 8));
@@ -71,6 +72,14 @@ static bool rizin_compare_unified(RzCore *core, RzCompareData *cmp) {
 	return true;
 }
 
+static bool cmp_parse_addr(RzCore *core, const char *expr, ut64 *addr) {
+	if (rz_num_math_ut64_checked(core->num, expr, addr)) {
+		return true;
+	}
+	RZ_LOG_ERROR("Invalid comparison address '%s'.\n", expr);
+	return false;
+}
+
 static bool core_cmp_bits(RzCore *core, RzCompareData *cmp) {
 	const bool scr_color = rz_config_get_i(core->config, "scr.color");
 	int i;
@@ -114,6 +123,43 @@ static bool core_cmp_bits(RzCore *core, RzCompareData *cmp) {
 	return true;
 }
 
+/** \brief Keep both offsets even when unified text would collapse a matching pair. */
+static void compare_disasm_json(PJ *pj, const RzList /*<RzCompareData *>*/ *pairs) {
+	RzListIter *it;
+	const RzCompareData *pair;
+	pj_a(pj);
+	rz_list_foreach (pairs, it, pair) {
+		pj_o(pj);
+		pj_kn(pj, "offset1", pair->addr1);
+		pj_kn(pj, "offset2", pair->addr2);
+		pj_ks(pj, "opcode1", (const char *)pair->data1);
+		pj_ks(pj, "opcode2", (const char *)pair->data2);
+		pj_kb(pj, "equal", pair->same);
+		pj_end(pj);
+	}
+	pj_end(pj);
+}
+
+/** \brief Distinguish an omitted ccd address (zero) from a malformed expression. */
+static RzCmdStatus compare_disasm(RzCore *core, const char *expr, bool unified, RzCmdStateOutput *state) {
+	ut64 addr = 0;
+	if (expr && !cmp_parse_addr(core, expr, &addr)) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzList /*<RzCompareData *>*/ *pairs = rz_core_cmp_disasm(core, core->offset, addr, core->blocksize);
+	if (!pairs) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	bool ok = true;
+	if (state->mode == RZ_OUTPUT_MODE_JSON) {
+		compare_disasm_json(state->d.pj, pairs);
+	} else {
+		ok = rz_core_cmp_disasm_print(core, pairs, unified);
+	}
+	rz_list_free(pairs);
+	return bool2status(ok);
+}
+
 // c
 RZ_IPI RzCmdStatus rz_cmd_cmp_string_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	RzCmdStatus ret = RZ_CMD_STATUS_ERROR;
@@ -145,7 +191,15 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_bits_handler(RzCore *core, int argc, const char **
 
 // ca
 RZ_IPI RzCmdStatus rz_cmd_cmp_addr_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	RzCompareData *cmp = rz_core_cmp_mem_mem(core, core->offset, rz_num_math(core->num, argv[1]), rz_num_math(core->num, argv[2]));
+	ut64 addr, len;
+	if (!cmp_parse_addr(core, argv[1], &addr)) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	if (!rz_num_math_ut64_checked(core->num, argv[2], &len) || len > INT_MAX) {
+		RZ_LOG_ERROR("Invalid comparison length '%s'.\n", argv[2]);
+		return RZ_CMD_STATUS_ERROR;
+	}
+	RzCompareData *cmp = rz_core_cmp_mem_mem(core, core->offset, addr, (ut32)len);
 	if (!cmp) {
 		return RZ_CMD_STATUS_ERROR;
 	}
@@ -211,11 +265,8 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_hex_diff_lines_handler(RzCore *core, int argc, con
 }
 
 // ccd
-RZ_IPI RzCmdStatus rz_cmd_cmp_disasm_handler(RzCore *core, int argc, const char **argv) {
-	RzList *cmp = rz_core_cmp_disasm(core, core->offset, rz_num_math(core->num, argv[1]), core->blocksize);
-	bool ret = rz_core_cmp_disasm_print(core, cmp, false);
-	rz_list_free(cmp);
-	return ret ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+RZ_IPI RzCmdStatus rz_cmd_cmp_disasm_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	return compare_disasm(core, argc > 1 ? argv[1] : NULL, false, state);
 }
 
 // cf
@@ -281,11 +332,8 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_unified8_handler(RzCore *core, int argc, const cha
 }
 
 // cud
-RZ_IPI RzCmdStatus rz_cmd_cmp_unified_disasm_handler(RzCore *core, int argc, const char **argv) {
-	RzList *cmp = rz_core_cmp_disasm(core, core->offset, rz_num_math(core->num, argv[1]), core->blocksize);
-	bool ret = rz_core_cmp_disasm_print(core, cmp, true);
-	rz_list_free(cmp);
-	return ret ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
+RZ_IPI RzCmdStatus rz_cmd_cmp_unified_disasm_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	return compare_disasm(core, argv[1], true, state);
 }
 
 // cw

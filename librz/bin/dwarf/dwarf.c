@@ -20,6 +20,18 @@ RZ_IPI bool RzBinDwarfEncoding_from_file(RzBinDwarfEncoding *encoding, RzBinFile
 	return true;
 }
 
+/**
+ * \brief Returns the bytes counted by one unit of the addresses written in the file
+ * \param bf The file with the DWARF
+ * \return The RzBinInfo.addr_unit of the file (i.e. 2 on the word addressed TMS320), at least 1
+ */
+static ut32 dwarf_addr_unit(RZ_BORROW RZ_NONNULL RzBinFile *bf) {
+	if (!bf->o || !bf->o->info || bf->o->info->addr_unit < 2) {
+		return 1;
+	}
+	return bf->o->info->addr_unit;
+}
+
 static inline RZ_OWN RzBinDWARF *dwarf_from_file(
 	RZ_BORROW RZ_NONNULL RzBinFile *bf, RZ_BORROW RZ_NULLABLE RzBinDWARF *parent) {
 	rz_return_val_if_fail(bf, NULL);
@@ -27,6 +39,7 @@ static inline RZ_OWN RzBinDWARF *dwarf_from_file(
 	RET_NULL_IF_FAIL(dw);
 
 	dw->parent = parent;
+	dw->addr_unit = dwarf_addr_unit(bf);
 	dw->addr = rz_bin_dwarf_addr_from_file(bf);
 	dw->line_str = rz_bin_dwarf_line_str_from_file(bf);
 	dw->aranges = rz_bin_dwarf_aranges_from_file(bf);
@@ -185,6 +198,9 @@ static bool binary_from_path(DwBinary *b, const char *filepath) {
 	if (!b->io) {
 		return false;
 	}
+	// the bin plugins probe and read past the end of the file, which has to be
+	// filled with 0xff instead of being logged as an error.
+	b->io->ff = true;
 	b->bin = rz_bin_new();
 	if (!b->bin) {
 		return false;

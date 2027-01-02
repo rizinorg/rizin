@@ -4,12 +4,19 @@ CMDS=<<EOF
 e search.from=2
 e search.to=3
 e search.to=2
+_s
 e search.to=1
+_s
+e search.to
 EOF
 EXPECT=<<EOF
-search.to cannot be smaller than search.from.
+OK
+ERROR
+2
 EOF
-EXPECT_ERR=
+EXPECT_ERR=<<EOF
+ERROR: core: search.to cannot be smaller than search.from.
+EOF
 RUN
 
 NAME=trailing comment
@@ -26,7 +33,6 @@ FILE=bins/pe/x.dll
 CMDS=/r 0x69682004
 EXPECT=<<EOF
 (nofunc); [00] -r-x section size 4096 named .text 0x69681000 [DATA] push dword [0x69682004]
-(nofunc); [00] -r-x section size 4096 named .text 0x69681000 [DATA] push dword [0x69682004]
 (nofunc) 0x69681006 [DATA] push 0x69682004
 (nofunc) 0x6968100b [DATA] mov eax, dword [0x69682004]
 (nofunc) 0x69681010 [DATA] mov eax, 0x69682004
@@ -35,13 +41,82 @@ RUN
 
 NAME=/aI infinite loop instructions
 FILE=bins/mach0/ls-osx-x86_64
-CMDS=/aI
+CMDS=<<EOF
+/aI
+/aIj
+EOF
 EXPECT=<<EOF
 0x10000166f
 0x10000221d
 0x1000047ca
 0x10000482e
 0x100004838
+[{"addr":4294973039},{"addr":4294976029},{"addr":4294985674},{"addr":4294985774},{"addr":4294985784}]
+EOF
+RUN
+
+NAME=/a1 with instructions longer than the inline buffer of RzStrBuf
+FILE=malloc://32
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx 69622f6c642d6c
+/a1 6~:0..3
+/a1 6~?
+/a1j 6~{[255]}
+/a1 31
+EOF
+EXPECT=<<EOF
+00  imul esp, dword [edx+0x2f], 0x2d646c
+01  imul esp, dword [edx+0x2f], 0x12d646c
+02  imul esp, dword [edx+0x2f], 0x22d646c
+256
+{"value":255,"disasm":"imul esp, dword [edx+0x2f], 0xff2d646c"}
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: The byte to change must be between 0 and 30.
+EOF
+RUN
+
+NAME=/al lists the mnemonics like aoma
+FILE=malloc://16
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+/al~:0..2
+/alj~{[0]}
+e asm.arch=bf
+/alj
+EOF
+EXPECT=<<EOF
+aaa             ascii adjust after addition
+aad             ascii adjust ax before division
+{"mnemonic":"aaa","description":"ascii adjust after addition"}
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Cannot list the mnemonics of bf.
+EOF
+RUN
+
+NAME=/P in JSON, quiet and table modes
+FILE=malloc://64
+CMDS=<<EOF
+wx 41424344454647484142434445464748
+wx 4142434445464748ffffffffffffffff @ 16
+wx 01020304050607080102030405060708 @ 32
+b 16
+/Pj 8
+/Pq 8
+/Pt 8
+EOF
+EXPECT=<<EOF
+[{"address":0,"equal":16,"size":16,"percent":100},{"address":16,"equal":8,"size":16,"percent":50}]
+0x00000000
+0x00000010
+address equal size percent 
+---------------------------
+    0x0    16   16     100
+   0x10     8   16      50
 EOF
 RUN
 
@@ -526,9 +601,30 @@ CMDS=<<EOF
 aeim
 aeip
 /as
+/asj
 EOF
 EXPECT=<<EOF
 0x08048070 exit
+[{"addr":134512752,"name":"exit"}]
+EOF
+RUN
+
+NAME=/at, /am and /af in JSON
+FILE=malloc://8
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+wx 5589e5d9e8cd80c3
+/atj ret
+/amj push
+/afj fpu
+/atj cjmp
+EOF
+EXPECT=<<EOF
+[{"addr":7,"size":1,"opstr":"ret"}]
+[{"addr":0,"size":1,"opstr":"push ebp"}]
+[{"addr":3,"size":2,"opstr":"fld1"}]
+[]
 EOF
 RUN
 
@@ -1071,6 +1167,308 @@ fcn.00000000; first line 0x0 [CALL] call 0x10
 EOF
 RUN
 
+NAME=/r and /rj with null target
+FILE==
+CMDS=<<EOF
+/r 0
+_s
+/rj 0
+_s
+EOF
+EXPECT=<<EOF
+ERROR
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Cannot find null references.
+ERROR: core: Cannot find null references.
+EOF
+RUN
+
+NAME=/r shows the target of a pc-relative operand
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 488d3df9010000c3
+f obj.table @ 0x200
+e search.from=0
+e search.to=0x8
+/r obj.table
+/rj obj.table
+EOF
+EXPECT=<<EOF
+(nofunc) 0x0 [DATA] lea rdi, qword obj.table
+[{"from":0,"to":512,"type":"DATA","disasm":"lea rdi, qword obj.table"}]
+EOF
+RUN
+
+NAME=/ra, /rc, /rr and /rw record their kind of references
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx e8fb000000e9060100008b05f00100008905ee010000ff15ec010000488d05e9010000c7042410020000c3
+e search.from=0
+e search.to=0x2b
+/ra
+axl
+echo -- /rc
+ax-*
+/rc
+axl
+echo -- /rr
+ax-*
+/rr
+axl
+echo -- /rw
+ax-*
+/rw
+axl
+EOF
+EXPECT=<<EOF
+(nofunc) 0x0 [CALL] call 0x100
+(nofunc) 0x5 [CODE] jmp 0x110
+(nofunc) 0xa [DATA] mov eax, dword [0x00000200]
+(nofunc) 0x10 [MEM_WRITE] mov dword [0x00000204], eax
+(nofunc) 0x16 [CALL] call qword [0x00000208]
+(nofunc) 0x1c [DATA] lea rax, qword [0x0000020c]
+(nofunc) 0x23 [DATA] mov dword [rsp], 0x210
+                                       ? 0x0 ->      CALL -> 0x100
+                                       ? 0x5 ->      CODE -> 0x110
+                                       ? 0xa ->      DATA -> 0x200
+                                       ? 0x10 -> MEM_WRITE -> 0x204
+                                       ? 0x16 ->      CALL -> 0x208
+                                       ? 0x1c ->      DATA -> 0x20c
+                                       ? 0x23 ->      DATA -> 0x210
+-- /rc
+(nofunc) 0x0 [CALL] call 0x100
+(nofunc) 0x16 [CALL] call qword [0x00000208]
+                                       ? 0x0 ->      CALL -> 0x100
+                                       ? 0x16 ->      CALL -> 0x208
+-- /rr
+(nofunc) 0xa [DATA] mov eax, dword [0x00000200]
+                                       ? 0xa ->      DATA -> 0x200
+-- /rw
+(nofunc) 0x10 [MEM_WRITE] mov dword [0x00000204], eax
+                                       ? 0x10 -> MEM_WRITE -> 0x204
+EOF
+RUN
+
+NAME=/ra stays within the search range
+FILE=bins/elf/analysis/ls-linux64
+CMDS=<<EOF
+e search.from=0x5c20
+e search.to=0x5c49
+/ra
+axl
+EOF
+EXPECT=<<EOF
+(nofunc) 0x5c2f [DATA] lea r8, qword [0x00013e80]
+(nofunc) 0x5c36 [DATA] lea rcx, qword [0x00013e10]
+(nofunc) 0x5c3d [DATA] lea rdi, qword main
+(nofunc) 0x5c44 [CALL] call sym.imp.__libc_start_main
+                               entry0+15 0x5c2f ->      DATA -> 0x13e80 sym._obstack_memory_used+1776
+                               entry0+22 0x5c36 ->      DATA -> 0x13e10 sym._obstack_memory_used+1664
+                               entry0+29 0x5c3d ->      DATA -> 0x3ad0 main
+                               entry0+36 0x5c44 ->      CALL -> 0x3730 sym.imp.__libc_start_main
+EOF
+RUN
+
+NAME=/rc finds the same references for every block size
+FILE=malloc://0x1000
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+b 0x30
+wb ff15fa020000
+e search.from=0
+e search.to=0x30
+b 0x10
+/rc
+axl~?
+ax-*
+b 0x1000
+/rc
+axl~?
+EOF
+EXPECT=<<EOF
+(nofunc) 0x0 [CALL] call qword [0x00000300]
+(nofunc) 0x6 [CALL] call qword [0x00000306]
+(nofunc) 0xc [CALL] call qword [0x0000030c]
+(nofunc) 0x12 [CALL] call qword [0x00000312]
+(nofunc) 0x18 [CALL] call qword [0x00000318]
+(nofunc) 0x1e [CALL] call qword [0x0000031e]
+(nofunc) 0x24 [CALL] call qword [0x00000324]
+(nofunc) 0x2a [CALL] call qword [0x0000032a]
+8
+(nofunc) 0x0 [CALL] call qword [0x00000300]
+(nofunc) 0x6 [CALL] call qword [0x00000306]
+(nofunc) 0xc [CALL] call qword [0x0000030c]
+(nofunc) 0x12 [CALL] call qword [0x00000312]
+(nofunc) 0x18 [CALL] call qword [0x00000318]
+(nofunc) 0x1e [CALL] call qword [0x0000031e]
+(nofunc) 0x24 [CALL] call qword [0x00000324]
+(nofunc) 0x2a [CALL] call qword [0x0000032a]
+8
+EOF
+RUN
+
+NAME=/r follows big-endian pointers
+FILE=malloc://0x400
+ARGS=-a arm -b 32
+CMDS=<<EOF
+e cfg.bigendian=true
+wx e59f01f8e12fff1e
+wx 00000300 @ 0x200
+e search.from=0
+e search.to=0x8
+/r 0x300
+EOF
+EXPECT=<<EOF
+(nofunc) 0x0 [DATA] ldr r0, [0x00000200]
+EOF
+RUN
+
+NAME=/ra and /rc print no progress outside of a terminal
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx e8fb000000c3
+e search.show_progress=num_hits
+e search.from=0
+e search.to=0x6
+/ra
+/rc
+axl~?
+EOF
+EXPECT=<<EOF
+(nofunc) 0x0 [CALL] call 0x100
+(nofunc) 0x0 [CALL] call 0x100
+1
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=/rx lists the jumps and calls
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx e8fb000000e9060100008b05f00100008905ee010000ff15ec010000488d05e9010000c7042410020000c3
+e search.from=0
+e search.to=0x2b
+/rx
+EOF
+EXPECT=<<EOF
+(nofunc) 0x0 [CALL] call 0x100
+(nofunc) 0x5 [CODE] jmp 0x110
+(nofunc) 0x16 [CALL] call qword [0x00000208]
+EOF
+RUN
+
+NAME=/ra, /rc, /rr, /rw and /rx in JSON
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx e8fb000000e9060100008b05f00100008905ee010000ff15ec010000488d05e9010000c7042410020000c3
+af
+CC store @ 0x10
+e search.from=0
+e search.to=0x2b
+/raj
+/rcj
+/rrj
+/rwj
+/rxj
+EOF
+EXPECT=<<EOF
+[{"from":0,"to":256,"type":"CALL","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"call 0x100"},{"from":5,"to":272,"type":"CODE","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"jmp 0x110"},{"from":10,"to":512,"type":"DATA","disasm":"mov eax, dword [0x00000200]"},{"from":16,"to":516,"type":"MEM_WRITE","disasm":"mov dword [0x00000204], eax","comment":"store"},{"from":22,"to":520,"type":"CALL","disasm":"call qword [0x00000208]"},{"from":28,"to":524,"type":"DATA","disasm":"lea rax, qword [0x0000020c]"},{"from":35,"to":528,"type":"DATA","disasm":"mov dword [rsp], 0x210"}]
+[{"from":0,"to":256,"type":"CALL","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"call 0x100"},{"from":22,"to":520,"type":"CALL","disasm":"call qword [0x00000208]"}]
+[{"from":10,"to":512,"type":"DATA","disasm":"mov eax, dword [0x00000200]"}]
+[{"from":16,"to":516,"type":"MEM_WRITE","disasm":"mov dword [0x00000204], eax","comment":"store"}]
+[{"from":0,"to":256,"type":"CALL","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"call 0x100"},{"from":5,"to":272,"type":"CODE","fcn_name":"fcn.00000000","fcn_addr":0,"disasm":"jmp 0x110"},{"from":22,"to":520,"type":"CALL","disasm":"call qword [0x00000208]"}]
+EOF
+RUN
+
+NAME=/rc, /rx, /rr, /rw and /ra to an address
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx e8fb000000e9060100008b05f00100008905ee010000ff15ec010000488d05e9010000c7042410020000c3
+wv8 0x300 @ 0x208
+e search.from=0
+e search.to=0x2b
+/rc 0x100
+echo -- through the pointer
+/rc 0x300
+echo -- /rx
+/rx 0x110
+echo -- /rr
+/rr 0x200
+/rr 0x204
+echo -- /rw
+/rw 0x204
+echo -- /ra
+/ra 0x210
+EOF
+EXPECT=<<EOF
+(nofunc) 0x0 [CALL] call 0x100
+-- through the pointer
+(nofunc) 0x16 [CALL] call qword [0x00000208]
+-- /rx
+(nofunc) 0x5 [CODE] jmp 0x110
+-- /rr
+(nofunc) 0xa [DATA] mov eax, dword [0x00000200]
+-- /rw
+(nofunc) 0x10 [MEM_WRITE] mov dword [0x00000204], eax
+-- /ra
+(nofunc) 0x23 [DATA] mov dword [rsp], 0x210
+EOF
+RUN
+
+NAME=/ra stops at search.maxhits
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx e8fb000000e9060100008b05f00100008905ee010000ff15ec010000488d05e9010000c7042410020000c3
+e search.from=0
+e search.to=0x2b
+e search.maxhits=2
+/ra
+/rxj
+EOF
+EXPECT=<<EOF
+(nofunc) 0x0 [CALL] call 0x100
+(nofunc) 0x5 [CODE] jmp 0x110
+[{"from":0,"to":256,"type":"CALL","disasm":"call 0x100"},{"from":5,"to":272,"type":"CODE","disasm":"jmp 0x110"}]
+EOF
+RUN
+
+NAME=/rc and /rwj of a null address fail
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx e8fb000000e9060100008b05f00100008905ee010000ff15ec010000488d05e9010000c7042410020000c3
+/rc 0
+/rwj 0
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: core: Cannot find null references.
+ERROR: core: Cannot find null references.
+EOF
+RUN
+
+NAME=/rc and /rw in the code of ls
+FILE=bins/elf/analysis/ls-linux64
+CMDS=<<EOF
+e search.in=bin.sections.x
+/rc sym.imp.__cxa_finalize
+/rwj~{[0]}
+EOF
+EXPECT=<<EOF
+(nofunc) 0x5cfe [CALL] call sym.imp.__cxa_finalize
+{"from":15188,"to":2219376,"type":"MEM_WRITE","disasm":"mov dword [0x0021dd70], 0x00"}
+EOF
+RUN
+
 NAME=/ad/, /ad/a, /afl, /asl and /atl in JSON
 FILE==
 CMDS=<<EOF
@@ -1095,4 +1493,165 @@ jmp
 {"name":"mmap","swi":128,"num":90}
 {"name":"mmap","swi":128,"num":90}
 EOF
+RUN
+
+NAME=/p lists the repeated patterns
+FILE=malloc://18
+CMDS=<<EOF
+wx 414243444142434441424344585958595859
+/p 3
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+-- 0 12
+Searching patterns between 0x00000000 and 0x00000012
+
+bytes: 0: 414243
+found: 0: 0x00000000 0x00000004 0x00000008 
+count: 0: 3
+
+bytes: 1: 444142
+found: 1: 0x00000003 0x00000007 
+count: 1: 2
+
+EOF
+RUN
+
+NAME=/p in JSON, quiet and table modes
+FILE=malloc://18
+CMDS=<<EOF
+wx 414243444142434441424344585958595859
+/pj 3
+/pq 3
+/pt 3
+/pj 2000
+EOF
+EXPECT=<<EOF
+[{"bytes":"414243","addresses":[0,4,8]},{"bytes":"444142","addresses":[3,7]}]
+414243
+444142
+bytes  count addresses                        
+----------------------------------------------
+414243     3 0x00000000 0x00000004 0x00000008
+444142     2 0x00000003 0x00000007
+EOF
+EXPECT_ERR=<<EOF
+ERROR: search: Invalid pattern length (must be > 0 and <= 1024)
+ERROR: Pattern search failed.
+EOF
+RUN
+
+NAME=/+ in every output mode
+FILE=malloc://16
+CMDS=<<EOF
+wx 41424300434142
+e search.chunk=2
+/+ ABC
+/+j ABC
+/+q ABC
+/+t ABC
+fl~hit
+EOF
+EXPECT=<<EOF
+0x00000000 2 hit.bytes.0
+0x00000005 2 hit.bytes.1
+0x00000002 1 hit.bytes.2
+0x00000004 1 hit.bytes.3
+[{"chunk":"4142","hits":[{"address":0,"size":2,"flag":"hit.bytes.0"},{"address":5,"size":2,"flag":"hit.bytes.1"}]},{"chunk":"43","hits":[{"address":2,"size":1,"flag":"hit.bytes.2"},{"address":4,"size":1,"flag":"hit.bytes.3"}]}]
+0x00000000
+0x00000005
+0x00000002
+0x00000004
+offset       size flag        detail 
+-------------------------------------
+   0x0 0x00000002 hit.bytes.0 
+   0x5 0x00000002 hit.bytes.1 
+   0x2 0x00000001 hit.bytes.2 
+   0x4 0x00000001 hit.bytes.3 
+0x00000000 2 hit.bytes.0
+0x00000002 1 hit.bytes.2
+0x00000004 1 hit.bytes.3
+0x00000005 2 hit.bytes.1
+EOF
+RUN
+
+NAME=/+ fails when a byte of the string is missing
+FILE=malloc://16
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+wx 414243
+/+j ABD
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Cannot find the byte 0x44 at index 2 of the string.
+EOF
+EXIT_STATUS=1
+RUN
+
+NAME=/+ fails with an empty string
+FILE=malloc://16
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+/+ ""
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: The string to construct is empty.
+EOF
+EXIT_STATUS=1
+RUN
+
+NAME=/+ allows nested search in cmd.hit
+FILE=malloc://18
+CMDS=<<EOF
+wx 414243444142434441424344585958595859
+e search.chunk=2
+e cmd.hit="/pq 3"
+/+ XY
+EOF
+EXPECT=<<EOF
+414243
+444142
+414243
+444142
+414243
+444142
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=/pj rejects oversized pattern size
+FILE=malloc://18
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+/pj 0x100000004
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: Pattern size is too large.
+EOF
+EXIT_STATUS=1
+RUN
+
+NAME=/pj validates pattern length when search boundaries are empty
+FILE=malloc://18
+ARGS=-e cfg.exit.errorcode=true
+CMDS=<<EOF
+e search.in=bin.sections.x
+/pj 4
+/pj 2000
+EOF
+EXPECT=<<EOF
+[]
+EOF
+EXPECT_ERR=<<EOF
+ERROR: search: Invalid pattern length (must be > 0 and <= 1024)
+ERROR: Pattern search failed.
+EOF
+EXIT_STATUS=1
 RUN

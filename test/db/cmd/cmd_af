@@ -343,6 +343,58 @@ size_t strlen(const char *s);
 EOF
 RUN
 
+NAME=afs and afsj: type of an import, under its short name
+FILE=bins/hppa/hppa-noret
+CMDS=<<EOF
+aaa
+afs @ sym.imp.exit
+afsj @ sym.imp.exit
+afT @ sym.imp.exit
+afTj @ sym.imp.exit
+EOF
+EXPECT=<<EOF
+__attribute__((noreturn)) void exit(int status);
+{"name":"sym.imp.exit","noreturn":true,"ret":"void","cc":"hppa","args":[{"name":"status","type":"int","cc":"r26"}]}
+__attribute__((noreturn)) void exit(int status);
+{"name":"sym.imp.exit","noreturn":true,"ret":"void","cc":"hppa","args":[{"name":"status","type":"int","cc":"r26"}]}
+EOF
+RUN
+
+NAME=afs and afsj: type of a function from the debug info
+FILE=bins/hppa/hppa-dwarf
+CMDS=<<EOF
+aaa
+afs @ dbg.main
+afsj @ dbg.main
+EOF
+EXPECT=<<EOF
+int main(int argc @ r26, char **argv @ r25);
+{"name":"dbg.main","noreturn":false,"ret":"int","cc":"hppa","args":[{"name":"argc","type":"int","cc":"r26","storage":{"type":"reg","reg":"r26"}},{"name":"argv","type":"char **","cc":"r25","storage":{"type":"reg","reg":"r25"}}]}
+EOF
+RUN
+
+NAME=afsj: later changes to the arguments
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.cc=ms
+wx 40534883ec20418bd8e80a00000003c34883c4205bc3cccc2bca8bc1c3
+aa
+afsj
+afvn first arg1
+afvt first char
+afs
+afsj
+tf fcn.00000000
+EOF
+EXPECT=<<EOF
+{"name":"fcn.00000000","noreturn":false,"ret":"void","cc":"ms","args":[{"name":"arg1","type":"int64_t","cc":"rdi","storage":{"type":"reg","reg":"rcx"}},{"name":"arg2","type":"int64_t","cc":"rsi","storage":{"type":"reg","reg":"rdx"}},{"name":"arg3","type":"int64_t","cc":"rdx","storage":{"type":"reg","reg":"r8"}}]}
+void fcn.00000000(char first @ rcx, int64_t arg2 @ rdx, int64_t arg3 @ r8);
+{"name":"fcn.00000000","noreturn":false,"ret":"void","cc":"ms","args":[{"name":"first","type":"char","cc":"rdi","storage":{"type":"reg","reg":"rcx"}},{"name":"arg2","type":"int64_t","cc":"rsi","storage":{"type":"reg","reg":"rdx"}},{"name":"arg3","type":"int64_t","cc":"rdx","storage":{"type":"reg","reg":"r8"}}]}
+EOF
+RUN
+
 NAME=afT: set the type it prints
 FILE==
 CMDS=<<EOF
@@ -460,19 +512,20 @@ size: 170
 is-pure: true
 realsz: 170
 stackframe: 0
+call-convention: v850
 cyclomatic-cost: 0
-cyclomatic-complexity: 18
+cyclomatic-complexity: 13
 loops: 7
 bits: 32
 type: sym
 num-bbs: 20
-edges: 36
+edges: 31
 end-bbs: 1
-call-refs:
+call-refs: 0x00101e9c J 0x00101e82 J 0x00101ed6 J 0x00101eba J 0x00101ed6 J
 data-refs:
-code-xrefs: 0x00100122 C
+code-xrefs: 0x00100122 C 0x00101e92 J 0x00101eec J 0x00101f04 J 0x00101f0a J 0x00101f10 J
 noreturn: false
-in-degree: 1
+in-degree: 6
 out-degree: 0
 data-xrefs:
 locals: 6
@@ -497,7 +550,7 @@ EOF
 EXPECT=<<EOF
       addr name                 size xrefsTo xrefsFrom calls nbbs edges cc cost noreturn 
 -----------------------------------------------------------------------------------------
-0x00101e6c dbg.__call_exitprocs  170       1         0     0   20    36 18    0 false
+0x00101e6c dbg.__call_exitprocs  170       6         5     0   20    31 13    0 false
 EOF
 RUN
 
@@ -667,7 +720,7 @@ EXPECT=<<EOF
 EOF
 RUN
 
-NAME=afl., afd and afii in JSON
+NAME=afl., afd, afii and afns in JSON
 FILE==
 CMDS=<<EOF
 e asm.arch=x86
@@ -684,6 +737,17 @@ afiij
 afii imp1
 afiij imp2
 afii
+afnsj @ 0x20
+fs strings
+f str.one @ 0x40
+f str.two @ 0x50
+axs 0x40 @ 0x20
+afnsj @ 0x20
+axs 0x50 @ 0x22
+afnsj @ 0x20
+afns @ 0x20
+afnsj @ 0x100
+_s
 EOF
 EXPECT=<<EOF
 [{"offset":32,"name":"fcn.00000020","size":3}]
@@ -694,5 +758,50 @@ EXPECT=<<EOF
 ["imp1","imp2"]
 imp1
 imp2
+[]
+[{"addr":32,"ref":64,"flag":"str.one"}]
+[{"addr":32,"ref":64,"flag":"str.one"},{"addr":34,"ref":80,"flag":"str.two"}]
+0x00000020 0x00000040 str.one
+0x00000022 0x00000050 str.two
+ERROR
+EOF
+EXPECT_ERR=<<EOF
+ERROR: No function found in 0x00000100.
+EOF
+RUN
+
+NAME=afvn fails when the var is not renamed
+FILE=bins/elf/crackme0x00b
+CMDS=<<EOF
+af @ main
+afvn good var_80h @ main
+_s
+afvn var_68h good @ main
+_s
+afvn 1bad good @ main
+_s
+afvn new nosuchvar @ main
+_s
+afvn good good @ main
+_s
+afvn x var_68h @ 0
+_s
+afvl~good,var_68h @ main
+EOF
+EXPECT=<<EOF
+OK
+ERROR
+ERROR
+ERROR
+OK
+ERROR
+var int32_t good @ stack - 0x80
+var int32_t var_68h @ stack - 0x68
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: var name already in use (var_68h)
+ERROR: core: invalid var name (1bad)
+ERROR: core: cannot find var by name (nosuchvar)
+ERROR: core: cannot find function at 0x00000000
 EOF
 RUN

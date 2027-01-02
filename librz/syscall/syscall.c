@@ -9,7 +9,12 @@
 #include <sdb.h>
 RZ_LIB_VERSION(rz_syscall);
 
-RZ_API RzSyscall *rz_syscall_ref(RzSyscall *sc) {
+/**
+ * \brief Add a reference to \p sc.
+ * \return \p sc, with an additional reference to release with rz_syscall_free().
+ */
+RZ_API RZ_OWN RzSyscall *rz_syscall_ref(RZ_BORROW RZ_NONNULL RzSyscall *sc) {
+	rz_return_val_if_fail(sc, NULL);
 	sc->refs++;
 	return sc;
 }
@@ -32,8 +37,9 @@ RZ_API RZ_OWN RzSysregItem *rz_sysreg_item_new(RZ_NULLABLE const char *name) {
 
 /**
  * \brief Creates a new RzSysregDB type
+ * \return Database to free with rz_sysregs_db_free(), or NULL on allocation failure.
  */
-RZ_API RzSysregsDB *rz_sysregs_db_new() {
+RZ_API RZ_OWN RzSysregsDB *rz_sysregs_db_new() {
 	RzSysregsDB *sysregdb = RZ_NEW0(RzSysregsDB);
 	if (!sysregdb) {
 		return NULL;
@@ -59,8 +65,9 @@ RZ_API void rz_sysregs_db_free(RzSysregsDB *sysregdb) {
 
 /**
  * \brief Creates a new RzSyscall type
+ * \return Object to release with rz_syscall_free(), or NULL on allocation failure.
  */
-RZ_API RzSyscall *rz_syscall_new(void) {
+RZ_API RZ_OWN RzSyscall *rz_syscall_new(void) {
 	RzSyscall *rs = RZ_NEW0(RzSyscall);
 	if (rs) {
 		rs->srdb = rz_sysregs_db_new(); // sysregs database
@@ -290,7 +297,12 @@ RZ_API bool rz_syscall_setup(RzSyscall *s, RZ_BORROW RZ_NONNULL RzPath *sys_path
 	return true;
 }
 
-RZ_API RzSyscallItem *rz_syscall_item_new_from_string(const char *name, const char *s) {
+/**
+ * \brief Create a syscall item from its database entry.
+ * \param s Comma-separated interrupt vector, number, argument count and optional argument types.
+ * \return Item to free with rz_syscall_item_free(), or NULL if an argument is NULL or malformed.
+ */
+RZ_API RZ_OWN RzSyscallItem *rz_syscall_item_new_from_string(RZ_NULLABLE const char *name, RZ_NULLABLE const char *s) {
 	RzSyscallItem *si;
 	char *o;
 	if (!name || !s) {
@@ -345,7 +357,12 @@ RZ_API int rz_syscall_get_swi(RzSyscall *s) {
 	return (int)sdb_num_get(s->db, "_");
 }
 
-RZ_API RzSyscallItem *rz_syscall_get(RzSyscall *s, int num, int swi) {
+/**
+ * \brief Look up a syscall by number.
+ * \param swi Interrupt vector, or -1 for the default one.
+ * \return New item to free with rz_syscall_item_free(), or NULL if there is no match.
+ */
+RZ_API RZ_OWN RzSyscallItem *rz_syscall_get(RZ_BORROW RZ_NONNULL RzSyscall *s, int num, int swi) {
 	rz_return_val_if_fail(s, NULL);
 	if (!s->db) {
 		return NULL;
@@ -428,7 +445,11 @@ static bool callback_list(void *u, const SdbKv *kv) {
 	return true; // continue loop
 }
 
-RZ_API RzList /*<RzSyscallItem *>*/ *rz_syscall_list(RzSyscall *s) {
+/**
+ * \brief List all syscalls in the loaded database.
+ * \return List to free with rz_list_free(), which also frees its items, or NULL if no database is loaded.
+ */
+RZ_API RZ_OWN RzList /*<RzSyscallItem *>*/ *rz_syscall_list(RZ_BORROW RZ_NONNULL RzSyscall *s) {
 	rz_return_val_if_fail(s, NULL);
 	if (!s->db) {
 		return NULL;

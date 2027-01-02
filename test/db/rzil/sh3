@@ -14,3 +14,261 @@ EXPECT=<<EOF
 Hello from RzIL!
 EOF
 RUN
+
+NAME=Privileged instructions and register banks
+FILE=malloc://256
+CMDS=<<EOF
+e asm.arch=sh
+e asm.cpu=sh3
+e asm.bits=32
+e cfg.bigendian=true
+w0 256 @ 0
+wx 412e42be08d244e740f3002b0009 @ 0
+wx 11223344 @ 0x40
+pi 6 @ 0
+echo -- MD=0 RB=0
+ar vbr=0
+ar r3=0
+ar r3b=0
+ar r6=0
+ar r6b=0
+ar r8=0
+w0 4 @ 0x7c
+w0 4 @ 0x8c
+ar r0=0x80
+ar r0b=0x90
+ar r1=0x100
+ar r1b=0x200
+ar r2=0x300
+ar r2b=0x400
+ar r4=0x40
+ar r4b=0x40
+ar r5=0x500
+ar r5b=0x600
+ar r7=0x700
+ar r7b=0x800
+ar spc=0x20
+ar ssr=0x20000000
+ar sr_d=0
+ar sr_r=0
+s 0
+aezi
+aezs 6
+aezv vbr
+aezv r3
+aezv r3b
+aezv r8
+aezv r6
+aezv r6b
+aezv r4
+aezv r4b
+aezv r0
+aezv r0b
+aezv sr_d
+aezv sr_r
+aezv PC
+p8 4 @ 0x7c
+p8 4 @ 0x8c
+echo -- MD=0 RB=1
+ar vbr=0
+ar r3=0
+ar r3b=0
+ar r6=0
+ar r6b=0
+ar r8=0
+w0 4 @ 0x7c
+w0 4 @ 0x8c
+ar r0=0x80
+ar r0b=0x90
+ar r1=0x100
+ar r1b=0x200
+ar r2=0x300
+ar r2b=0x400
+ar r4=0x40
+ar r4b=0x40
+ar r5=0x500
+ar r5b=0x600
+ar r7=0x700
+ar r7b=0x800
+ar spc=0x20
+ar ssr=0x20000000
+ar sr_d=0
+ar sr_r=1
+s 0
+aezi
+aezs 6
+aezv vbr
+aezv r3
+aezv r3b
+aezv r8
+aezv r6
+aezv r6b
+aezv r4
+aezv r4b
+aezv r0
+aezv r0b
+aezv sr_d
+aezv sr_r
+aezv PC
+p8 4 @ 0x7c
+p8 4 @ 0x8c
+echo -- MD=1 RB=0
+ar vbr=0
+ar r3=0
+ar r3b=0
+ar r6=0
+ar r6b=0
+ar r8=0
+w0 4 @ 0x7c
+w0 4 @ 0x8c
+ar r0=0x80
+ar r0b=0x90
+ar r1=0x100
+ar r1b=0x200
+ar r2=0x300
+ar r2b=0x400
+ar r4=0x40
+ar r4b=0x40
+ar r5=0x500
+ar r5b=0x600
+ar r7=0x700
+ar r7b=0x800
+ar spc=0x20
+ar ssr=0x20000000
+ar sr_d=1
+ar sr_r=0
+s 0
+aezi
+aezs 6
+aezv vbr
+aezv r3
+aezv r3b
+aezv r8
+aezv r6
+aezv r6b
+aezv r4
+aezv r4b
+aezv r0
+aezv r0b
+aezv sr_d
+aezv sr_r
+aezv PC
+p8 4 @ 0x7c
+p8 4 @ 0x8c
+echo -- MD=1 RB=1
+ar vbr=0
+ar r3=0
+ar r3b=0
+ar r6=0
+ar r6b=0
+ar r8=0
+w0 4 @ 0x7c
+w0 4 @ 0x8c
+ar r0=0x80
+ar r0b=0x90
+ar r1=0x100
+ar r1b=0x200
+ar r2=0x300
+ar r2b=0x400
+ar r4=0x40
+ar r4b=0x40
+ar r5=0x500
+ar r5b=0x600
+ar r7=0x700
+ar r7b=0x800
+ar spc=0x20
+ar ssr=0x20000000
+ar sr_d=1
+ar sr_r=1
+s 0
+aezi
+aezs 6
+aezv vbr
+aezv r3
+aezv r3b
+aezv r8
+aezv r6
+aezv r6b
+aezv r4
+aezv r4b
+aezv r0
+aezv r0b
+aezv sr_d
+aezv sr_r
+aezv PC
+p8 4 @ 0x7c
+p8 4 @ 0x8c
+EOF
+EXPECT=<<EOF
+ldc r1, vbr
+ldc r2, r3b
+stc r5b, r8
+ldc.l @r4+, r6b
+stc.l r7b, @-r0
+rte
+-- MD=0 RB=0
+ vbr: 0x00000000
+ r3: 0x00000000
+ r3b: 0x00000000
+ r8: 0x00000000
+ r6: 0x00000000
+ r6b: 0x00000000
+ r4: 0x00000040
+ r4b: 0x00000040
+ r0: 0x00000080
+ r0b: 0x00000090
+ sr_d: false
+ sr_r: false
+ PC: 0x0000000c
+00000000
+00000000
+-- MD=0 RB=1
+ vbr: 0x00000000
+ r3: 0x00000000
+ r3b: 0x00000000
+ r8: 0x00000000
+ r6: 0x00000000
+ r6b: 0x00000000
+ r4: 0x00000040
+ r4b: 0x00000040
+ r0: 0x00000080
+ r0b: 0x00000090
+ sr_d: false
+ sr_r: true
+ PC: 0x0000000c
+00000000
+00000000
+-- MD=1 RB=0
+ vbr: 0x00000100
+ r3: 0x00000000
+ r3b: 0x00000300
+ r8: 0x00000600
+ r6: 0x00000000
+ r6b: 0x11223344
+ r4: 0x00000044
+ r4b: 0x00000040
+ r0: 0x0000007c
+ r0b: 0x00000090
+ sr_d: false
+ sr_r: true
+ PC: 0x00000020
+00000800
+00000000
+-- MD=1 RB=1
+ vbr: 0x00000200
+ r3: 0x00000400
+ r3b: 0x00000000
+ r8: 0x00000500
+ r6: 0x11223344
+ r6b: 0x00000000
+ r4: 0x00000040
+ r4b: 0x00000044
+ r0: 0x00000080
+ r0b: 0x0000008c
+ sr_d: false
+ sr_r: true
+ PC: 0x00000020
+00000000
+00000700
+EOF
+RUN

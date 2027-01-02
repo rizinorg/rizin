@@ -5443,3 +5443,541 @@ r2 = 0x0000000000000000
 r4 = 0x0000000100000000
 EOF
 RUN
+
+NAME=C28x RzIL VM: MOVU loc16,OVC sets N and Z only for @AX
+FILE=malloc://8192
+CMDS=<<EOF
+e asm.arch=tms320
+e asm.bits=32
+e asm.cpu=c28x
+e analysis.cpu=c28x
+wx 2856a900 @ 0
+ar pc=0
+ar acc=0xffffffff
+ar ovc=0x0
+ar n=1
+ar z=0
+aezi
+pi 1
+aezs 1
+echo -- OVC 0 to AL
+ar acc
+ar n
+ar z
+ar pc=0
+ar acc=0xffffffff
+ar ovc=0x2a
+ar n=1
+ar z=1
+aezi
+aezs 1
+echo -- OVC 0x2a to AL
+ar acc
+ar n
+ar z
+wx 2856a800 @ 0
+ar pc=0
+ar acc=0x0000ffff
+ar ovc=0x3f
+ar n=1
+ar z=1
+aezi
+pi 1
+aezs 1
+echo -- OVC 0x3f to AH
+ar acc
+ar n
+ar z
+wx 28560000 @ 0
+ar pc=0
+ar dp=0x10
+ar ovc=0x15
+ar n=1
+ar z=1
+aezi
+pi 1
+aezs 1
+echo -- OVC 0x15 to DP:0, the flags are kept
+p8 2 @ 0x800
+ar n
+ar z
+EOF
+EXPECT=<<EOF
+movu @al, ovc
+-- OVC 0 to AL
+acc = 0xffff0000
+n = 0x0
+z = 0x1
+-- OVC 0x2a to AL
+acc = 0xffff002a
+n = 0x0
+z = 0x0
+movu @ah, ovc
+-- OVC 0x3f to AH
+acc = 0x003fffff
+n = 0x0
+z = 0x0
+movu @0x00, ovc
+-- OVC 0x15 to DP:0, the flags are kept
+1500
+n = 0x1
+z = 0x1
+EOF
+RUN
+
+NAME=C28x RzIL VM: RPT repeats the next instruction N + 1 times, plugins.tms320.c28x.rptc.bits
+FILE=malloc://8192
+CMDS=<<EOF
+e asm.arch=tms320
+e asm.bits=32
+e asm.cpu=c28x
+e analysis.cpu=c28x
+wx 04f630ff0077 @ 0
+ar pc=0
+ar acc=0x1
+ar rptc=0x0
+aezi
+pi 2
+aezs 1
+echo -- RPT 4 then LSL ACC by 1
+ar acc
+ar rptc
+ar pc
+wx 04f6a90a0077 @ 0
+ar pc=0
+ar acc=0x0
+aezi
+pi 2
+aezs 1
+echo -- RPT 4 then INC AL, not repeatable: it runs once
+ar acc
+ar rptc
+ar pc
+wx a9f7a0050077 @ 0
+pi 2
+ar pc=0
+ar acc=0x3
+ar xar0=0x1
+aezi
+aezs 1
+echo -- RPT AL then ADD AR0 to AH, AL is 3
+ar acc
+ar rptc
+ar pc
+wx 02f600770077 @ 0
+ar pc=0
+aezi
+pi 1
+aezs 1
+echo -- RPT 2 then NOP
+ar rptc
+ar pc
+wx 03f6a91b01000077 @ 0
+ar pc=0
+ar acc=0x8000
+aezi
+pi 1
+aezs 1
+echo -- RPT 3 then CMP AL with 1, not repeatable: it runs once
+ar rptc
+ar pc
+ar n
+ar z
+ar c
+wx a9f7a0050077 @ 0
+e plugins.tms320.c28x.rptc.bits
+ar pc=0
+ar acc=0x103
+aezi
+pi 1
+aezs 1
+echo -- RPT AL then ADD AR0 to AH, AL is 0x103
+ar acc
+ar rptc
+e plugins.tms320.c28x.rptc.bits=8
+ar pc=0
+ar acc=0x103
+aezi
+aezs 1
+echo -- the same when RPTC keeps 8 bits
+ar acc
+e plugins.tms320.c28x.rptc.bits=12
+e plugins.tms320.c28x.rptc.bits
+EOF
+EXPECT=<<EOF
+rpt #0x4
+lsl acc, 1
+-- RPT 4 then LSL ACC by 1
+acc = 0x00000020
+rptc = 0x0000
+pc = 0x00000004
+rpt #0x4
+inc @al
+-- RPT 4 then INC AL, not repeatable: it runs once
+acc = 0x00000001
+rptc = 0x0000
+pc = 0x00000004
+rpt @al
+add acc, @ar0 << #16
+-- RPT AL then ADD AR0 to AH, AL is 3
+acc = 0x00040003
+rptc = 0x0000
+pc = 0x00000004
+rpt #0x2
+-- RPT 2 then NOP
+rptc = 0x0000
+pc = 0x00000004
+rpt #0x3
+-- RPT 3 then CMP AL with 1, not repeatable: it runs once
+rptc = 0x0000
+pc = 0x00000006
+n = 0x1
+z = 0x0
+c = 0x1
+16
+rpt @al
+-- RPT AL then ADD AR0 to AH, AL is 0x103
+acc = 0x01040103
+rptc = 0x0000
+-- the same when RPTC keeps 8 bits
+acc = 0x00040103
+8
+EOF
+RUN
+
+NAME=C28x RzIL VM: CMP and CMPB set N with infinite precision
+FILE=malloc://8192
+CMDS=<<EOF
+e asm.arch=tms320
+e asm.bits=32
+e asm.cpu=c28x
+e analysis.cpu=c28x
+wx a91bffff @ 0
+ar pc=0
+ar acc=0x1
+aezi
+pi 1
+aezs 1
+echo -- CMP AL with -1, AL is 1: greater, with a borrow
+ar n
+ar z
+ar c
+wx 0152 @ 0
+ar pc=0
+ar acc=0x8000
+aezi
+pi 1
+aezs 1
+echo -- CMPB AL with 1, AL is 0x8000: 0x8000 - 1 is negative
+ar n
+ar z
+ar c
+wx a91b0080 @ 0
+ar pc=0
+ar acc=0x8000
+aezi
+pi 1
+aezs 1
+echo -- CMP AL with 0x8000, AL is 0x8000: equal
+ar n
+ar z
+ar c
+EOF
+EXPECT=<<EOF
+cmp @al, #-0x1
+-- CMP AL with -1, AL is 1: greater, with a borrow
+n = 0x0
+z = 0x0
+c = 0x0
+cmpb al, #0x1
+-- CMPB AL with 1, AL is 0x8000: 0x8000 - 1 is negative
+n = 0x1
+z = 0x0
+c = 0x1
+cmp @al, #-0x8000
+-- CMP AL with 0x8000, AL is 0x8000: equal
+n = 0x0
+z = 0x1
+c = 0x1
+EOF
+RUN
+
+NAME=C28x RzIL VM: NOP *ind updates its pointer and ARP, also when repeated
+FILE=malloc://8192
+CMDS=<<EOF
+e asm.arch=tms320
+e asm.bits=32
+e asm.cpu=c28x
+e analysis.cpu=c28x
+wx 03f68477 @ 0
+ar pc=0
+ar xar4=0x20
+aezi
+pi 2
+aezs 1
+echo -- RPT 3 then NOP *XAR4++
+ar xar4
+ar rptc
+ar pc
+wx 8c77bf77b277 @ 0
+ar pc=0
+ar xar4=0x20
+ar arp=0
+ar xar6=0x1fe
+ar xar1=0xfe
+aezi
+pi 3
+aezs 3
+echo -- NOP *--XAR4, NOP *AR6%++ at the end of its buffer, NOP *,ARP2
+ar xar4
+ar xar6
+ar arp
+EOF
+EXPECT=<<EOF
+rpt #0x3
+nop *xar4++
+-- RPT 3 then NOP *XAR4++
+xar4 = 0x00000024
+rptc = 0x0000
+pc = 0x00000004
+nop *--xar4
+nop *ar6%++
+nop *arp2
+-- NOP *--XAR4, NOP *AR6%++ at the end of its buffer, NOP *,ARP2
+xar4 = 0x0000001f
+xar6 = 0x00000100
+arp = 0x2
+EOF
+RUN
+
+NAME=C28x RzIL VM: ADD and SUB ACC,loc16 shift a register source too
+FILE=malloc://8192
+CMDS=<<EOF
+e asm.arch=tms320
+e asm.bits=32
+e asm.cpu=c28x
+e analysis.cpu=c28x
+wx a005a0042756a000 @ 0
+pi 3
+ar pc=0
+ar acc=0x3
+ar xar0=0x1
+ar sxm=0
+aezi
+aezs 1
+echo -- ADD ACC,AR0 << 16, AR0 is 1
+ar acc
+aezs 1
+echo -- SUB ACC,AR0 << 16
+ar acc
+s 4
+ar pc=4
+ar acc=0x13
+ar xt=0x40000
+aezi
+aezs 1
+echo -- SUB ACC,AR0 << T, T is 4
+ar acc
+EOF
+EXPECT=<<EOF
+add acc, @ar0 << #16
+sub acc, @ar0 << #16
+sub acc, @ar0 << t
+-- ADD ACC,AR0 << 16, AR0 is 1
+acc = 0x00010003
+-- SUB ACC,AR0 << 16
+acc = 0x00000003
+-- SUB ACC,AR0 << T, T is 4
+acc = 0x00000003
+EOF
+RUN
+
+NAME=C28x RzIL VM: RPT repeats what SPRU430F lists as repeatable, and only that
+FILE=malloc://8192
+CMDS=<<EOF
+e asm.arch=tms320
+e asm.bits=32
+e asm.cpu=c28x
+e analysis.cpu=c28x
+wx 03f68496 @ 0
+pi 2
+ar pc=0
+ar acc=0x1234
+ar xar4=0x100
+aezi
+aezs 1
+echo -- RPT 3 then MOV *XAR4++,AL fills four words
+pxw 8 @ 0x200
+ar xar4
+ar rptc
+wx 03f6840b @ 0
+pi 2
+ar pc=0
+ar xar4=0x100
+aezi
+aezs 1
+echo -- RPT 3 then DEC *XAR4++, not repeatable: it runs once
+pxw 8 @ 0x200
+ar xar4
+ar rptc
+EOF
+EXPECT=<<EOF
+rpt #0x3
+mov *xar4++, al
+-- RPT 3 then MOV *XAR4++,AL fills four words
+0x00000200  0x12341234 0x12341234                        4.4.4.4.
+xar4 = 0x00000104
+rptc = 0x0000
+rpt #0x3
+dec *xar4++
+-- RPT 3 then DEC *XAR4++, not repeatable: it runs once
+0x00000200  0x12341233 0x12341234                        3.4.4.4.
+xar4 = 0x00000101
+rptc = 0x0000
+EOF
+RUN
+
+NAME=C28x RzIL VM: a repeated PREAD, PWRITE, XPREAD or MOV *(0:16bit) steps a shadow of its address
+FILE=malloc://0x800000
+CMDS=<<EOF
+e asm.arch=tms320
+e asm.bits=32
+e asm.cpu=c28x
+e analysis.cpu=c28x
+wx 1111222233334444 @ 0x200
+wx 5555666677778888 @ 0x7e0020
+wx 9999aaaabbbbcccc @ 0x7e0028
+wx 03f68424 @ 0
+pi 2
+ar pc=0
+ar xar7=0x100
+ar xar4=0x180
+aezi
+aezs 1
+echo -- RPT 3 then PREAD from XAR7 to XAR4++
+pxh 8 @ 0x300
+ar xar7
+ar xar4
+wx 03f68426 @ 0
+pi 2
+ar pc=0
+ar xar7=0x1c0
+ar xar4=0x100
+aezi
+aezs 1
+echo -- RPT 3 then PWRITE from XAR4++ to XAR7
+pxh 8 @ 0x380
+ar xar7
+ar xar4
+wx 03f684f50001 @ 0
+pi 2
+ar pc=0
+ar xar4=0x1a0
+aezi
+aezs 1
+echo -- RPT 3 then MOV from the address 0x100 to XAR4++
+pxh 8 @ 0x340
+ar xar4
+wx 03f684f4e001 @ 0
+pi 2
+ar pc=0
+ar xar4=0x100
+aezi
+aezs 1
+echo -- RPT 3 then MOV from XAR4++ to the address 0x1e0
+pxh 8 @ 0x3c0
+wx 03f63c568400 @ 0
+pi 2
+ar pc=0
+ar acc=0x10
+ar xar4=0x1b0
+aezi
+aezs 1
+echo -- RPT 3 then XPREAD from page 0x3f at AL to XAR4++
+pxh 8 @ 0x360
+ar acc
+wx 03f684ac1400 @ 0
+pi 2
+ar pc=0
+ar xar4=0x1b8
+aezi
+aezs 1
+echo -- RPT 3 then XPREAD from page 0x3f at 0x14 to XAR4++
+pxh 8 @ 0x370
+EOF
+EXPECT=<<EOF
+rpt #0x3
+pread *xar4++, *xar7
+-- RPT 3 then PREAD from XAR7 to XAR4++
+0x00000300  0x1111 0x2222 0x3333 0x4444                        ..""33DD
+xar7 = 0x00000100
+xar4 = 0x00000184
+rpt #0x3
+pwrite *xar7, *xar4++
+-- RPT 3 then PWRITE from XAR4++ to XAR7
+0x00000380  0x1111 0x2222 0x3333 0x4444                        ..""33DD
+xar7 = 0x000001c0
+xar4 = 0x00000104
+rpt #0x3
+mov *xar4++, *(0:0x200)
+-- RPT 3 then MOV from the address 0x100 to XAR4++
+0x00000340  0x1111 0x2222 0x3333 0x4444                        ..""33DD
+xar4 = 0x000001a4
+rpt #0x3
+mov *(0:0x3c0), *xar4++
+-- RPT 3 then MOV from XAR4++ to the address 0x1e0
+0x000003c0  0x1111 0x2222 0x3333 0x4444                        ..""33DD
+rpt #0x3
+xpread *xar4++, al
+-- RPT 3 then XPREAD from page 0x3f at AL to XAR4++
+0x00000360  0x5555 0x6666 0x7777 0x8888                        UUffww..
+acc = 0x00000010
+rpt #0x3
+xpread *xar4++, *(0x7e0028)
+-- RPT 3 then XPREAD from page 0x3f at 0x14 to XAR4++
+0x00000370  0x9999 0xaaaa 0xbbbb 0xcccc                        ........
+EOF
+RUN
+
+NAME=C28x RzIL VM: a repeated MACF32 R7H,R3H,mem32,*XAR7++ accumulates in R3H and R7H in turn
+FILE=malloc://8192
+CMDS=<<EOF
+e asm.arch=tms320
+e asm.bits=32
+e asm.cpu=c28x
+e analysis.cpu=c28x
+wx 0000803f000000400000404000008040 @ 0x200
+wx 00000040000000400000004000000040 @ 0x300
+wx 03f650e2861f @ 0
+pi 2
+ar pc=0
+ar xar6=0x100
+ar xar7=0x180
+ar r2=0
+ar r3=0
+ar r6=0
+ar r7=0
+aezi
+aezs 1
+echo -- RPT 3 then MACF32 R7H,R3H,*XAR6++,*XAR7++ on 1 2 3 4 times 2
+ar r3
+ar r7
+ar r2
+ar r6
+ar xar6
+ar xar7
+ar rptc
+EOF
+EXPECT=<<EOF
+rpt #0x3
+macf32 r7h, r3h, *xar6++, *xar7++
+-- RPT 3 then MACF32 R7H,R3H,*XAR6++,*XAR7++ on 1 2 3 4 times 2
+r3 = 0x4000000000000000
+r7 = 0x4080000000000000
+r2 = 0x40c0000000000000
+r6 = 0x4100000000000000
+xar6 = 0x00000108
+xar7 = 0x00000188
+rptc = 0x0000
+EOF
+RUN

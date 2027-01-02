@@ -18,7 +18,11 @@ static bool plugin_fini(RzLang *lang, RzLangPlugin *plugin) {
 	return true;
 }
 
-RZ_API RzLang *rz_lang_new(void) {
+/**
+ * \brief Create a language manager with the static plugins loaded.
+ * \return Object to free with rz_lang_free(), or NULL on failure.
+ */
+RZ_API RZ_OWN RzLang *rz_lang_new(void) {
 	RzLang *lang = RZ_NEW0(RzLang);
 	if (!lang) {
 		return NULL;
@@ -144,7 +148,12 @@ RZ_API bool rz_lang_plugin_del(RzLang *lang, RZ_NONNULL RzLangPlugin *plugin) {
 	return rz_list_delete_val(lang->langs, plugin);
 }
 
-RZ_API RzLangPlugin *rz_lang_get_by_extension(RzLang *lang, const char *ext) {
+/**
+ * \brief Find a language plugin by file name or extension.
+ * \return Plugin registered in \p lang, which must not be freed, or NULL if there is no match.
+ */
+RZ_API RZ_BORROW RzLangPlugin *rz_lang_get_by_extension(RZ_BORROW RZ_NONNULL RzLang *lang, RZ_NONNULL const char *ext) {
+	rz_return_val_if_fail(lang && ext, NULL);
 	RzListIter *iter;
 	RzLangPlugin *h;
 	const char *p = rz_str_lchr(ext, '.');
@@ -159,7 +168,12 @@ RZ_API RzLangPlugin *rz_lang_get_by_extension(RzLang *lang, const char *ext) {
 	return NULL;
 }
 
-RZ_API RzLangPlugin *rz_lang_get_by_name(RzLang *lang, const char *name) {
+/**
+ * \brief Find a language plugin by name or alias.
+ * \return Plugin registered in \p lang, which must not be freed, or NULL if there is no match.
+ */
+RZ_API RZ_BORROW RzLangPlugin *rz_lang_get_by_name(RZ_BORROW RZ_NONNULL RzLang *lang, RZ_NULLABLE const char *name) {
+	rz_return_val_if_fail(lang, NULL);
 	RzListIter *iter;
 	RzLangPlugin *h;
 	rz_list_foreach (lang->langs, iter, h) {

@@ -5,6 +5,7 @@
 #include "m68k/m68k_cs.h"
 #include "m68k/m68k_il_helpers.h"
 
+#include <rz_endian.h>
 #include <rz_il/rz_il_opbuilder_begin.h>
 #include <rz_util/rz_assert.h>
 #include <rz_util/rz_bits.h>
@@ -7393,6 +7394,40 @@ static RzILOpEffect *finish_fpu_instruction(M68KILCtx *ctx, RzILOpEffect *effect
 
 static RzILOpEffect *lift_trapv(M68KILCtx *ctx) {
 	return BRANCH(m68k_ccr_bit(M68K_CCR_V), explicit_trap_effect(ctx, M68K_TRAP_OP_TRAPV, false), EMPTY());
+}
+
+/**
+ * \brief Preserve the illegal-instruction effect for rejected FPU operands.
+ *
+ * Only handle general FPU commands whose operand is known to be illegal
+ * from the opcode and command words. A missing data extension on a legal
+ * memory read is insufficient evidence for a trap (M68000PRM, FMOVE).
+ */
+RZ_IPI RZ_OWN RzILOpEffect *rz_m68k_il_invalid_fpu(RZ_NONNULL const ut8 *buf, ut32 len) {
+	rz_return_val_if_fail(buf, NULL);
+	enum {
+		FPU_GENERAL = 0xf200,
+		FPU_EA_MASK = 0x003f,
+		FPU_EA_A7 = 0x000f,
+		FPU_EA_PC = 0x003a,
+		FPU_CLASS_MASK = 0xe000,
+		FPU_LOAD = 0x4000,
+		FPU_STORE = 0x6000,
+	};
+	if (len < 4) {
+		return NULL;
+	}
+	ut16 opcode = rz_read_be16(buf);
+	if ((opcode & ~FPU_EA_MASK) != FPU_GENERAL) {
+		return NULL;
+	}
+	ut16 ea = opcode & FPU_EA_MASK;
+	ut16 command = rz_read_be16(buf + 2) & FPU_CLASS_MASK;
+	if ((ea <= FPU_EA_A7 && (command == FPU_LOAD || command == FPU_STORE)) ||
+		(command == FPU_STORE && ea >= FPU_EA_PC)) {
+		return m68k_label("m68k_illegal");
+	}
+	return NULL;
 }
 
 RZ_IPI RzILOpEffect *rz_m68k_cs_get_il_op(csh handle, cs_mode mode, RZ_NONNULL const cs_insn *insn, ut64 addr) {

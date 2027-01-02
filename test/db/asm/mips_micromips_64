@@ -1,0 +1,7 @@
+dE "li16 v0, -1" ed7f 0x80000000 (set v0 (bv 64 0xffffffffffffffff))
+dE "lw16 v0, 8(v1)" 6932 0x80000000 (set v0 (cast 64 (msb (loadw 0 32 (+ (var v1) (bv 64 0x8)))) (loadw 0 32 (+ (var v1) (bv 64 0x8)))))
+dE "jalr t9" 45d9 0x80000000 (seq (set ra (bv 64 0x80000007)) (jmp (& (var t9) (bv 64 0xfffffffffffffffe))))
+dE "jraddiusp 0x10" 4704 0x80000000 (seq (set sp (+ (var sp) (bv 64 0x10))) (jmp (& (var ra) (bv 64 0xfffffffffffffffe))))
+dE "lwm32 s0, s1, 8(sp)" 205d5008 0x80000000 (seq (set addr (+ (var sp) (bv 64 0x8))) (set s0 (cast 64 (msb (loadw 0 32 (+ (var addr) (bv 64 0x0)))) (loadw 0 32 (+ (var addr) (bv 64 0x0))))) (set s1 (cast 64 (msb (loadw 0 32 (+ (var addr) (bv 64 0x4)))) (loadw 0 32 (+ (var addr) (bv 64 0x4))))))
+dE "swp s0, 8(sp)" 221d9008 0x80000000 (seq (set addr (+ (var sp) (bv 64 0x8))) (storew 0 (var addr) (cast 32 false (var s0))) (storew 0 (+ (var addr) (bv 64 0x4)) (cast 32 false (var s1))))
+dE "lwxs v0, v1(a0)" 00641118 0x80000000 (set v0 (cast 64 (msb (loadw 0 32 (+ (var a0) (<< (var v1) (bv 8 0x2) false)))) (loadw 0 32 (+ (var a0) (<< (var v1) (bv 8 0x2) false)))))

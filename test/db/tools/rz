@@ -140,9 +140,9 @@ RUN
 NAME=rizin project with explicit file
 FILE==
 CMDS=<<EOF
-!rizin -escr.utf8=0 -easm.bytes=1 -escr.color=0 -escr.interactive=0 -N -qc "f easy @ 0x080483fe; Ps .crackme.rzdb" bins/elf/ioli/crackme0x00
+!rizin -escr.utf8=0 -easm.bytes=1 -escr.color=0 -escr.interactive=0 -N -qc "f easy @ 0x080483fe; axC 0x0804831c @ 0x08048407; Ps .crackme.rzdb" bins/elf/ioli/crackme0x00
 echo Same project, different file
-!rizin -escr.utf8=0 -easm.bytes=1 -escr.color=0 -escr.interactive=0 -N -p .crackme.rzdb -qc "ol; pdq 3 @ easy" bins/elf/ioli/crackme0x01
+!rizin -escr.utf8=0 -easm.bytes=1 -escr.color=0 -escr.interactive=0 -N -p .crackme.rzdb -qc "ol; axl~0x8048407~?; pdq 3 @ easy" bins/elf/ioli/crackme0x01
 !rm .crackme.rzdb
 EOF
 EXPECT=<<EOF
@@ -150,6 +150,7 @@ Same project, different file
  3 * r-x 0x00001d4b bins/elf/ioli/crackme0x01
  4 - r-x 0x00000010 vfile://0/reloc-targets
  5 - rw- 0x00000004 null://4
+1
 0x080483fe   easy:
 0x080483fe                 29c4  sub esp, eax
 0x08048400       c7042428850408  mov dword [esp], str.IOLI_Crackme_Level_0x01
@@ -274,7 +275,7 @@ EXPECT=<<EOF
  [32m-L[0m                   [0mList supported IO plugins
  [32m-m[0m[33m addr [0m             [0mMap file at given address (loadaddr)
  [32m-M[0m                   [0mDo not demangle symbol names
- [32m-n, -nn[0m              [0mDo not load RzBin info (-nn only load bin structures)
+ [32m-n, -nn[0m              [0mLoad as raw, no RzBin info (-nn only load bin structures)
  [32m-N[0m                   [0mDo not load user settings and scripts
  [32m-NN[0m                  [0mDo not load any script or plugin
  [32m-q[0m                   [0mQuiet mode (no prompt) and quit after -i and -c
@@ -320,7 +321,6 @@ EXPECT=<<EOF
  [32m-m[0m[33m plugin [0m  [0mList supported CPUs for the chosen plugin
  [32m-o, -@[0m[33m addr [0m[0mSet start address for code (default 0)
  [32m-O[0m[33m file [0m    [0mOutput file name (rz-asm -Bf a.asm -O a)
- [32m-p[0m          [0mRun SPP over input for assembly
  [32m-q[0m          [0mQuiet mode
  [32m-s[0m[33m syntax [0m  [0mSelect syntax (intel, att)
  [32m-v[0m          [0mShow version information
@@ -390,7 +390,7 @@ TOOL=rz-bin
 ARGS=-h
 EXIT_STATUS=1
 EXPECT=<<EOF
-[36mUsage: [0mrz-bin [-AcdeEghHiIjlLMqrRsSUvVxzZ] [-@ at] [-a arch] [-b bits] [-B addr]
+[36mUsage: [0mrz-bin [-AcdeEghHiIjlLMqRsSUvVxzZ] [-@ at] [-a arch] [-b bits] [-B addr]
               [-C F:C:D] [-f str] [-m addr] [-n str] [-N m:M] [-P pdb]
               [-o str] [-O str] [-k query] [-D lang symname] file
  [32m-@[0m[33m addr [0m     [0mShow section, symbol, or import at the given address
@@ -400,7 +400,7 @@ EXPECT=<<EOF
  [32m-B[0m[33m addr [0m     [0mOverride base address (pie bins)
  [32m-c[0m           [0mList classes
  [32m-cc[0m          [0mList classes in header format
- [32m-C[0m[33m fmt:C:D [0m  [0mCreate [elf,mach0,pe] with Code and Data hexpairs (see -a)
+ [32m-C[0m[33m fmt:C:D [0m  [0mCreate [elf,elf64,mach0,mach064,pe,pe64,cgc,p9,menuet,wasm] with Code and Data hexpairs (see -a)
  [32m-d[0m           [0mShow debug/dwarf information
  [32m-dd[0m          [0mLoad debug/dwarf information from debuginfod server
  [32m-D[0m[33m lang name [0m[0mDemangle symbol name (-D all for bin.demangle=true)
@@ -432,7 +432,6 @@ EXPECT=<<EOF
  [32m-q[0m           [0mQuiet mode, just show fewer data
  [32m-qq[0m          [0mShow less info (no offset/size for -z for ex.)
  [32m-Q[0m           [0mShow load address used by dlopen (non-aslr libs)
- [32m-r[0m           [0mShow output in rizin format
  [32m-R[0m           [0mShow relocations
  [32m-s[0m           [0mSymbols
  [32m-S[0m           [0mSections
@@ -562,7 +561,7 @@ TOOL=rz-gg
 ARGS=-h
 EXIT_STATUS=1
 EXPECT=<<EOF
-[36mUsage: [0mrz-gg [-FOLsrxhvz] [-a arch] [-b bits] [-k os] [-o file] [-I path]
+[36mUsage: [0mrz-gg [-FOlLsrxhvz] [-a arch] [-b bits] [-k os] [-o file] [-I path]
              [-i sc] [-e enc] [-B hex] [-c k=v] [-C file] [-p pad] [-q off]
              [-S string] [-f fmt] [-nN dword] [-dDw off:hex] file|f.asm|-
  [32m-a[0m[33m arch [0m     [0mSelect architecture (x86, mips, arm)
@@ -573,12 +572,13 @@ EXPECT=<<EOF
  [32m-d[0m[33m off:dword [0m[0mPatch dword (4 bytes) at given offset
  [32m-D[0m[33m off:qword [0m[0mPatch qword (8 bytes) at given offset
  [32m-e[0m[33m encoder [0m  [0mUse specific encoder. see -L
- [32m-f[0m[33m format [0m   [0mOutput format (raw, c, pe, elf, mach0, python, javascript)
+ [32m-f[0m[33m format [0m   [0mOutput format (raw, c, json, python, elf, mach0, pe, p9, wasm), see -l
  [32m-F[0m           [0mOutput native format (osx=mach0, linux=elf, ..)
  [32m-h[0m           [0mShow this help
  [32m-i[0m[33m shellcode [0m[0mInclude shellcode plugin, uses options. see -L
  [32m-I[0m[33m path [0m     [0mAdd include path
  [32m-k[0m[33m kernel [0m   [0mOperating system's kernel (linux,bsd,osx,w32)
+ [32m-l[0m           [0mList the output formats with the architectures and operating systems they support
  [32m-L[0m           [0mList all plugins (shellcodes and encoders)
  [32m-n[0m[33m dword [0m    [0mAppend 32bit number (4 bytes)
  [32m-N[0m[33m qword [0m    [0mAppend 64bit number (8 bytes)
@@ -717,4 +717,41 @@ ERROR: winedbg: cannot find file '';id;''
 ERROR: [r] Cannot open 'winedbg://';id;''
 EOF
 EXIT_STATUS=1
+RUN
+
+NAME=rizin RZ_COLOR=0 disables default color
+TOOL=rizin
+FILE=--
+ARGS=-N -q
+ENVS=<<EOF
+COLORTERM=truecolor
+EOF
+CMDS=e scr.color
+EXPECT=<<EOF
+0
+EOF
+RUN
+
+NAME=rizin RZ_COLOR=1 enables color despite TERM=dumb
+TOOL=rizin
+FILE=--
+ARGS=-N -q
+COLOR=1
+ENVS=<<EOF
+TERM=dumb
+EOF
+CMDS=e scr.color
+EXPECT=<<EOF
+1
+EOF
+RUN
+
+NAME=rizin -e scr.color overrides RZ_COLOR
+TOOL=rizin
+FILE=--
+ARGS=-N -q -e scr.color=2
+CMDS=e scr.color
+EXPECT=<<EOF
+2
+EOF
 RUN

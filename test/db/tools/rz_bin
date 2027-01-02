@@ -407,7 +407,7 @@ EXPECT=<<EOF
 [Entries]
       vaddr      paddr     hvaddr      haddr type    
 -----------------------------------------------------
-0x100000ef8 0x00001ef8 ---------- 0x00000570 program
+0x100000ef8 0x00001ef8 ---------- 0x00001570 program
 
 EOF
 RUN
@@ -433,7 +433,7 @@ EXPECT=<<EOF
 [Entries]
      vaddr      paddr     hvaddr      haddr type    
 ----------------------------------------------------
-0x00001f44 0x00005f44 ---------- 0x00000420 program
+0x00001f44 0x00005f44 ---------- 0x00005420 program
 
 EOF
 RUN
@@ -1270,7 +1270,7 @@ TOOL=rz-bin
 ARGS=-H
 REGEXP_FILTER_OUT=.+Machine.+
 EXPECT=<<EOF
-0x00000084 Machine                                 0x00000084 0x0000014c
+0x00000084 Machine                           0x00000084 0x0000014c
 EOF
 RUN
 
@@ -1338,13 +1338,9 @@ RUN
 NAME=Issue #4910 - segfault
 FILE=bins/cmd/search/string_encodings/Latin-Lipsum.ascii
 TOOL=rz-bin
-ARGS=-z -N ":<dH"
+ARGS=-zz -N ":<dH"
 EXPECT=<<EOF
-[Strings]
-     paddr      vaddr len size section type  string                                                                                                                                                                                                                                                                                                                                                                                  
--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-0x00000000 0x00000000 375  375         ascii Lorem ipsum dolor sit amet, at eligendi adipisci ius, ex natum appetere officiis has, nibh quas torquatos pro te. Quo at deleniti repudiandae, et oratio pertinacia ullamcorper quo. Per ut stet assum augue, brute pertinacia pri id. Sed omnium oblique placerat ut, eu etiam vitae nam. Per invenire expetenda dissentiet id, ea alia nostrud detraxit est, est eros intellegebat et
-
+0x00000000 0x00000000 375 375 () ascii Lorem ipsum dolor sit amet, at eligendi adipisci ius, ex natum appetere officiis has, nibh quas torquatos pro te. Quo at deleniti repudiandae, et oratio pertinacia ullamcorper quo. Per ut stet assum augue, brute pertinacia pri id. Sed omnium oblique placerat ut, eu etiam vitae nam. Per invenire expetenda dissentiet id, ea alia nostrud detraxit est, est eros intellegebat et
 EOF
 EXPECT_ERR=<<EOF
 ERROR: search.str.max_length cannot be greater or equal to 2048.
@@ -1393,7 +1389,7 @@ subsys   unknown
 stripped false
 havecode true
 va       true
-static   true
+static   false
 linenum  false
 lsyms    false
 canary   false

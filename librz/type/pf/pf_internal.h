@@ -27,11 +27,10 @@
  *
  * Diagnostics: the leaf parse helpers record positioned warnings/errors
  * onto the format object that rz_pf_parse() is currently building. That
- * object (and the source-string base pointer used to compute column
- * positions) lives in file-static state in pf_parser.c; the accessors
- * pf_current_fmt() / pf_current_src() expose it, and the PF_DIAG macro
- * below wraps the common "emit to format + mirror to RZ_LOG_WARN" path
- * so every TU writes diagnostics the same way.
+ * object and the source string the column positions count from travel
+ * in the ParseState that rz_pf_parse() passes to every spec parser, and
+ * the PF_DIAG macro below wraps the common "emit to format + mirror to
+ * RZ_LOG_WARN" path so every TU writes diagnostics the same way.
  *
  * Naming: symbols already prefixed pf_ / rz_pf_ keep their names; the
  * helpers promoted from file-static to cross-TU during the split are
@@ -50,20 +49,21 @@ extern "C" {
 
 /* ---- Diagnostics (defined in pf_parser.c) ---------------------------- */
 
+/* One per rz_pf_parse() call, so that concurrent parses share nothing. */
+typedef struct pf_parse_state_t {
+	RzPfFormat *fmt; ///< Format being built, receives the diagnostics.
+	const char *src; ///< Source string the diagnostic positions count from.
+} ParseState;
+
 void pf_emit_error(RzPfFormat *fmt, RzPfErrSeverity sev,
 	RzPfErrCategory cat, int pos, const char *fmt_str, ...);
-RzPfFormat *pf_current_fmt(void);
-const char *pf_current_src(void);
-int pf_pos_of(const char *p);
+int pf_pos_of(const ParseState *ps, const char *p);
 
 /* Position-aware diagnostic usable from any parse helper in any pf TU. */
-#define PF_DIAG(sev, cat, src_ptr, ...) \
+#define PF_DIAG(ps, sev, cat, src_ptr, ...) \
 	do { \
-		int _pos = pf_pos_of(src_ptr); \
-		RzPfFormat *_fmt = pf_current_fmt(); \
-		if (_fmt) { \
-			pf_emit_error(_fmt, (sev), (cat), _pos, __VA_ARGS__); \
-		} \
+		const ParseState *_ps = (ps); \
+		pf_emit_error(_ps->fmt, (sev), (cat), pf_pos_of(_ps, (src_ptr)), __VA_ARGS__); \
 		RZ_LOG_WARN(__VA_ARGS__); \
 	} while (0)
 
@@ -73,7 +73,8 @@ int pf_parse_paren_annotation(const char *p, const char *end, char **out_name);
 
 /* ---- String / encoding (pf_parser_string.c) -------------------------- */
 
-int pf_parse_string_spec(const char *p, const char *end, RzPfField *fld);
+int pf_parse_string_spec(const ParseState *ps, const char *p,
+	const char *end, RzPfField *fld);
 char *pf_decode_string(const ut8 *raw, int raw_len, RzStrEnc enc);
 int pf_read_inline_string(const ut8 *buf, int off, int buf_len,
 	RzStrEnc enc, char **out_str, bool *out_overflow);
@@ -84,14 +85,15 @@ char *pf_deref_string(const RzPfCtx *ctx, ut64 addr, RzStrEnc enc);
 
 /* ---- Bitfields (pf_parser_bitfield.c) -------------------------------- */
 
-int pf_parse_bitflag_list(const char *body,
-	RzPfBitflag **out_arr, int *out_count);
-int pf_maybe_inline_bitfield(const char *p_after_spec,
+int pf_parse_bitflag_list(const ParseState *ps, const char *body,
+	const char *src, RzPfBitflag **out_arr, int *out_count);
+int pf_maybe_inline_bitfield(const ParseState *ps, const char *p_after_spec,
 	const char *spec_end, RzPfField *fld, int size_bytes);
 
 /* ---- Bitvector (pf_parser_bitvec.c) ---------------------------------- */
 
-int pf_parse_bitvec_spec(const char *p, const char *spec_end, RzPfField *fld);
+int pf_parse_bitvec_spec(const ParseState *ps, const char *p,
+	const char *spec_end, RzPfField *fld);
 int pf_read_bitvec_field(const RzPfField *fld, const ut8 *buf,
 	int off, int avail, RzPfValue *val);
 
@@ -127,7 +129,8 @@ int pf_read_field(const RzPfField *fld, const ut8 *buf, int off,
 
 /* ---- TLV (pf_parser_tlv.c) ------------------------------------------- */
 
-int pf_parse_tlv_spec(const char *p, const char *end, RzPfField *fld);
+int pf_parse_tlv_spec(const ParseState *ps, const char *p,
+	const char *end, RzPfField *fld);
 int pf_tlv_read(const RzPfField *fld, const ut8 *buf, int off,
 	int buf_len, ut64 base_addr, const RzPfCtx *ctx,
 	int depth, RzPfValue *val);

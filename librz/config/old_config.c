@@ -211,6 +211,8 @@ RZ_IPI bool rz_config_node_set_bool(RzConfigNode *node, bool value, void *user) 
 			}
 			free(node->value);
 			node->value = rz_str_dup(ov ? ov : "");
+			free(ov);
+			return false;
 		}
 	}
 
@@ -223,6 +225,7 @@ RZ_IPI bool rz_config_node_set_integer(RzConfigNode *node, ut64 i, void *user) {
 	if (rz_config_node_is_ro(node)) {
 		return false;
 	}
+	ut64 oi = node->i_value;
 	if (node->value) {
 		ov = rz_str_dup(node->value);
 	}
@@ -236,7 +239,6 @@ RZ_IPI bool rz_config_node_set_integer(RzConfigNode *node, ut64 i, void *user) {
 	node->i_value = i;
 
 	if (node && node->setter) {
-		ut64 oi = node->i_value;
 		if (!node->setter(user, node)) {
 			node->i_value = oi;
 			free(node->value);
@@ -340,7 +342,7 @@ RZ_API RZ_BORROW RzConfigNode *rz_config_set_b(RZ_BORROW RzConfig *cfg, RZ_NONNU
 			return NULL;
 		}
 		new_entry.node.flags = CN_BOOL;
-		new_entry.node.i_value = value ? 1 : 0;
+		new_entry.node.init_i_value = new_entry.node.i_value = value ? 1 : 0;
 		config_add_entry(cfg, name, &new_entry, false);
 		node = rz_config_node_get(cfg, name);
 	}
@@ -374,7 +376,9 @@ RZ_API RZ_BORROW RzConfigNode *rz_config_set(RZ_BORROW RzConfig *cfg, RZ_NONNULL
 		}
 		if (__is_true_or_false(value)) {
 			new_entry.node.flags = CN_BOOL;
-			new_entry.node.i_value = rz_str_is_true(value) ? 1 : 0;
+			new_entry.node.init_i_value = new_entry.node.i_value = rz_str_is_true(value) ? 1 : 0;
+		} else {
+			new_entry.node.init_value = value;
 		}
 		config_add_entry(cfg, name, &new_entry, false);
 		node = rz_config_node_get(cfg, name);
@@ -449,7 +453,7 @@ RZ_API RZ_BORROW RzConfigNode *rz_config_set_i(RZ_BORROW RzConfig *cfg, RZ_NONNU
 			return NULL;
 		}
 		new_entry.node.flags = CN_INT;
-		new_entry.node.i_value = i;
+		new_entry.node.init_i_value = new_entry.node.i_value = i;
 		config_add_entry(cfg, name, &new_entry, false);
 		node = rz_config_node_get(cfg, name);
 	}

@@ -3,21 +3,329 @@ FILE=bins/plan9/bin
 CMDS=<<EOF
 iI~?plan9
 echo ---
+iH
+echo ---
 oml
 echo ---
+iSS
+echo ---
 iS
+echo ---
+ie
+echo ---
+pi 3 @ entry0
 EOF
 EXPECT=<<EOF
 2
 ---
- 1 fd: 4 +0x00000000 0x364a0721 - 0x364a0e21 r-x mmap.text
- 2 fd: 3 +0x00000020 0x00000020 * 0x364a0720 r-x fmap.text
- 3 fd: 5 +0x00000000 0x76d40c21 - 0x76d41120 rw- mmap.data
- 4 fd: 3 +0x364a0721 0x364a0721 - 0x76d40c20 r-- fmap.data
+p9:
+  magic: 0x1eb
+  text: 0x1074a36
+  data: 0x58a40
+  bss: 0x19d60
+  syms: 0x0
+  entry: 0x4ee40
+  spsz: 0x0
+  pcsz: 0x0
+
 ---
-     paddr       size      vaddr      vsize align perm name type flags 
+ 1 fd: 3 +0x00000000 0x00001000 * 0x01075a55 r-x fmap.Text
+ 2 fd: 4 +0x00000000 0x010cea40 - 0x010e879f rw- mmap.Data
+ 3 fd: 3 +0x01074a56 0x01076000 - 0x010cea3f r-- fmap.Data
+---
+     paddr      size      vaddr     vsize  align perm name 
+-----------------------------------------------------------
+0x00000000 0x1074a56 0x00001000 0x1074a56 0x1000 -r-x Text
+0x01074a56   0x58a40 0x01076000   0x727a0 0x1000 -rw- Data
+---
+     paddr      size      vaddr     vsize align perm name   type flags 
 -----------------------------------------------------------------------
-0x00000020 0x364a0701 0x00000020 0x364a0e02   0x0 -r-x text      
-0x364a0721 0x408a0500 0x364a0721 0x408a0a00   0x0 -rw- data      
+0x00000000      0x20 0x00001000      0x20   0x0 -r-- header      
+0x00000020 0x1074a36 0x00001020 0x1074a36   0x0 -r-x text        
+0x01074a56   0x58a40 0x01076000   0x58a40   0x0 -rw- data        
+0x00000000       0x0 0x010cea40   0x19d60   0x0 -rw- bss         
+---
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x0004ee40 0x0004de40 ---------- ---------- program
+---
+sub esp, 0x0c
+mov dword [0x10e35d0], eax
+lea eax, dword [esp+0x08]
+EOF
+RUN
+
+NAME=Plan9: boot image x86-32
+FILE==
+CMDS=<<EOF
+!rz-bin -C p9:cc:41424344 -a x86 -b 32 ./p9-boot-x86-32.p9__
+!rizin -N -w -e io.va=false -qc "wx 80900020 @ 0x14" ./p9-boot-x86-32.p9__
+o ./p9-boot-x86-32.p9__
+iI~^arch
+iI~^bits
+iH
+iSS
+iS
+ie
+pi 1 @ entry0
+px 4 @ section.data
+rm ./p9-boot-x86-32.p9__
+EOF
+EXPECT=<<EOF
+arch     x86
+bits     32
+p9:
+  magic: 0x1eb
+  text: 0x1
+  data: 0x4
+  bss: 0x0
+  syms: 0x0
+  entry: 0x80900020
+  spsz: 0x0
+  pcsz: 0x0
+
+     paddr size      vaddr vsize  align perm name 
+--------------------------------------------------
+0x00000020  0x1 0x80900020   0x1 0x1000 -r-x Text
+0x00000021  0x4 0x80901000   0x4 0x1000 -rw- Data
+     paddr size      vaddr vsize align perm name   type flags 
+--------------------------------------------------------------
+0x00000000 0x20 ----------   0x0   0x0 ---- header      
+0x00000020  0x1 0x80900020   0x1   0x0 -r-x text        
+0x00000021  0x4 0x80901000   0x4   0x0 -rw- data        
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x80900020 0x00000020 ---------- ---------- program
+int3
+- offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
+0x80901000  4142 4344                                ABCD
+EOF
+RUN
+
+NAME=Plan9: create x86-32
+FILE==
+CMDS=<<EOF
+!rz-bin -C p9:cc -a x86 -b 32 ./create-p9-x86-32.p9__
+o ./create-p9-x86-32.p9__
+iI~^arch
+iI~^bits
+iH
+iSS
+iS
+ie
+pi 1 @ entry0
+rm ./create-p9-x86-32.p9__
+EOF
+EXPECT=<<EOF
+arch     x86
+bits     32
+p9:
+  magic: 0x1eb
+  text: 0x1
+  data: 0x0
+  bss: 0x0
+  syms: 0x0
+  entry: 0x1020
+  spsz: 0x0
+  pcsz: 0x0
+
+     paddr size      vaddr vsize  align perm name 
+--------------------------------------------------
+0x00000000 0x21 0x00001000  0x21 0x1000 -r-x Text
+     paddr size      vaddr vsize align perm name   type flags 
+--------------------------------------------------------------
+0x00000000 0x20 0x00001000  0x20   0x0 -r-- header      
+0x00000020  0x1 0x00001020   0x1   0x0 -r-x text        
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x00001020 0x00000020 ---------- ---------- program
+int3
+EOF
+RUN
+
+NAME=Plan9: create x86-64
+FILE==
+CMDS=<<EOF
+!rz-bin -C p9:cc -a x86 -b 64 ./create-p9-x86-64.p9__
+o ./create-p9-x86-64.p9__
+iI~^arch
+iI~^bits
+iH
+iSS
+iS
+ie
+pi 1 @ entry0
+rm ./create-p9-x86-64.p9__
+EOF
+EXPECT=<<EOF
+arch     x86
+bits     64
+p9:
+  magic: 0x8a97
+  text: 0x1
+  data: 0x0
+  bss: 0x0
+  syms: 0x0
+  entry: 0x200028
+  spsz: 0x0
+  pcsz: 0x0
+  entry64: 0x200028
+
+     paddr size      vaddr vsize    align perm name 
+----------------------------------------------------
+0x00000000 0x29 0x00200000  0x29 0x200000 -r-x Text
+     paddr size      vaddr vsize align perm name   type flags 
+--------------------------------------------------------------
+0x00000000 0x28 0x00200000  0x28   0x0 -r-- header      
+0x00000028  0x1 0x00200028   0x1   0x0 -r-x text        
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x00200028 0x00000028 ---------- ---------- program
+int3
+EOF
+RUN
+
+NAME=Plan9: create arm-32
+FILE==
+CMDS=<<EOF
+!rz-bin -C p9:0000a0e1 -a arm -b 32 ./create-p9-arm-32.p9__
+o ./create-p9-arm-32.p9__
+iI~^arch
+iI~^bits
+iH
+iSS
+iS
+ie
+pi 1 @ entry0
+rm ./create-p9-arm-32.p9__
+EOF
+EXPECT=<<EOF
+arch     arm
+bits     32
+p9:
+  magic: 0x647
+  text: 0x4
+  data: 0x0
+  bss: 0x0
+  syms: 0x0
+  entry: 0x1020
+  spsz: 0x0
+  pcsz: 0x0
+
+     paddr size      vaddr vsize  align perm name 
+--------------------------------------------------
+0x00000000 0x24 0x00001000  0x24 0x1000 -r-x Text
+     paddr size      vaddr vsize align perm name   type flags 
+--------------------------------------------------------------
+0x00000000 0x20 0x00001000  0x20   0x0 -r-- header      
+0x00000020  0x4 0x00001020   0x4   0x0 -r-x text        
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x00001020 0x00000020 ---------- ---------- program
+mov r0, r0
+EOF
+RUN
+
+NAME=Plan9: create arm-64
+FILE==
+CMDS=<<EOF
+!rz-bin -C p9:1f2003d5 -a arm -b 64 ./create-p9-arm-64.p9__
+o ./create-p9-arm-64.p9__
+iI~^arch
+iI~^bits
+iH
+iSS
+iS
+ie
+pi 1 @ entry0
+rm ./create-p9-arm-64.p9__
+EOF
+EXPECT=<<EOF
+arch     arm
+bits     64
+p9:
+  magic: 0x8c47
+  text: 0x4
+  data: 0x0
+  bss: 0x0
+  syms: 0x0
+  entry: 0x10028
+  spsz: 0x0
+  pcsz: 0x0
+  entry64: 0x10028
+
+     paddr size      vaddr vsize   align perm name 
+---------------------------------------------------
+0x00000000 0x2c 0x00010000  0x2c 0x10000 -r-x Text
+     paddr size      vaddr vsize align perm name   type flags 
+--------------------------------------------------------------
+0x00000000 0x28 0x00010000  0x28   0x0 -r-- header      
+0x00000028  0x4 0x00010028   0x4   0x0 -r-x text        
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x00010028 0x00000028 ---------- ---------- program
+nop
+EOF
+RUN
+
+NAME=Plan9: create x86-64 with data
+FILE==
+CMDS=<<EOF
+!rz-bin -C p9:90c3:41424344 -a x86 -b 64 ./create-p9-x86-64-data.p9__
+o ./create-p9-x86-64-data.p9__
+iI~^arch
+iI~^bits
+iH
+iSS
+iS
+ie
+pi 1 @ entry0
+px 4 @ section.data
+rm ./create-p9-x86-64-data.p9__
+EOF
+EXPECT=<<EOF
+arch     x86
+bits     64
+p9:
+  magic: 0x8a97
+  text: 0x2
+  data: 0x4
+  bss: 0x0
+  syms: 0x0
+  entry: 0x200028
+  spsz: 0x0
+  pcsz: 0x0
+  entry64: 0x200028
+
+     paddr size      vaddr vsize    align perm name 
+----------------------------------------------------
+0x00000000 0x2a 0x00200000  0x2a 0x200000 -r-x Text
+0x0000002a  0x4 0x00400000   0x4 0x200000 -rw- Data
+     paddr size      vaddr vsize align perm name   type flags 
+--------------------------------------------------------------
+0x00000000 0x28 0x00200000  0x28   0x0 -r-- header      
+0x00000028  0x2 0x00200028   0x2   0x0 -r-x text        
+0x0000002a  0x4 0x00400000   0x4   0x0 -rw- data        
+     vaddr      paddr     hvaddr      haddr type    
+----------------------------------------------------
+0x00200028 0x00000028 ---------- ---------- program
+nop
+- offset -   0 1  2 3  4 5  6 7  8 9  A B  C D  E F  0123456789ABCDEF
+0x00400000  4142 4344                                ABCD
+EOF
+RUN
+
+NAME=Plan9: create unsupported architectures
+FILE==
+CMDS=<<EOF
+!rz-bin -C p9:cc -a mips -b 32 ./create-p9-err.p9__
+!rz-bin -C p9:cc -a arm -b 16 ./create-p9-err.p9__
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: p9: cannot create a binary for mips with 32 bits
+Cannot create binary for this format 'p9'.
+ERROR: p9: cannot create a binary for arm with 16 bits
+Cannot create binary for this format 'p9'.
 EOF
 RUN

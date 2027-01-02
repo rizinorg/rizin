@@ -101,7 +101,7 @@ ARGS=-a x86 -b 32
 EXIT_STATUS=1
 EXPECT=
 EXPECT_ERR=<<EOF
-ERROR: Cannot assemble 'mov hello, eax' at line 3
+ERROR: assembler: line 1: cannot assemble 'mov hello, eax': invalid instruction
 EOF
 RUN
 
@@ -112,7 +112,7 @@ ARGS=-a x86 -b 32
 EXIT_STATUS=1
 EXPECT=
 EXPECT_ERR=<<EOF
-ERROR: Cannot assemble 'mov 33, eax' at line 3
+ERROR: assembler: line 1: cannot assemble 'mov 33, eax': invalid instruction
 EOF
 RUN
 
@@ -123,7 +123,7 @@ ARGS=-a x86 -b 32
 EXIT_STATUS=1
 EXPECT=
 EXPECT_ERR=<<EOF
-ERROR: Cannot assemble 'mov eax, hello' at line 3
+ERROR: assembler: line 1: cannot assemble 'mov eax, hello': invalid instruction
 EOF
 RUN
 
@@ -134,7 +134,7 @@ ARGS=-a x86 -b 32
 EXIT_STATUS=1
 EXPECT=
 EXPECT_ERR=<<EOF
-ERROR: Cannot assemble 'mov eax, 0x1122334455' at line 3
+ERROR: assembler: line 1: cannot assemble 'mov eax, 0x1122334455': invalid instruction
 EOF
 RUN
 
@@ -277,26 +277,6 @@ invalid
 EOF
 RUN
 
-NAME=rz-asm  SPP include directive
-TOOL=rz-asm
-ARGS=-a x86 -b 32 -p -f bins/other/rz-asm/asm/include.asm
-EXPECT=<<EOF
-9083e803bb00000000cd80c3
-EOF
-RUN
-
-NAME=rz-asm  SPP nested conditionals
-TOOL=rz-asm
-ARGS=-a x86 -b 32 -p -f bins/other/rz-asm/asm/nest.asm
-EXPECT=<<EOF
-83c10283e90583c301b90200000090
-EOF
-EXPECT_ERR=<<EOF
-WARNING: WARN (line=1)
-ERROR: ERR (line=1)
-EOF
-RUN
-
 NAME=rz-asm x86.asm.32
 TOOL=rz-asm
 ARGS=-f bins/elf/analysis/hello.asm
@@ -361,11 +341,21 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=rz-asm -a x86 -b 64 -Aj 0x5d
+TOOL=rz-asm
+ARGS=-a x86 -b 64 -Aj 0x5d
+EXPECT=<<EOF
+[{"opcode":0,"bytes":"5d","type":"pop","stackop":"unknown","esil":"rsp,[8],8,rsp,+=,rbp,=","stackptr":-8}]
+EOF
+RUN
+
 NAME=rz-asm -a x86 -b 64 push ebp
 TOOL=rz-asm
 ARGS=-a x86 -b 64 push ebp
-EXPECT=<<EOF
-6a00
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'push': invalid instruction
 EOF
 RUN
 
@@ -450,7 +440,7 @@ TOOL=rz-asm
 FILE=mov [0x33], eax
 ARGS=-a x86 -b 32
 EXPECT=<<EOF
-890533000000
+a333000000
 EOF
 RUN
 
@@ -476,10 +466,10 @@ NAME=rz-asm x86_64 overlarge operand
 TOOL=rz-asm
 FILE=mov rax, 0x112233445566778899
 ARGS=-a x86 -b 64
-EXPECT=<<EOF
-48c7c0ffffffff
-EOF
+EXIT_STATUS=1
+EXPECT=
 EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'mov rax, 0x112233445566778899': invalid instruction
 EOF
 RUN
 
@@ -698,7 +688,7 @@ TOOL=rz-asm
 FILE=ld a,@71
 ARGS=-a z80
 EXPECT=<<EOF
-3e00
+3e01
 EOF
 RUN
 
@@ -706,7 +696,302 @@ NAME=rz-asm z80 assemble unterminated parenthesis no overread
 TOOL=rz-asm
 FILE=or (<1
 ARGS=-a z80
-EXPECT=<<EOF
-b6
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'or (<1': invalid instruction
 EOF
+RUN
+
+NAME=rz-asm .equ multi-stage with space separator
+TOOL=rz-asm
+ARGS=-a x86 -b 32
+FILE=.equ VAL 42; lbl:; mov eax, VAL; jmp lbl
+EXPECT=<<EOF
+b82a000000ebf9
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=rz-asm a label named like a mnemonic keeps the instructions
+TOOL=rz-asm
+ARGS=-a x86 -b 32
+FILE=add: ; add eax, 1; jmp add
+EXPECT=<<EOF
+83c001ebfb
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=rz-asm labels are replaced only as whole words
+TOOL=rz-asm
+ARGS=-a x86 -b 32
+FILE=.equ VAL 42; mov eax, VAL; mov ebx, VAL2; VAL2:
+EXPECT=<<EOF
+b82a000000bb0a000000
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=rz-asm wasm invalid operands: unknown instruction
+TOOL=rz-asm
+FILE=foo 1
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'foo 1': unknown instruction 'foo'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: missing operand
+TOOL=rz-asm
+FILE=i32.const
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i32.const': invalid operands for 'i32.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: extra operand
+TOOL=rz-asm
+FILE=i32.const 1 2
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i32.const 1 2': invalid operands for 'i32.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: operand on an instruction without operands
+TOOL=rz-asm
+FILE=drop 1
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'drop 1': invalid operands for 'drop'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: i32.const above 32 bits
+TOOL=rz-asm
+FILE=i32.const 4294967296
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i32.const 4294967296': invalid operands for 'i32.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: i32.const below 32 bits
+TOOL=rz-asm
+FILE=i32.const -2147483649
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i32.const -2147483649': invalid operands for 'i32.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: i64.const above 64 bits
+TOOL=rz-asm
+FILE=i64.const 18446744073709551616
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i64.const 18446744073709551616': invalid operands for 'i64.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: malformed decimal
+TOOL=rz-asm
+FILE=i32.const 12a
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i32.const 12a': invalid operands for 'i32.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: hex prefix without digits
+TOOL=rz-asm
+FILE=i32.const 0x
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i32.const 0x': invalid operands for 'i32.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: negative index
+TOOL=rz-asm
+FILE=br -1
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'br -1': invalid operands for 'br'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: index above 32 bits
+TOOL=rz-asm
+FILE=local.get 4294967296
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'local.get 4294967296': invalid operands for 'local.get'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: unknown block type
+TOOL=rz-asm
+FILE=block (result x)
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'block (result x)': invalid operands for 'block'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: text after the block type
+TOOL=rz-asm
+FILE=block (result i32) x
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'block (result i32) x': invalid operands for 'block'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: call_indirect reserved byte
+TOOL=rz-asm
+FILE=call_indirect 1 2
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'call_indirect 1 2': invalid operands for 'call_indirect'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: memory.grow reserved byte
+TOOL=rz-asm
+FILE=memory.grow 2
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'memory.grow 2': invalid operands for 'memory.grow'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: memarg without offset
+TOOL=rz-asm
+FILE=i32.load 2
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i32.load 2': invalid operands for 'i32.load'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: brtable with too few labels
+TOOL=rz-asm
+FILE=brtable 1 0
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'brtable 1 0': invalid operands for 'brtable'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: br_table without labels
+TOOL=rz-asm
+FILE=br_table
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'br_table': invalid operands for 'br_table'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: f32.const not a number
+TOOL=rz-asm
+FILE=f32.const abc
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'f32.const abc': invalid operands for 'f32.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: simd memarg without o: and a:2^
+TOOL=rz-asm
+FILE=v128.load 4 1
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'v128.load 4 1': invalid operands for 'v128.load'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: v128.const with too few bytes
+TOOL=rz-asm
+FILE=v128.const 01 02 03
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'v128.const 01 02 03': invalid operands for 'v128.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: v128.const byte with 3 digits
+TOOL=rz-asm
+FILE=v128.const 100 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'v128.const 100 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01': invalid operands for 'v128.const'
+EOF
+RUN
+
+NAME=rz-asm wasm invalid operands: lane above 255
+TOOL=rz-asm
+FILE=i8x16.extract_lane_s 256
+ARGS=-a wasm -b 32
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'i8x16.extract_lane_s 256': invalid operands for 'i8x16.extract_lane_s'
+EOF
+RUN
+
+NAME=rz-asm sh overlong line does not loop infinitely
+TOOL=rz-asm
+ARGS=-a sh
+FILE=mov r0,                                                                                                                                                                                                                                                                         r1
+EXPECT=<<EOF
+0361
+EOF
+EXPECT_ERR=
 RUN

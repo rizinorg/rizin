@@ -480,9 +480,6 @@ RZ_IPI RzCmdStatus rz_flag_describe_closest_handler(RzCore *core, int argc, cons
 }
 
 static void flag_zone_list(RzCons *cons, RzFlag *f, RzCmdStateOutput *state) {
-	if (!f->zones) {
-		return;
-	}
 	RzListIter *iter;
 	RzFlagZoneItem *zi;
 	PJ *pj = state->d.pj;
@@ -492,12 +489,12 @@ static void flag_zone_list(RzCons *cons, RzFlag *f, RzCmdStateOutput *state) {
 		case RZ_OUTPUT_MODE_JSON:
 			pj_o(pj);
 			pj_ks(pj, "name", zi->name);
-			pj_ki(pj, "from", zi->from);
-			pj_ki(pj, "to", zi->to);
+			pj_kn(pj, "from", zi->from);
+			pj_kn(pj, "to", zi->to);
 			pj_end(pj);
 			break;
 		case RZ_OUTPUT_MODE_STANDARD:
-			rz_cons_printf(cons, "0x08%" PFMT64x "  0x%08" PFMT64x "  %s\n",
+			rz_cons_printf(cons, "0x%08" PFMT64x "  0x%08" PFMT64x "  %s\n",
 				zi->from, zi->to, zi->name);
 			break;
 		default:
@@ -563,7 +560,9 @@ static bool flagbar_foreach(RzFlagItem *fi, void *user) {
 	if (!strbuf) {
 		RZ_LOG_ERROR("Cannot generate rangebar\n");
 	} else {
-		rz_cons_print(u->core->cons, rz_strbuf_drain(strbuf));
+		char *bar = rz_strbuf_drain(strbuf);
+		rz_cons_print(u->core->cons, bar);
+		free(bar);
 	}
 	rz_cons_printf(u->core->cons, "  %s\n", fi->name);
 	return true;
@@ -659,7 +658,6 @@ RZ_IPI RzCmdStatus rz_flag_tag_list_handler(RzCore *core, int argc, const char *
 	}
 	RzListIter *iter;
 	const char *tag;
-	// The JSON output is keyed by the tag name, so it is an object and not an array.
 	if (state->mode == RZ_OUTPUT_MODE_JSON) {
 		pj_o(state->d.pj);
 	}
@@ -716,19 +714,13 @@ static void flag_ordinals(RzCore *core, const char *glob) {
 
 static void print_space_stack(RzCons *cons, RzFlag *f, int ordinal, const char *name, bool selected, RzCmdStateOutput *state) {
 	switch (state->mode) {
-	case RZ_OUTPUT_MODE_JSON: {
-		char *ename = rz_str_escape(name);
-		if (!ename) {
-			return;
-		}
+	case RZ_OUTPUT_MODE_JSON:
 		pj_o(state->d.pj);
 		pj_ki(state->d.pj, "ordinal", ordinal);
-		pj_ks(state->d.pj, "name", ename);
+		pj_ks(state->d.pj, "name", name);
 		pj_kb(state->d.pj, "selected", selected);
 		pj_end(state->d.pj);
-		free(ename);
 		break;
-	}
 	default:
 		rz_cons_printf(cons, "%-2d %s%s\n", ordinal, name, selected ? " (selected)" : "");
 		break;
@@ -783,11 +775,13 @@ RZ_IPI RzCmdStatus rz_flag_space_stack_list_handler(RzCore *core, int argc, cons
 	RzListIter *iter;
 	char *space;
 	int i = 0;
+	rz_cmd_state_output_array_start(state);
 	rz_list_foreach (core->flags->spaces.spacestack, iter, space) {
 		print_space_stack(core->cons, core->flags, i++, space, false, state);
 	}
 	const char *cur_name = rz_flag_space_cur_name(core->flags);
 	print_space_stack(core->cons, core->flags, i++, cur_name, true, state);
+	rz_cmd_state_output_array_end(state);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -933,17 +927,26 @@ RZ_IPI RzCmdStatus rz_flag_rename_handler(RzCore *core, int argc, const char **a
 }
 
 RZ_IPI RzCmdStatus rz_flag_hexdump_handler(RzCore *core, int argc, const char **argv) {
-	char cmd[128];
 	ut64 address = rz_num_math(core->num, argv[1]);
 	RzFlagItem *item = rz_flag_get_i(core->flags, address);
 	if (!item) {
 		RZ_LOG_ERROR("Cannot find flag '%s'\n", argv[1]);
 		return RZ_CMD_STATUS_ERROR;
 	}
+	if (item->size > INT32_MAX) {
+		RZ_LOG_ERROR("The size of the flag '%s' is too big to be dumped\n", argv[1]);
+		return RZ_CMD_STATUS_ERROR;
+	}
 	rz_cons_printf(core->cons, "0x%08" PFMT64x "\n", item->offset);
-	// FIXME: Use the API directly instead of calling the command
-	snprintf(cmd, sizeof(cmd), "px@%" PFMT64d ":%" PFMT64d, item->offset, item->size);
-	rz_core_cmd0(core, cmd);
+	if (!item->size) {
+		return RZ_CMD_STATUS_OK;
+	}
+	char *hexdump = rz_core_print_hexdump_or_hexdiff_str(core, RZ_OUTPUT_MODE_STANDARD, item->offset, (int)item->size, false);
+	if (!hexdump) {
+		return RZ_CMD_STATUS_ERROR;
+	}
+	rz_cons_print(core->cons, hexdump);
+	free(hexdump);
 	return RZ_CMD_STATUS_OK;
 }
 

@@ -2,6 +2,7 @@ name: New Leaks
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # Automatically cancel any previous workflow on new push.
 concurrency:
@@ -9,12 +10,64 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    outputs:
+      edited: ${{ steps.filter.outputs.edited }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          # Empty token forces complete local git diff instead of the PR files REST API.
+          token: ''
+          filters: |
+            edited:
+              - '**.c'
+              - '**.cc'
+              - '**.cpp'
+              - '**.cxx'
+              - '**.h'
+              - '**.hh'
+              - '**.hpp'
+              - '**.hxx'
+              - '**.in'
+              - '**.inc'
+              - '**.sdb.txt'
+              - '**/meson.build'
+              - '**/meson_options.txt'
+              - 'librz/arch/types/**'
+              - 'librz/bin/d/**'
+              - 'librz/cons/d/**'
+              - 'librz/flag/d/**'
+              - 'librz/magic/d/**'
+              - 'librz/syscall/d/**'
+              - 'subprojects/**'
+              - 'patches/**'
+              - 'sys/create_tags_rz.py'
+              - 'sys/syscall_preprocessing.py'
+              - 'sys/check_meson_subproject.py'
+              - 'sys/meson_git_wrapper.py'
+              - 'sys/meson_cmake_prefix_dir.py'
+              - 'sys/version.py'
+              - 'sys/lsan_check.py'
+              - 'test/**'
+              - '.github/workflows/leaks.yml'
+              - '.github/workflows/get_real_pr_shas.yml'
+
   real_pr_shas:
+    needs: changes
+    if: ${{ needs.changes.outputs.edited == 'true' }}
     uses: rizinorg/rizin/.github/workflows/get_real_pr_shas.yml@dev
 
   build-and-check-leaks:
     needs:
+      - changes
       - real_pr_shas
+    if: ${{ needs.changes.outputs.edited == 'true' }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}

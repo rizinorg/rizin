@@ -138,9 +138,18 @@ x86_il_ins x86_ins[X86_INS_MAX_VALUE] = {
 	[X86_INS_ADD] = x86_il_add,
 	[X86_INS_AND] = x86_il_and,
 	[X86_INS_BSF] = x86_il_bsf,
+	[X86_INS_BT] = x86_il_bt,
+	[X86_INS_BTC] = x86_il_btc,
+	[X86_INS_BTR] = x86_il_btr,
+	[X86_INS_BTS] = x86_il_bts,
 	[X86_INS_CALL] = x86_il_call,
 	[X86_INS_CBW] = x86_il_cbw,
+	[X86_INS_CDQ] = x86_il_cdq,
+	[X86_INS_CDQE] = x86_il_cdqe,
 	[X86_INS_CLC] = x86_il_clc,
+	[X86_INS_CQO] = x86_il_cqo,
+	[X86_INS_CWD] = x86_il_cwd,
+	[X86_INS_CWDE] = x86_il_cwde,
 	[X86_INS_CLD] = x86_il_cld,
 	[X86_INS_CLI] = x86_il_cli,
 	[X86_INS_CMC] = x86_il_cmc,
@@ -342,6 +351,17 @@ x86_il_ins x86_ins[X86_INS_MAX_VALUE] = {
 	[X86_INS_CVTTSS2SI] = x86_il_cvttss2si,
 	[X86_INS_CVTSD2SS] = x86_il_cvtsd2ss,
 	[X86_INS_CVTSS2SD] = x86_il_cvtss2sd,
+
+	/* The ordered and the unordered comparisons differ only in the exceptions
+	 * raised for the quiet NaNs, which are not supported. */
+	[X86_INS_COMISD] = x86_il_comisd,
+	[X86_INS_COMISS] = x86_il_comiss,
+	[X86_INS_UCOMISD] = x86_il_comisd,
+	[X86_INS_UCOMISS] = x86_il_comiss,
+	[X86_INS_VCOMISD] = x86_il_comisd,
+	[X86_INS_VCOMISS] = x86_il_comiss,
+	[X86_INS_VUCOMISD] = x86_il_comisd,
+	[X86_INS_VUCOMISS] = x86_il_comiss,
 
 	/* unimplemented instructions */
 	[X86_INS_IRET] = x86_il_unimpl,

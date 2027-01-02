@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_analysis.h>
+#include <rz_asm.h>
 #include <rz_search.h>
 
 #include <tms320/c55x/c55x_analysis.h>
@@ -19,6 +20,7 @@ typedef struct tms320_ctx_t {
 	bool c6x_prev_par; ///< parallel bit of that instruction (for "||" continuation)
 	ut8 c6x_prev_masks; ///< units the SPMASKs of its execute packet name (for the "^" mark)
 	C28xIndex *c28x_index; ///< built on the first C28x instruction
+	HtUP /*<ut64, C55xRepeat *>*/ *c55x_repeats; ///< C55x repeated blocks, by the address of their last instruction
 } Tms320Context;
 
 // Image bytes around an instruction: the IO map holding it. An execute packet
@@ -109,6 +111,57 @@ static RzILOpEffect *c6x_lift_il(RzAnalysis *analysis, const C6xArchDesc *c6x,
 	RzILOpEffect *eff = c6x_lift_window(c6x_read_packet, &rd, addr, fall, end);
 	if (!eff && !*end) {
 		return insn->is_header ? rz_il_op_new_nop() : c6x_lift(insn, addr);
+	}
+	return eff;
+}
+
+/**
+ * \brief The bits of the count which the C28x RPT keeps: the variable
+ * plugins.tms320.c28x.rptc.bits of the tms320 asm plugin, else
+ * \ref C28X_RPTC_BITS_DEFAULT (i.e. without a RzCore).
+ *
+ * \param analysis The analysis
+ * \return 8 or 16
+ */
+static ut32 c28x_rptc_bits(RZ_NONNULL RzAnalysis *analysis) {
+	const RzAsm *rasm = rz_analysis_to_rz_asm(analysis);
+	if (!rasm || !rasm->cur || !RZ_STR_EQ(rasm->cur->name, "tms320")) {
+		return C28X_RPTC_BITS_DEFAULT;
+	}
+	const C28xConfig *config = c28x_asm_config(rasm->plugin_data);
+	return config ? config->rptc_bits : C28X_RPTC_BITS_DEFAULT;
+}
+
+/**
+ * \brief Lift the IL of a C28x instruction at \p addr: a RPT with the instruction
+ * it repeats, decoded from \p buf after it (see c28x_lift_repeat()).
+ *
+ * \param analysis The analysis, whose RzAsm has the settings of the C28x (see c28x_rptc_bits())
+ * \param index The decode table
+ * \param insn The instruction decoded at \p addr from \p buf
+ * \param addr The address of \p insn
+ * \param buf The bytes from \p addr
+ * \param len The size of \p buf
+ * \param sized Whether the op is sized to the code the IL covers
+ * (RZ_ANALYSIS_OP_MASK_INSN_PKT)
+ * \param size Set to the size of the code the IL covers when it is more than
+ * \p insn, else to 0
+ * \return The effect, or NULL when there is no IL (as for a RPT whose next
+ * instruction is not in \p buf)
+ */
+static RZ_OWN RzILOpEffect *c28x_lift_il(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const C28xIndex *index, RZ_NONNULL const C28xInsn *insn,
+	ut64 addr, RZ_NONNULL const ut8 *buf, int len, bool sized, RZ_NONNULL RZ_OUT ut32 *size) {
+	*size = 0;
+	if (insn->id != C28X_INS_RPT) {
+		return c28x_lift(insn, addr);
+	}
+	C28xInsn next;
+	if (len <= (int)insn->size || !c28x_decode(index, buf + insn->size, len - (int)insn->size, addr + insn->size, &next)) {
+		return NULL;
+	}
+	RzILOpEffect *eff = c28x_lift_repeat(insn, &next, addr, sized, c28x_rptc_bits(analysis));
+	if (eff) {
+		*size = insn->size + next.size;
 	}
 	return eff;
 }
@@ -406,8 +459,19 @@ int tms320_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const 
 		if (mask & RZ_ANALYSIS_OP_MASK_OPEX) {
 			op->opex = c28x_opex(&insn);
 		}
-		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
-			op->il_op = c28x_lift(&insn, addr);
+		if (mask & (RZ_ANALYSIS_OP_MASK_IL | RZ_ANALYSIS_OP_MASK_INSN_PKT)) {
+			bool sized = mask & RZ_ANALYSIS_OP_MASK_INSN_PKT;
+			ut32 size = 0;
+			RzILOpEffect *il = c28x_lift_il(analysis, context->c28x_index, &insn, addr, buf, len, sized, &size);
+			if (sized && size) {
+				// the op is the RPT and the instruction it repeats
+				op->size = (int)size;
+			}
+			if (mask & RZ_ANALYSIS_OP_MASK_IL) {
+				op->il_op = il;
+			} else {
+				rz_il_op_effect_free(il);
+			}
 		}
 		if (mask & RZ_ANALYSIS_OP_MASK_DISASM) {
 			op->mnemonic = c28x_format(&insn, addr);
@@ -423,7 +487,7 @@ int tms320_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const 
 	} else if (cpu && rz_str_casecmp(cpu, "c5x") == 0) {
 		return tms320_c5x_op(analysis, op, addr, buf, len, mask);
 	}
-	return tms320_c55x_op_byte(analysis, op, addr, buf, len, mask);
+	return tms320_c55x_op_byte(analysis, op, addr, buf, len, mask, context ? context->c55x_repeats : NULL);
 }
 
 static bool tms320_analysis_init(void **user) {
@@ -432,6 +496,11 @@ static bool tms320_analysis_init(void **user) {
 		return false;
 	}
 
+	context->c55x_repeats = ht_up_new(NULL, free);
+	if (!context->c55x_repeats) {
+		free(context);
+		return false;
+	}
 	*user = context;
 	return true;
 }
@@ -441,6 +510,7 @@ static bool tms320_analysis_fini(void *user) {
 	Tms320Context *context = (Tms320Context *)user;
 
 	c28x_index_free(context->c28x_index);
+	ht_up_free(context->c55x_repeats);
 	free(context);
 	return true;
 }
@@ -466,6 +536,8 @@ static char *get_reg_profile(RZ_BORROW RzAnalysis *a) {
 			cc = "c6x";
 		} else if (cpu0 && rz_str_casecmp(cpu0, "c28x") == 0) {
 			cc = "c28x";
+		} else if (cpu0 && rz_str_casecmp(cpu0, "c54x") == 0) {
+			cc = "c54x";
 		}
 		rz_analysis_set_cc_default(a, cc);
 	}
@@ -584,15 +656,16 @@ static char *get_reg_profile(RZ_BORROW RzAnalysis *a) {
 			"=A2\txar4\n"
 			"=A3\txar5\n"
 			"=R0\tacc\n"
+			// the halves share the arena of their register, so that they alias it
 			"ctr acc    .32 0  0\n" // Accumulator
-			"gpr al     .16 0  0\n" // Accumulator low half
-			"gpr ah     .16 2  0\n" // Accumulator high half
+			"ctr al     .16 0  0\n" // Accumulator low half
+			"ctr ah     .16 2  0\n" // Accumulator high half
 			"ctr p      .32 4  0\n" // Product register
-			"gpr pl     .16 4  0\n" // Product low half
-			"gpr ph     .16 6  0\n" // Product high half
+			"ctr pl     .16 4  0\n" // Product low half
+			"ctr ph     .16 6  0\n" // Product high half
 			"ctr xt     .32 8  0\n" // Multiplicand register
-			"gpr tl     .16 8  0\n" // XT low half
-			"gpr t      .16 10 0\n" // XT high half (shift count)
+			"ctr tl     .16 8  0\n" // XT low half
+			"ctr t      .16 10 0\n" // XT high half (shift count)
 			"gpr xar0   .32 12 0\n" // Auxiliary register 0
 			"gpr ar0    .16 12 0\n"
 			"gpr xar1   .32 16 0\n" // Auxiliary register 1
@@ -718,7 +791,7 @@ static char *get_reg_profile(RZ_BORROW RzAnalysis *a) {
 			"gpr vsm62  .16 420 0\n"
 			"gpr vsm63  .16 422 0\n"
 			"gpr arp    .3 84.0 0\n" // Auxiliary register pointer
-			"gpr rptc   .8 85.0 0\n" // Repeat counter
+			"gpr rptc   .16 202 0\n" // Repeat counter, as wide as the widest count (see C28xConfig)
 			"gpr eallow .1 86.0 0\n" // Protected-register write enable
 			"gpr loop   .1 87.0 0\n" // LOOPZ/LOOPNZ in progress
 			"ctr dbgstat .16 132 0\n" // Debug status, saved with IER on interrupts
@@ -929,6 +1002,8 @@ static char *get_reg_profile(RZ_BORROW RzAnalysis *a) {
 			"=PC	pce1\n"
 			"=SP	b15\n"
 			"=BP	a15\n"
+			// the return address of the calls (SPRU187, B3)
+			"=LR	b3\n"
 			"=SR	csr\n"
 			"=A0	a4\n"
 			"=A1	b4\n"
@@ -1236,8 +1311,13 @@ static RzAnalysisILConfig *tms320_il_config(RzAnalysis *analysis) {
  * enough to see the header.
  */
 static int tms320_archinfo(RzAnalysis *analysis, RzAnalysisInfoType query) {
-	// Only the C6000 is answered here
 	const C6xArchDesc *c6x = c6x_desc_from_cpu(analysis->cpu);
+	if (query == RZ_ANALYSIS_ARCHINFO_BYTE_BITS) {
+		// the C6000 memory is byte addressed, the one of the others is word
+		// addressed (the char of their C compilers has 16 bits)
+		return c6x ? 8 : 16;
+	}
+	// Only the C6000 is answered here
 	if (!c6x) {
 		return -1;
 	}

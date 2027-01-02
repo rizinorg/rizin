@@ -453,14 +453,6 @@ static const RzList /*<RzFlagItem *>*/ *__flagsGet(RzCore *core, ut64 offset) {
 	return rz_flag_get_list(core->flags, offset);
 }
 
-static void __consPush(RzCore *core) {
-	rz_cons_push(core->cons);
-}
-
-static void __consPop(RzCore *core) {
-	rz_cons_pop(core->cons);
-}
-
 static ut64 core_config_get_integer(void *pcore, const char *key) {
 	RzCore *core = (RzCore *)pcore;
 	return rz_config_get_integer(core->config, key);
@@ -498,7 +490,6 @@ RZ_API int rz_core_bind(RzCore *core, RzCoreBind *bnd) {
 	bnd->cmd = (RzCoreCmd)rz_core_cmd0;
 	bnd->cmdf = (RzCoreCmdF)rz_core_cmdf;
 	bnd->cmdstr = (RzCoreCmdStr)rz_core_cmd_str;
-	bnd->cmdstrf = (RzCoreCmdStrF)rz_core_cmd_strf;
 	bnd->puts = (RzCorePuts)rz_cons_strcat;
 	bnd->setab = (RzCoreSetArchBits)setab;
 	bnd->getName = (RzCoreGetName)getName;
@@ -507,8 +498,6 @@ RZ_API int rz_core_bind(RzCore *core, RzCoreBind *bnd) {
 	bnd->numGet = (RzCoreNumGet)numget;
 	bnd->flagsGet = (RzCoreFlagsGet)__flagsGet;
 	bnd->applyBinInfo = (RzCoreBinApplyInfo)rz_core_bin_apply_info;
-	bnd->consPush = (RzCoreConsPush)__consPush;
-	bnd->consPop = (RzCoreConsPop)__consPop;
 
 	bnd->config_get_integer = core_config_get_integer;
 	bnd->config_get_bool = core_config_get_bool;
@@ -1036,6 +1025,7 @@ static void append_marks(RzStrBuf *sb, RzList /*<RzMarkItem *>*/ *list, ut64 add
 
 static const char *rz_core_print_offname(void *p, ut64 addr) {
 	RzCore *c = (RzCore *)p;
+	RZ_FREE(c->offname_cache);
 	RzStrBuf *sb = rz_strbuf_new("");
 	RzList *all = rz_mark_get_all_off(c->marks, addr);
 
@@ -1050,7 +1040,8 @@ static const char *rz_core_print_offname(void *p, ut64 addr) {
 			rz_strbuf_set(sb, item->name);
 	}
 
-	return rz_strbuf_drain(sb);
+	c->offname_cache = rz_strbuf_drain(sb);
+	return c->offname_cache;
 }
 
 static int rz_core_print_offsize(void *p, ut64 addr) {
@@ -1632,6 +1623,7 @@ RZ_IPI void rz_core_file_io_desc_closed(RzCore *core, RzIODesc *desc);
 RZ_IPI void rz_core_file_io_map_deleted(RzCore *core, RzIOMap *map);
 RZ_IPI void rz_core_file_bin_file_deleted(RzCore *core, RzBinFile *bf);
 RZ_IPI void rz_core_vfile_bin_file_deleted(RzCore *core, RzBinFile *bf);
+RZ_IPI void rz_core_vfile_bin_object_replaced(RzCore *core, RzBinFile *bf);
 
 static void ev_iodescclose_cb(RzEvent *ev, int type, void *user, void *data) {
 	RzEventIODescClose *ioc = data;
@@ -1649,6 +1641,11 @@ static void ev_binfiledel_cb(RzEvent *ev, int type, void *user, void *data) {
 	rz_core_vfile_bin_file_deleted(user, bev->bf);
 }
 
+static void ev_binobjreplaced_cb(RzEvent *ev, int type, void *user, void *data) {
+	RzEventBinObjectReplaced *bev = data;
+	rz_core_vfile_bin_object_replaced(user, bev->bf);
+}
+
 RZ_API char *color_cb(void *user, int idx, int last, bool bg) {
 	RzCore *core = (RzCore *)user;
 	return rz_cons_rainbow_get(core->cons, idx, last, bg);
@@ -1660,6 +1657,34 @@ RZ_IPI void rz_core_file_free(RzCoreFile *cf);
 
 RZ_IPI extern RzIOPlugin rz_core_io_plugin_vfile;
 
+/**
+ * \brief Gives the address of the flag \p name to the assembler (i.e. `pa call flag`).
+ *
+ * The names of the registers are not looked up, so `mov eax, flag` works
+ * even when a flag is named eax.
+ *
+ * \param user  The RzCore
+ * \param name  The name of the flag
+ * \param value Set to the address of the flag
+ * \return true when the flag exists.
+ */
+static bool core_asm_symbol_lookup(RZ_NULLABLE void *user, RZ_NONNULL const char *name, RZ_NONNULL RZ_OUT ut64 *value) {
+	RzCore *core = user;
+	if (!core || !core->flags) {
+		return false;
+	}
+	RzReg *reg = core->analysis ? rz_analysis_get_reg(core->analysis) : NULL;
+	if (reg && rz_reg_get(reg, name, -1)) {
+		// a register is never replaced by a flag with its name
+		return false;
+	}
+	RzFlagItem *item = rz_flag_get(core->flags, name);
+	if (!item) {
+		return false;
+	}
+	*value = item->offset;
+	return true;
+}
 RZ_API bool rz_core_init(RzCore *core) {
 	core->blocksize = RZ_CORE_BLOCKSIZE;
 	core->block = (ut8 *)calloc(RZ_CORE_BLOCKSIZE + 1, 1);
@@ -1769,6 +1794,7 @@ RZ_API bool rz_core_init(RzCore *core) {
 	rz_lang_set_user_ptr(core->lang, core);
 	core->rasm = rz_asm_new();
 	rz_asm_set_core(core->rasm, core);
+	rz_asm_set_symbol_lookup(core->rasm, core_asm_symbol_lookup, core);
 	// initialize path
 	core->sys_path = rz_path_new();
 	char *sdb_types_path = rz_path_system(core->sys_path, RZ_SDB_TYPES);
@@ -1796,6 +1822,7 @@ RZ_API bool rz_core_init(RzCore *core) {
 	rz_parse_set_user_ptr(core->parser, core);
 	core->bin = rz_bin_new();
 	rz_event_hook(core->bin->event, RZ_EVENT_BIN_FILE_DEL, ev_binfiledel_cb, core);
+	rz_event_hook(core->bin->event, RZ_EVENT_BIN_OBJECT_REPLACED, ev_binobjreplaced_cb, core);
 	rz_cons_bind(&core->bin->consb);
 	// XXX we shuold use RzConsBind instead of this hardcoded pointer
 	core->bin->cb_printf = (PrintfCallback)rz_cons_printf;
@@ -1949,6 +1976,7 @@ RZ_API void rz_core_fini(RzCore *c) {
 	RZ_FREE(c->cmdqueue);
 	RZ_FREE(c->lastcmd);
 	RZ_FREE(c->stkcmd);
+	RZ_FREE(c->offname_cache);
 	RZ_FREE(c->block);
 
 	RZ_FREE_CUSTOM(c->num, rz_num_free);
@@ -2075,8 +2103,10 @@ static bool prompt_add_offset(RzCore *core, RzStrBuf *sb, bool add_sep) {
 	return true;
 }
 
-static void set_prompt(RzCore *r) {
-	RzLine *line = r->cons->line;
+/**
+ * \brief Builds and returns the current Rizin prompt string. Can be used by scripts.
+ */
+RZ_API RZ_OWN char *rz_core_build_prompt(RzCore *r) {
 	const char *cmdprompt = rz_config_get(r->config, "cmd.prompt");
 	const char *BEGIN = "";
 	const char *END = "";
@@ -2109,8 +2139,12 @@ static void set_prompt(RzCore *r) {
 	added = prompt_add_offset(r, &prompt_ct, added);
 	rz_strbuf_appendf(&prompt_ct, "]>%s ", END);
 
-	char *prompt = rz_strbuf_drain_nofree(&prompt_ct);
-	rz_line_set_prompt(line, prompt);
+	return rz_strbuf_drain_nofree(&prompt_ct);
+}
+
+static void set_prompt(RzCore *r) {
+	char *prompt = rz_core_build_prompt(r);
+	rz_line_set_prompt(r->cons->line, prompt);
 	free(prompt);
 }
 

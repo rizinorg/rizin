@@ -79,6 +79,9 @@ e asm.bytes=true
 oml
 iS
 is
+ir~:2..5
+p8 4 @ 0xc5c
+p8 8 @ 0xca8
 s sym.__1FooBar__QAE_XZ
 pd 2
 EOF
@@ -123,17 +126,56 @@ nth      paddr      vaddr bind   type size lib name
   0 0x00000ff2 0x00000e40 LOCAL  UNK     4     __RTC_InitBase.rtc$IMZ
   0 0x00001000 0x00000e50 LOCAL  SECT    4     .rtc$TMZ
   0 0x00001000 0x00000e50 LOCAL  UNK     4     __RTC_Shutdown.rtc$TMZ
+0x00000c5c 0x00000dc8 0x00000c20 IMAGE_REL_I386_DIR32NB ??0FooBar@@QAE@XZ
+0x00000ca8 0x00000e14 0x00000c20 IMAGE_REL_I386_SECREL  ??0FooBar@@QAE@XZ
+0x00000cac 0x00000e18 0x00000c20 IMAGE_REL_I386_SECTION ??0FooBar@@QAE@XZ
+200c0000
+0000000004000146
             ;-- section..text_mn_0xec2:
             ;-- ??1FooBar@@QAE@XZ:
             ;-- .text$mn:
-            0x00000d30      55             push  ebp                   ; RELOC TARGET 10 ??1FooBar@@QAE@XZ @ 0x00000d30 ; [05] -r-x section size 42 named .text_mn_0xec2
+            0x00000d30      55             push  ebp                   ; RELOC TARGET 16 ??1FooBar@@QAE@XZ @ 0x00000d30 ; [05] -r-x section size 42 named .text_mn_0xec2
             0x00000d31      8bec           mov   ebp, esp
+EOF
+RUN
+
+NAME=i386 COFF section relocations to a symbol at address zero
+FILE=malloc://226
+CMDS=<<EOF
+e io.va=false
+e cfg.bigendian=false
+# One .data section, 12 two-byte fields and one symbol at VA zero.
+wx 4c010100 @ 0
+wv4 204 @ 8
+wv4 1 @ 12
+w .data @ 20
+wv4 24 @ 36
+wv4 60 @ 40
+wv4 84 @ 44
+wv2 12 @ 52
+wx 40000040 @ 56
+wv2 2 @ 60
+# Each 10-byte relocation refers to the next two-byte field.
+wv4 (($$-84)/10)*2 @@s:84 204 10
+wv2 10 @@s:92 204 10
+w base @ 204
+wx 01000000020004000000 @ 216
+e io.va=true
+oba 0
+ir~?IMAGE_REL_I386_SECTION
+p8 24 @ 0
+EOF
+EXPECT=<<EOF
+12
+030001000100010001000100010001000100010001000100
 EOF
 RUN
 
 NAME=patched reloc x86
 FILE=bins/coff/tif_dir.obj
 CMDS=<<EOF
+ir~^0x000002ff
+p8 8 @ 0x2ff
 e asm.bytes=true
 af @ sym._TIFFGetField
 pd 1 @ 0x8dbd
@@ -142,6 +184,8 @@ pd 1 @ sym._TIFFVGetField+0xe
 pd 1 @ sym.imp._TIFFFindField
 EOF
 EXPECT=<<EOF
+0x000002ff 0x000004ca 0x00008dd0 IMAGE_REL_I386_SECREL  _TIFFVGetField + 0x00000005
+2500000007004e00
 |           0x00008dbd      e80e000000     call  sym._TIFFVGetField    ; RELOC 32 _TIFFVGetField @ 0x00008dd0
 sym._TIFFGetField 0x8dbd [CALL] call sym._TIFFVGetField
 |           0x00008dde      e8d5280000     call  sym.imp._TIFFFindField; RELOC 32 _TIFFFindField
@@ -163,37 +207,64 @@ EXPECT=<<EOF
 EOF
 RUN
 
-NAME=TI COFF v2: c28x target_id 0x009d -> cpu c28x
+NAME=TI COFF v2: c28x target_id 0x009d -> cpu c28x, entry in words, .text above .stack, UTF-16 strings of .econst
 FILE=bins/tms320/emulateme_nostd.ccsv5.c28x.ticoff2.dbg.coff
 CMDS=<<EOF
 iI~^arch
 iI~^cpu
 iI~^bintype
+ieq
+oml. @ entry0
+izq
+aa
+afl~entry0,main
 EOF
 EXPECT=<<EOF
 arch     tms320
 cpu      c28x
 bintype  coff
+0x000001ca
+ 6 fd: 3 +0x00000326 0x00000080 - 0x000002c7 r-x fmap..text
+0x2c8 32 16 0123456789abcdef
+0x2ec 46 23 usage: emulateme [key]\n
+0x31c 28 14 wrong length.\n
+0x33c 22 11 Decrypted: 
+0x358 22 11 wrong key.\n
+0x00000160    8 106          main
+0x000001ca   13 136          entry0
+0x00000252    4 50           sym.__args_main
 EOF
 RUN
 
-NAME=TI COFF v2: c54x target_id 0x0098 -> cpu c54x
+NAME=TI COFF v2: c54x target_id 0x0098 -> cpu c54x, strings of .const
 FILE=bins/tms320/emulateme_nostd.ccsv5.c54x.ticoff2.dbg.coff
 CMDS=<<EOF
 iI~^cpu
+izq
 EOF
 EXPECT=<<EOF
 cpu      c54x
+0x900 32 16 0123456789abcdef
+0x922 46 23 usage: emulateme [key]\n
+0x952 28 14 wrong length.\n
+0x970 22 11 Decrypted: 
+0x98c 22 11 wrong key.\n
 EOF
 RUN
 
-NAME=TI COFF v2: c55x target_id 0x009c -> cpu c55x
+NAME=TI COFF v2: c55x target_id 0x009c -> cpu c55x, UTF-16BE strings (big endian data, little endian headers)
 FILE=bins/tms320/emulateme_nostd.ccsv5.c55x.ticoff2.dbg.coff
 CMDS=<<EOF
 iI~^cpu
+izq
 EOF
 EXPECT=<<EOF
 cpu      c55x
+0xc10 32 16 0123456789abcdef
+0xc34 46 23 usage: emulateme [key]\n
+0xc64 28 14 wrong length.\n
+0xc84 22 11 Decrypted: 
+0xca0 22 11 wrong key.\n
 EOF
 RUN
 
@@ -251,15 +322,26 @@ arch     tms320
 EOF
 RUN
 
-NAME=TI COFF v2: relocatable variant parses sections
+NAME=TI COFF v2: relocatable variant parses sections, main from _main, linker symbols are section symbols
 FILE=bins/tms320/emulateme_nostd.ccsv5.c55x.ticoff2.rel.coff
 CMDS=<<EOF
 iI~^arch
 iI~^cpu
+iM
+s main
+s
+is~___text__[4]
+is~_uart_write_text[4]
 EOF
 EXPECT=<<EOF
 arch     tms320
 cpu      c55x
+     vaddr      paddr 
+----------------------
+0x000001d7 0x0000039d
+0x1d7
+SECT
+FUNC
 EOF
 RUN
 
@@ -295,5 +377,36 @@ EXPECT=<<EOF
 0x00000054 0x00000121 0x00000050 R_C6000_RELLONG _value
 0x00000030  0x00002828 0x00000068 0x00800264             ((..h...d...
 0x00000050  0x0000600d 0x00000050                        .`..P...
+EOF
+RUN
+
+NAME=TI COFF v2: uninitialized sections are writable
+FILE=bins/tms320/emulateme_nostd.ccsv7.c28x.ticoff2.dbg.coff
+CMDS=<<EOF
+iS~.ebss,.stack[5,6]
+o bins/tms320/emulateme_nostd.ccsv5.c64x.ticoff2.dbg.coff
+iS~.far,.bss[5,6]
+EOF
+EXPECT=<<EOF
+-rw- .stack
+-rw- .ebss
+-rw- .bss
+-rw- .far
+EOF
+RUN
+
+NAME=TI COFF v1: parses 40-byte section headers without stride drift
+FILE=bins/tms320/coff1/10_full_program.o
+CMDS=<<EOF
+iI~^arch
+iS~^0x
+EOF
+EXPECT=<<EOF
+arch     tms320
+0x000000de 0x180 0x00000000 0x180   0x0 -r-x .text         CNT_CODE,MEM_NO_READ
+0x0000025e   0xe 0x00000180   0xe   0x0 -rw- .data         CNT_INIT_DATA,MEM_NO_READ
+0x00000000 0x202 0x00000190 0x202   0x0 -rw- .bss          CNT_UNIN_DATA,MEM_NO_READ
+0x0000026c   0x8 0x000003a0   0x8   0x0 -r-- .vectors      CNT_CODE,MEM_NO_READ
+0x00000274 0x126 0x000003b0 0x126   0x0 -r-- .const        CNT_INIT_DATA,MEM_NO_READ
 EOF
 RUN

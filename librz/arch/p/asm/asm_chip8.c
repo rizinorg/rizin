@@ -6,6 +6,11 @@
 #include <rz_lib.h>
 
 static int chip8_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *b, int l) {
+	if (!b || l < 2) {
+		op->size = -1;
+		rz_asm_op_set_asm(op, "invalid");
+		return -1;
+	}
 	ut16 opcode = rz_read_be16(b);
 	uint8_t x = (opcode >> 8) & 0x0F;
 	uint8_t y = (opcode >> 4) & 0x0F;
