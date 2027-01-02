@@ -1997,6 +1997,18 @@ static RzBuffer *nsis_build_uninstaller(RzBuffer *buf, NsisArchive *arch, const 
 }
 
 static RzBuffer *nsis_extract_entry_buf(RzBuffer *buf, NsisArchive *arch, const NsisEntry *ent) {
+	if (ent->is_script) {
+		char *script = rz_bin_nsis_decompile_script(arch);
+		if (!script) {
+			return NULL;
+		}
+		size_t slen = strlen(script);
+		RzBuffer *res = rz_buf_new_with_pointers((ut8 *)script, slen, true);
+		if (!res) {
+			free(script);
+		}
+		return res;
+	}
 	if (ent->is_uninstaller) {
 		return nsis_build_uninstaller(buf, arch, ent);
 	}
@@ -2090,6 +2102,16 @@ RZ_IPI RZ_OWN NsisArchive *rz_bin_nsis_new_from_buffer(RZ_NONNULL RzBuffer *buf)
 	nsis_detect_dialect(arch);
 	nsis_detect_layout(arch);
 	nsis_collect_entries(buf, arch);
+	if (arch->blocks[NSIS_BLOCK_ENTRIES].num > 0) {
+		NsisEntry *script_ent = RZ_NEW0(NsisEntry);
+		if (script_ent) {
+			script_ent->name = rz_str_dup("[NSIS].nsi");
+			script_ent->is_script = true;
+			if (!script_ent->name || !rz_pvector_push(arch->entries, script_ent)) {
+				nsis_entry_free(script_ent);
+			}
+		}
+	}
 	nsis_populate_entries(buf, arch);
 	RZ_FREE(arch->solid_data);
 	arch->solid_len = 0;

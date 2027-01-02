@@ -275,6 +275,7 @@ rz_bin_sources = [
   'format/ne/ne.c',
   'format/mz/mz.c',
   'format/nsis/nsis.c',
+  'format/nsis/nsis_script.c',
   'format/nxo/nxo.c',
   'format/objc/mach064_classes.c',
   'format/objc/mach0_classes.c',
