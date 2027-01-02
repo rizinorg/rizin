@@ -115,3 +115,33 @@ bool winkd_download_module_and_pdb(WindModule *module, const char *symserver, co
 	free(res);
 	return true;
 }
+
+RzDebugThreadState winkd_thread_state(char status) {
+	switch (status) {
+	case 'r':
+		return RZ_DBG_THREAD_RUN;
+	case 's':
+		return RZ_DBG_THREAD_STOP;
+	default:
+		return RZ_DBG_THREAD_UNKNOWN;
+	}
+}
+
+void winkd_register_target(RzDebug *dbg, WindCtx *wctx) {
+	int pid = wctx->target.uniqueid;
+	if (rz_debug_process_find(dbg, pid)) {
+		return;
+	}
+	RzDebugProcess *proc = rz_debug_process_new(wctx->target.name, pid, -1, RZ_DBG_PROC_STOP);
+	if (!proc) {
+		return;
+	}
+	if (!rz_list_append(dbg->processes, proc)) {
+		rz_debug_process_free(proc);
+		return;
+	}
+	RzDebugThread *th = rz_debug_thread_new(wctx->target_thread.uniqueid, pid, RZ_DBG_THREAD_STOP, 0);
+	if (th && !rz_debug_thread_add(dbg, proc, th)) {
+		rz_debug_thread_free(th);
+	}
+}
