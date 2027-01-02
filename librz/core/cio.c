@@ -103,15 +103,20 @@ RZ_API bool rz_core_dump(RzCore *core, const char *file, ut64 addr, ut64 size, i
 // Get address-specific bits and arch at a certain address.
 // If there are no specific infos (i.e. asm.bits and asm.arch should apply), the bits and arch will be 0 or NULL respectively!
 RZ_API void rz_core_arch_bits_at(RzCore *core, ut64 addr, RZ_OUT RZ_NULLABLE int *bits, RZ_OUT RZ_BORROW RZ_NULLABLE const char **arch) {
+	bool need_bits = bits && !core->fixedbits;
+	bool need_arch = arch && !core->fixedarch;
+	if (!need_bits && !need_arch) {
+		return;
+	}
 	int bitsval = 0;
 	const char *archval = NULL;
 	RzBinObject *o = rz_bin_cur_object(core->bin);
 	RzBinSection *s = o ? rz_bin_get_section_at(o, addr, core->io->va) : NULL;
 	if (s) {
-		if (!core->fixedarch) {
+		if (need_arch) {
 			archval = s->arch;
 		}
-		if (!core->fixedbits && s->bits) {
+		if (need_bits && s->bits) {
 			// only enforce if there's one bits set
 			switch (s->bits) {
 			case RZ_SYS_BITS_16:
@@ -123,10 +128,10 @@ RZ_API void rz_core_arch_bits_at(RzCore *core, ut64 addr, RZ_OUT RZ_NULLABLE int
 		}
 	}
 	// if we found bits related with analysis hints pick it up
-	if (bits && !bitsval && !core->fixedbits) {
+	if (need_bits && !bitsval) {
 		bitsval = rz_analysis_hint_bits_at(core->analysis, addr, NULL);
 	}
-	if (arch && !archval && !core->fixedarch) {
+	if (need_arch && !archval) {
 		archval = rz_analysis_hint_arch_at(core->analysis, addr, NULL);
 	}
 	if (bits && bitsval) {
@@ -141,10 +146,10 @@ RZ_API void rz_core_seek_arch_bits(RzCore *core, ut64 addr) {
 	int bits = 0;
 	const char *arch = NULL;
 	rz_core_arch_bits_at(core, addr, &bits, &arch);
-	if (bits) {
+	if (bits && (bits != rz_asm_get_bits(core->rasm) || bits != rz_analysis_get_bits(core->analysis))) {
 		rz_config_set_i(core->config, "asm.bits", bits);
 	}
-	if (arch) {
+	if (arch && RZ_STR_NE(arch, rz_asm_get_arch(core->rasm))) {
 		rz_config_set(core->config, "asm.arch", arch);
 	}
 }

@@ -296,6 +296,88 @@ bool test_core_seek_marksave(void) {
 	mu_end;
 }
 
+static size_t g_bits_setter_calls;
+static size_t g_arch_setter_calls;
+static RzConfigCallback g_orig_bits_setter;
+static RzConfigCallback g_orig_arch_setter;
+
+static bool counting_bits_setter(void *user, void *data) {
+	g_bits_setter_calls++;
+	return g_orig_bits_setter(user, data);
+}
+
+static bool counting_arch_setter(void *user, void *data) {
+	g_arch_setter_calls++;
+	return g_orig_arch_setter(user, data);
+}
+
+bool test_core_seek_arch_bits_noop(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "core created");
+
+	rz_config_set(core->config, "asm.arch", "arm");
+	rz_config_set_i(core->config, "asm.bits", 32);
+
+	RzConfigNode *bits_node = rz_config_node_get(core->config, "asm.bits");
+	RzConfigNode *arch_node = rz_config_node_get(core->config, "asm.arch");
+	mu_assert_notnull(bits_node, "asm.bits node");
+	mu_assert_notnull(arch_node, "asm.arch node");
+
+	g_bits_setter_calls = 0;
+	g_arch_setter_calls = 0;
+	g_orig_bits_setter = bits_node->setter;
+	g_orig_arch_setter = arch_node->setter;
+	bits_node->setter = counting_bits_setter;
+	arch_node->setter = counting_arch_setter;
+
+	rz_analysis_hint_set_bits(core->analysis, 0x1000, 32);
+	rz_analysis_hint_set_bits(core->analysis, 0x2000, 16);
+	rz_analysis_hint_set_arch(core->analysis, 0x3000, "x86");
+	rz_analysis_hint_set_bits(core->analysis, 0x3000, 64);
+
+	// Same bits as active state: must not trigger asm.bits reconfiguration.
+	rz_core_seek_arch_bits(core, 0x1000);
+	mu_assert_eq(rz_asm_get_bits(core->rasm), 32, "stays 32-bit");
+	mu_assert_eq(g_bits_setter_calls, 0, "no redundant asm.bits setter call");
+
+	// Switch 32 -> 16 (Thumb) once, then repeat inside same 16-bit region.
+	rz_core_seek_arch_bits(core, 0x2000);
+	mu_assert_eq(rz_asm_get_bits(core->rasm), 16, "switched to 16-bit");
+	mu_assert_eq(rz_analysis_get_bits(core->analysis), 16, "analysis switched to 16-bit");
+	mu_assert_eq(g_bits_setter_calls, 1, "setter called once for 32->16");
+
+	rz_core_seek_arch_bits(core, 0x2004);
+	mu_assert_eq(rz_asm_get_bits(core->rasm), 16, "stays 16-bit");
+	mu_assert_eq(g_bits_setter_calls, 1, "no redundant setter call in 16-bit region");
+
+	// Switch back 16 -> 32.
+	rz_core_seek_arch_bits(core, 0x1004);
+	mu_assert_eq(rz_asm_get_bits(core->rasm), 32, "switched back to 32-bit");
+	mu_assert_eq(g_bits_setter_calls, 2, "setter called once for 16->32");
+
+	// Switch arch arm -> x86, then repeat inside same arch region.
+	rz_core_seek_arch_bits(core, 0x3000);
+	mu_assert_streq(rz_asm_get_arch(core->rasm), "x86", "switched to x86");
+	mu_assert_eq(g_arch_setter_calls, 1, "arch setter called once");
+
+	rz_core_seek_arch_bits(core, 0x3004);
+	mu_assert_eq(g_arch_setter_calls, 1, "no redundant arch setter call");
+
+	// fixedbits / fixedarch early-out.
+	core->fixedbits = true;
+	core->fixedarch = true;
+	int out_bits = 0;
+	const char *out_arch = NULL;
+	rz_core_arch_bits_at(core, 0x2000, &out_bits, &out_arch);
+	mu_assert_eq(out_bits, 0, "fixedbits suppresses bits hint");
+	mu_assert_null(out_arch, "fixedarch suppresses arch hint");
+
+	bits_node->setter = g_orig_bits_setter;
+	arch_node->setter = g_orig_arch_setter;
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_core_seek);
 	mu_run_test(test_core_seek_prev_next);
@@ -304,6 +386,7 @@ int all_tests() {
 	mu_run_test(test_core_seek_undo_redo);
 	mu_run_test(test_core_seek_dupped);
 	mu_run_test(test_core_seek_marksave);
+	mu_run_test(test_core_seek_arch_bits_noop);
 	return tests_passed != tests_run;
 }
 
