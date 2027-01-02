@@ -32,7 +32,16 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     outputs:
       edited: ${{ steps.filter.outputs.edited }}
+      concurrency_ref: ${{ steps.concurrency.outputs.ref }}
     steps:
+      - name: Compute concurrency ref
+        id: concurrency
+        run: |
+          ref="$GITHUB_REF"
+          if [[ "$GITHUB_EVENT_NAME" == "merge_group" && "$ref" == refs/heads/gh-readonly-queue/*/pr-*-* ]]; then
+            ref="${ref%-*}"
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v4
         id: filter
@@ -46,7 +55,9 @@ jobs:
               - '**.in'
               - '**.inc'
               - '**/meson.build'
+              - '**/meson_options.txt'
               - 'subprojects/**'
+              - '.github/subproject_test/**'
               - '.github/workflows/ci.yml'
               - 'test/**'
 
@@ -54,6 +65,9 @@ jobs:
     needs: changes
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.job }}-${{ matrix.name }}-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      cancel-in-progress: true
     continue-on-error: ${{ matrix.allow_failure }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
@@ -1102,8 +1116,12 @@ jobs:
           labels: ${{ steps.docker_meta.outputs.labels }}
   meson-subproject:
     name: Test use as meson subproject
-    needs: [ build-and-test ]
+    needs: [ changes ]
+    if: ${{ needs.changes.outputs.edited == 'true' }}
     runs-on: ubuntu-24.04
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.job }}-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      cancel-in-progress: true
     steps:
     - uses: actions/checkout@v7
     - name: Install dependencies
