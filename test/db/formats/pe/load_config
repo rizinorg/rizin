@@ -1,0 +1,37 @@
+NAME=PE32 SafeSEH LoadConfig table filters invalid handlers (safeseh.exe)
+FILE=bins/pe/safeseh.exe
+CMDS=<<EOF
+iH~  LOAD_CONFIG:,SEHandlers,0x401000
+is~seh.
+EOF
+EXPECT=<<EOF
+  LOAD_CONFIG:
+    SEHandlers:
+      - 0x401000
+  0 0x00000200 0x00401000 LOCAL FUNC    0              seh.0x401000
+EOF
+RUN
+
+NAME=PE32 GuardCF LoadConfig deduplicates targets (dllcfgdup.dll)
+FILE=bins/pe/dllcfgdup.dll
+CMDS=<<EOF
+is~guardcf.
+EOF
+EXPECT=<<EOF
+  0 0x00000200 0x10001000 LOCAL  FUNC    0              guardcf.0x10001000
+EOF
+RUN
+
+NAME=PE64 GuardCF 5-byte stride LoadConfig table (kernel32.dll)
+FILE=bins/pe/kernel32.dll
+CMDS=<<EOF
+iH~  LOAD_CONFIG:,GuardFlags,GuardCFFunctions
+is~?guardcf.
+EOF
+EXPECT=<<EOF
+  LOAD_CONFIG:
+    GuardFlags: 0x10013500
+    GuardCFFunctions:
+86
+EOF
+RUN

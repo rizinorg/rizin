@@ -1325,7 +1325,7 @@ aaa
 afi @@F~?pascal
 EOF
 EXPECT=<<EOF
-65
+66
 EOF
 RUN
 

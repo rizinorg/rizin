@@ -365,10 +365,38 @@ bool test_rz_flag_realname_collision_unset(void) {
 	mu_end;
 }
 
+bool test_rz_flag_get_at_by_spaces_closest_preference(void) {
+	RzFlag *flags = rz_flag_new();
+	mu_assert_notnull(flags, "rz_flag_new() failed");
+
+	rz_flag_space_set(flags, "symbols");
+	RzFlagItem *sym_first = rz_flag_set(flags, "sym.guardcf.0x1000", 0x1000, 1);
+	RzFlagItem *pdb_second = rz_flag_set(flags, "pdb.mod.Target", 0x1000, 1);
+	mu_assert_notnull(sym_first, "set sym_first");
+	mu_assert_notnull(pdb_second, "set pdb_second");
+
+	RzFlagItem *exact = rz_flag_get_at_by_spaces(flags, true, 0x1000, "symbols", NULL);
+	RzFlagItem *closest = rz_flag_get_at_by_spaces(flags, true, 0x1040, "symbols", NULL);
+	mu_assert_ptreq(exact, pdb_second, "exact lookup prefers non-function-prefix flag");
+	mu_assert_ptreq(closest, pdb_second, "closest lookup prefers non-function-prefix flag over sym.*");
+
+	RzFlagItem *pdb_first = rz_flag_set(flags, "pdb.mod.First", 0x2000, 1);
+	RzFlagItem *sym_second = rz_flag_set(flags, "sym.guardcf.0x2000", 0x2000, 1);
+	mu_assert_notnull(pdb_first, "set pdb_first");
+	mu_assert_notnull(sym_second, "set sym_second");
+
+	RzFlagItem *closest2 = rz_flag_get_at_by_spaces(flags, true, 0x2020, "symbols", NULL);
+	mu_assert_ptreq(closest2, pdb_first, "closest lookup keeps earlier non-function-prefix flag");
+
+	rz_flag_free(flags);
+	mu_end;
+}
+
 int all_tests(void) {
 	mu_run_test(test_rz_flag_get_set);
 	mu_run_test(test_rz_flag_by_spaces);
 	mu_run_test(test_rz_flag_get_at);
+	mu_run_test(test_rz_flag_get_at_by_spaces_closest_preference);
 	mu_run_test(test_rz_flag_set_next);
 	mu_run_test(test_rz_flag_set_next_unfiltered);
 	mu_run_test(test_rz_flag_get_preferred_item);

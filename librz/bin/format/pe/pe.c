@@ -71,12 +71,12 @@ static bool bin_pe_init(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *bu
 	// what is read with the sections as they are in the file
 	PE_(bin_pe_init_entrypoint)(bin, buf);
 	PE_(bin_pe_init_libs)(bin, buf);
-	PE_(bin_pe_init_canary)(bin, buf);
 	PE_(bin_pe_init_actual_checksum)(bin, buf);
 	PE_(bin_pe_init_debug_data)(bin, buf);
 
 	// what is read with the sections that map the entry point
 	PE_(bin_pe_check_sections)(bin);
+	PE_(bin_pe_init_load_config)(bin, buf);
 	PE_(bin_pe_parse_imports)(bin, buf);
 	PE_(bin_pe_parse_exports)(bin, buf);
 	PE_(bin_pe_init_clr_data)(bin, buf);
@@ -122,6 +122,7 @@ void PE_(bin_pe_free)(RZ_NULLABLE RZ_OWN PeObj *bin) {
 	rz_vector_free(bin->clr_exceptions);
 	free(bin->clr_entrypoint);
 	rz_vector_free(bin->exceptions);
+	PE_(bin_pe_free_load_config)(bin->load_config);
 	sdb_free(bin->kv);
 	free(bin);
 }
