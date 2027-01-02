@@ -2131,11 +2131,17 @@ RZ_API bool rz_str_is_utf8(RZ_NONNULL const char *str) {
 }
 
 RZ_API bool rz_str_is_printable(const char *str) {
+	if (!str) {
+		return false;
+	}
 	while (*str) {
-		int ulen = rz_utf8_decode((const ut8 *)str, strlen(str), NULL, true);
-		if (ulen > 1) {
-			str += ulen;
-			continue;
+		if ((ut8)*str >= 0x80) {
+			size_t ulen = rz_utf8_decode((const ut8 *)str, rz_str_nlen(str, 4), NULL, true);
+			if (ulen > 1) {
+				str += ulen;
+				continue;
+			}
+			return false;
 		}
 		if (!IS_PRINTABLE(*str)) {
 			return false;
@@ -2149,10 +2155,14 @@ RZ_API bool rz_str_is_printable_limited(RZ_NONNULL const char *str, size_t size)
 	rz_return_val_if_fail(str, false);
 
 	while (size > 0 && *str) {
-		int ulen = rz_utf8_decode((const ut8 *)str, size, NULL, true);
-		if (ulen > 1) {
-			str += ulen;
-			continue;
+		if ((ut8)*str >= 0x80) {
+			size_t ulen = rz_utf8_decode((const ut8 *)str, size, NULL, true);
+			if (ulen > 1) {
+				str += ulen;
+				size -= ulen;
+				continue;
+			}
+			return false;
 		}
 		if (!IS_PRINTABLE(*str)) {
 			return false;
@@ -2164,11 +2174,17 @@ RZ_API bool rz_str_is_printable_limited(RZ_NONNULL const char *str, size_t size)
 }
 
 RZ_API bool rz_str_is_printable_incl_newlines(const char *str) {
+	if (!str) {
+		return false;
+	}
 	while (*str) {
-		int ulen = rz_utf8_decode((const ut8 *)str, strlen(str), NULL, true);
-		if (ulen > 1) {
-			str += ulen;
-			continue;
+		if ((ut8)*str >= 0x80) {
+			size_t ulen = rz_utf8_decode((const ut8 *)str, rz_str_nlen(str, 4), NULL, true);
+			if (ulen > 1) {
+				str += ulen;
+				continue;
+			}
+			return false;
 		}
 		if (!IS_PRINTABLE(*str)) {
 			if (*str != '\r' && *str != '\n' && *str != '\t') {
