@@ -1162,6 +1162,44 @@ bool test_rz_bin_pe_malformed_exports_relocs(void) {
 	mu_end;
 }
 
+static bool test_rz_bin_pe_delphi_without_packageinfo(void) {
+	RzBin *bin = rz_bin_new();
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+	mu_assert_notnull(io, "rz_io_new");
+	rz_io_bind(io, &bin->iob);
+
+	size_t sz = 0;
+	ut8 *raw = (ut8 *)rz_file_slurp("bins/pe/bdc1.ex", &sz);
+	mu_assert_notnull(raw, "slurp bins/pe/bdc1.ex");
+	mu_assert("pe header size", sz > 0x200);
+	// Clear PE32 Resource DataDirectory[2] so PACKAGEINFO is absent and the TObject VMT fallback is exercised.
+	ut32 pe_off = rz_read_le32(raw + 0x3c);
+	mu_assert("pe_off in bounds", (size_t)pe_off + 0x88 + 8 <= sz);
+	memset(raw + pe_off + 0x88, 0, 8);
+
+	RzBuffer *buf = rz_buf_new_with_bytes(raw, sz);
+	free(raw);
+	mu_assert_notnull(buf, "rz_buf_new_with_bytes");
+
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	opt.filename = "bins/pe/bdc1.ex";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open stripped-resource Delphi PE");
+	mu_assert_notnull(bf->o, "bin object");
+	mu_assert_notnull(bf->o->info, "bin info");
+	mu_assert_eq(bf->o->lang, RZ_BIN_LANGUAGE_PASCAL, "detect pascal via TObject VMT without PACKAGEINFO");
+	mu_assert_streq(bf->o->info->lang, "pascal", "info->lang == pascal");
+	mu_assert_streq(bf->o->info->default_cc, "borland", "info->default_cc == borland");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(buf);
+
+	rz_bin_free(bin);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -1179,6 +1217,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_golang_buildinfo_truncated);
 	mu_run_test(test_rz_bin_pe_security_guards);
 	mu_run_test(test_rz_bin_pe_malformed_exports_relocs);
+	mu_run_test(test_rz_bin_pe_delphi_without_packageinfo);
 	return tests_passed != tests_run;
 }
 
