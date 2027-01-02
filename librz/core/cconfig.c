@@ -2698,6 +2698,37 @@ static bool cb_analysis_pushret(void *user, void *data) {
 	return true;
 }
 
+static bool cb_analysis_deobf_cfg(void *user, void *data) {
+	RzCore *core = (RzCore *)user;
+	RzConfigNode *node = (RzConfigNode *)data;
+	RzAnalysisOptions *opt = rz_analysis_get_options(core->analysis);
+	opt->deobf_cfg = node->i_value != 0;
+	return true;
+}
+
+static bool cb_analysis_deobf_max_window(void *user, void *data) {
+	RzCore *core = (RzCore *)user;
+	RzConfigNode *node = (RzConfigNode *)data;
+	RzAnalysisOptions *opt = rz_analysis_get_options(core->analysis);
+	ut64 val = node->i_value;
+	if (val < 1) {
+		val = 1;
+	} else if (val > 256) {
+		val = 256;
+	}
+	node->i_value = val;
+	opt->deobf_max_window = (ut32)val;
+	return true;
+}
+
+static bool cb_analysis_deobf_ro_mem(void *user, void *data) {
+	RzCore *core = (RzCore *)user;
+	RzConfigNode *node = (RzConfigNode *)data;
+	RzAnalysisOptions *opt = rz_analysis_get_options(core->analysis);
+	opt->deobf_ro_mem = node->i_value != 0;
+	return true;
+}
+
 static bool cb_analysis_brokenrefs(void *user, void *data) {
 	RzCore *core = (RzCore *)user;
 	RzConfigNode *node = (RzConfigNode *)data;
@@ -2975,6 +3006,9 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETCB("analysis.bb.maxsize", "63K", &cb_analysis_bb_max_size, "Maximum basic block size");
 	SETCB("analysis.fcn_max_size", "256K", &cb_analysis_fcn_max_size, "Maximum function size (unspecified units)");
 	SETCB("analysis.pushret", "false", &cb_analysis_pushret, "Analyze push+ret as jmp");
+	SETCB("analysis.deobf.cfg", "false", &cb_analysis_deobf_cfg, "Repair obfuscated CFG edges using bounded IL abstract evaluation");
+	SETICB("analysis.deobf.max_window", 32, &cb_analysis_deobf_max_window, "Maximum backward instruction window for single-block CFG repair (1-256)");
+	SETCB("analysis.deobf.ro_mem", "true", &cb_analysis_deobf_ro_mem, "Allow read-only memory loads during CFG repair");
 
 	n = NODECB("analysis.cpp.abi", "itanium", &cb_analysis_cpp_abi);
 	SETDESC(n, "Select C++ ABI (Compiler)");

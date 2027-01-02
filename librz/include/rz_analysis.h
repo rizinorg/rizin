@@ -462,6 +462,9 @@ typedef struct rz_analysis_options_t {
 	ut32 jmptbl_maxoffset; // maximum offset from the jump table jump instruction to consider it valid
 	int nonull;
 	bool pushret; // analyze push+ret as jmp
+	bool deobf_cfg; // repair obfuscated control flow via bounded RzIL abstract evaluation
+	ut32 deobf_max_window; // max instructions in backward basic-block window for CFG repair
+	bool deobf_ro_mem; // allow read-only memory loads during CFG repair
 	bool armthumb; //
 	bool delay;
 	bool retpoline;
@@ -1877,6 +1880,11 @@ RZ_API void rz_analysis_cond_free(RzAnalysisCond *c);
 RZ_API char *rz_analysis_cond_to_string(RzAnalysisCond *cond);
 RZ_API int rz_analysis_cond_eval(RzAnalysis *analysis, RzAnalysisCond *cond);
 RZ_API RzAnalysisCond *rz_analysis_cond_new_from_string(const char *str);
+
+/* cfg_repair.c */
+RZ_API bool rz_analysis_cfg_repair_is_valid_target(RZ_NONNULL RzAnalysis *analysis, ut64 target);
+RZ_API bool rz_analysis_cfg_repair_is_getpc_call(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzAnalysisOp *call_op);
+RZ_API bool rz_analysis_cfg_repair_eval_bb(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzAnalysisBlock *bb, RZ_NONNULL const RzAnalysisOp *term_op, RZ_OUT RZ_NONNULL RzILAbsStepResult *res_out);
 
 /* jmptbl */
 RZ_API bool rz_analysis_jmptbl(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzAnalysisBlock *block, ut64 jmpaddr, ut64 table, ut64 tablesize, ut64 default_addr, RzStackAddr sp);
