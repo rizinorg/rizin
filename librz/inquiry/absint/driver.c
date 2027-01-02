@@ -102,7 +102,14 @@ struct interp_thread {
 	 * Main delivers responses to requests on InterpDriver.main_ch to this in the exact order they were requested.
 	 */
 	RzThreadRingBuf /*<InterpDriverAnswer>*/ *ch;
+	/**
+	 * \brief Worker-local cache of lifted IL blocks borrowed from the driver's RzILCache.
+	 * Avoids repeated channel round-trips when multiple functions visit the same block.
+	 */
+	HtUP /*<ut64, const RzILCacheBlock *>*/ *il_block_cache;
 } /* InterpThread */;
+
+static const RzILCacheBlock il_lift_failed_sentinel;
 
 static void *interp_th(void *user) {
 	InterpThread *ctx = user;
@@ -116,7 +123,7 @@ static void *interp_th(void *user) {
 		ut64 entry_point_val = *entry_point;
 		free(entry_point);
 		RzAbsIntResult *res = NULL;
-		RzAbsIntResultCode code = rz_absint_run(inst, entry_point_val, ctx->driver->dimens, &res);
+		RzAbsIntResultCode code = rz_absint_run(inst, entry_point_val, ctx->driver->dimens | RZ_ABSINT_RESULT_DIMEN_NO_ENTRY_STATES, &res);
 		if (code == RZ_ABSINT_RESULT_BREAK) {
 			break;
 		}
@@ -155,6 +162,15 @@ static RzAbsIntIOReadResult send_io_read(RZ_NONNULL RzAbsIntIOReadRequest *req, 
 
 static RzAbsIntLiftBlockResult send_lift_il_block(ut64 addr, const RzILCacheBlock **block_out, void *user) {
 	InterpThread *th = user;
+	bool found = false;
+	const RzILCacheBlock *cached = ht_up_find(th->il_block_cache, addr, &found);
+	if (found) {
+		if (cached == &il_lift_failed_sentinel) {
+			return RZ_ABSINT_LIFT_BLOCK_RESULT_FAILED;
+		}
+		*block_out = cached;
+		return RZ_ABSINT_LIFT_BLOCK_RESULT_OK;
+	}
 	InterpDriverMessage msg = {
 		.type = DRIVER_MESSAGE_LIFT_BLOCK,
 		.sender = th,
@@ -171,21 +187,27 @@ static RzAbsIntLiftBlockResult send_lift_il_block(ut64 addr, const RzILCacheBloc
 	}
 	rz_return_val_if_fail(ret.type == INTERP_ANSWER_LIFT_BLOCK, RZ_ABSINT_LIFT_BLOCK_RESULT_BREAK);
 	if (ret.payload.lift_block_result) {
+		ht_up_insert(th->il_block_cache, addr, (void *)ret.payload.lift_block_result);
 		*block_out = ret.payload.lift_block_result;
 		return RZ_ABSINT_LIFT_BLOCK_RESULT_OK;
 	}
+	ht_up_insert(th->il_block_cache, addr, (void *)&il_lift_failed_sentinel);
 	return RZ_ABSINT_LIFT_BLOCK_RESULT_FAILED;
 }
 
 static InterpThread *interp_thread_new(RzAnalysis *analysis, InterpDriver *driver) {
-	InterpThread *ctx = RZ_NEW(InterpThread);
+	InterpThread *ctx = RZ_NEW0(InterpThread);
 	if (!ctx) {
 		return NULL;
 	}
 	ctx->driver = driver;
+	ctx->il_block_cache = ht_up_new(NULL, NULL);
+	if (!ctx->il_block_cache) {
+		goto err_ctx;
+	}
 	ctx->ch = rz_th_ring_buf_new(1, sizeof(InterpDriverAnswer)); // At the moment, threads directly wait after a single request, so size 1 is enough
 	if (!ctx->ch) {
-		goto err_ctx;
+		goto err_cache;
 	}
 	RzAbsIntConfig interp_config = {
 		.val_domain = rz_absint_builtin_value_domain(RZ_ABSINT_VALUE_DOMAIN_CONST),
@@ -207,6 +229,8 @@ err_inst:
 	rz_absint_instance_free(ctx->inst);
 err_ch:
 	rz_th_ring_buf_free(ctx->ch);
+err_cache:
+	ht_up_free(ctx->il_block_cache);
 err_ctx:
 	free(ctx);
 	return NULL;
@@ -221,6 +245,7 @@ static void interp_thread_free(InterpThread *th) {
 	rz_th_free(th->th);
 	rz_th_ring_buf_free(th->ch);
 	rz_absint_instance_free(th->inst);
+	ht_up_free(th->il_block_cache);
 	free(th);
 }
 
@@ -251,6 +276,96 @@ static RzAbsIntIOReadResult handle_io_request(const RzAnalysisILContext *il_ctx,
 	return ok ? RZ_ABSINT_IO_READ_RESULT_OK : RZ_ABSINT_IO_READ_RESULT_TOP;
 }
 
+static void apply_driver_result(RZ_NONNULL RzAbsIntDriverConfig *config, RZ_NONNULL RzAbsIntInstance *inst, ut64 entry, RZ_OWN RZ_NULLABLE RzAbsIntResult *res) {
+	if (res) {
+		char *name = config->choose_fcn_name ? config->choose_fcn_name(res->entry, config->choose_fcn_name_priv_data) : NULL;
+		if (!rz_absint_result_apply_to_analysis(res, config->analysis, name)) {
+			RZ_LOG_WARN("Failed to apply to analysis\n");
+		}
+		free(name);
+		rz_absint_result_free(inst, res);
+	} else {
+		RZ_LOG_WARN("Failed to analyze entry point 0x%" PFMT64x "\n", entry);
+	}
+}
+
+typedef struct {
+	RzILCache *il_cache;
+	RzInterrupt *intr;
+	RzAbsIntInstance *inst;
+} DirectDriverCtx;
+
+static RzAbsIntIOReadResult direct_io_read(RZ_NONNULL RzAbsIntIOReadRequest *req, void *user) {
+	DirectDriverCtx *ctx = user;
+	if (rz_interrupt_is_breaked(ctx->intr)) {
+		return RZ_ABSINT_IO_READ_RESULT_BREAK;
+	}
+	return handle_io_request(ctx->inst->il_ctx, req);
+}
+
+static RzAbsIntLiftBlockResult direct_lift_il_block(ut64 addr, const RzILCacheBlock **block_out, void *user) {
+	DirectDriverCtx *ctx = user;
+	if (rz_interrupt_is_breaked(ctx->intr)) {
+		return RZ_ABSINT_LIFT_BLOCK_RESULT_BREAK;
+	}
+	const RzILCacheBlock *block = rz_il_cache_lift_il_block(ctx->il_cache, addr);
+	if (block) {
+		*block_out = block;
+		return RZ_ABSINT_LIFT_BLOCK_RESULT_OK;
+	}
+	return RZ_ABSINT_LIFT_BLOCK_RESULT_FAILED;
+}
+
+static bool driver_run_single_threaded(RZ_NONNULL RzAbsIntDriverConfig *config, RZ_NONNULL RzILCache *il_cache) {
+	DirectDriverCtx dctx = {
+		.il_cache = il_cache,
+		.intr = config->intr,
+		.inst = NULL
+	};
+	RzAbsIntConfig interp_config = {
+		.val_domain = rz_absint_builtin_value_domain(RZ_ABSINT_VALUE_DOMAIN_CONST),
+		.trace_opts = config->trace_opts,
+		.cb_user = &dctx,
+		.io_read = direct_io_read,
+		.lift_block = direct_lift_il_block
+	};
+	dctx.inst = rz_absint_instance_new(config->analysis, &interp_config);
+	if (!dctx.inst) {
+		return false;
+	}
+
+	RzIterator it = (RzIterator){ 0 };
+	if (!rz_set_u_as_iter(config->fcn_entry_points, &it)) {
+		rz_absint_instance_free(dctx.inst);
+		return false;
+	}
+
+	bool breaked = false;
+	RzAbsIntResultDimen run_dimens = config->dimens | RZ_ABSINT_RESULT_DIMEN_NO_ENTRY_STATES;
+	rz_interrupt_break_push(config->intr, NULL, NULL);
+
+	ut64 *entry;
+	rz_iterator_foreach(&it, entry) {
+		if (rz_interrupt_is_breaked(config->intr)) {
+			breaked = true;
+			break;
+		}
+		RzAbsIntResult *res = NULL;
+		RzAbsIntResultCode code = rz_absint_run(dctx.inst, *entry, run_dimens, &res);
+		if (code == RZ_ABSINT_RESULT_BREAK) {
+			rz_absint_result_free(dctx.inst, res);
+			breaked = true;
+			break;
+		}
+		apply_driver_result(config, dctx.inst, *entry, res);
+	}
+
+	rz_interrupt_break_pop(config->intr);
+	rz_iterator_fini(&it);
+	rz_absint_instance_free(dctx.inst);
+	return !breaked;
+}
+
 /**
  * \brief The main loop of multi-threaded abstract interpretation.
  * It initialises: The IL cache, communication channels with the interpreter threads and collects the entry points to analyze.
@@ -268,6 +383,12 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 	RzILCache *il_cache = rz_il_cache_new(config->analysis, config->io, il_cache_config);
 	if (!il_cache) {
 		goto err_none;
+	}
+
+	if (config->n_threads == 1) {
+		return_code = driver_run_single_threaded(config, il_cache);
+		rz_il_cache_free(il_cache);
+		return return_code;
 	}
 
 	InterpDriver driver = {
@@ -364,17 +485,7 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 			break;
 		}
 		case DRIVER_MESSAGE_INTERP_RESULT: {
-			RzAbsIntResult *res = msg.payload.interp_result.res;
-			if (res) {
-				char *name = config->choose_fcn_name ? config->choose_fcn_name(res->entry, config->choose_fcn_name_priv_data) : NULL;
-				if (!rz_absint_result_apply_to_analysis(res, config->analysis, name)) {
-					RZ_LOG_WARN("Failed to apply to analysis\n");
-				}
-				free(name);
-				rz_absint_result_free(msg.sender->inst, res);
-			} else {
-				RZ_LOG_WARN("Failed to analyze entry point 0x%" PFMT64x "\n", msg.payload.interp_result.entry);
-			}
+			apply_driver_result(config, msg.sender->inst, msg.payload.interp_result.entry, msg.payload.interp_result.res);
 			entries_finished++;
 			break;
 		}

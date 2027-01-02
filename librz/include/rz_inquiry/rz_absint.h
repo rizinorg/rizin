@@ -80,6 +80,8 @@ typedef struct rz_absint_block_t {
 	 * pc_state of this state must be RZ_ABSINT_PC_CONST and pc points to the first instruction of the block.
 	 */
 	RzAbsIntState *entry_state; // TODO: flatten to remove indirection
+	const RzILCacheBlock *il_block; ///< Cached lifted IL block for this block's start address (borrowed from lift_block cache).
+	bool il_lift_failed; ///< True if lifting this block's start address failed during this run.
 	/**
 	 * \brief The offsets of the instructions (packets), from the block start address.
 	 */
@@ -211,7 +213,8 @@ typedef enum rz_absint_result_dimen_t {
 	 */
 	RZ_ABSINT_RESULT_DIMEN_BASE = 0,
 	RZ_ABSINT_RESULT_DIMEN_XREFS = 1 << 0, ///< fills RzAbsIntResult.xrefs
-	RZ_ABSINT_RESULT_DIMEN_COMMENTS = 1 << 1 ///< per-address textual state description for debugging, fills RzAbsIntResult.comments
+	RZ_ABSINT_RESULT_DIMEN_COMMENTS = 1 << 1, ///< per-address textual state description for debugging, fills RzAbsIntResult.comments
+	RZ_ABSINT_RESULT_DIMEN_NO_ENTRY_STATES = 1 << 2 ///< drop block->entry_state after rz_absint_run() so states can be evaluated in place and recycled
 } RzAbsIntResultDimen;
 
 /**
