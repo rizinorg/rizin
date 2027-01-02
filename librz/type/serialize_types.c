@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2021 Anton Kochkov <anton.kochkov@gmail.com>
 // SPDX-License-Identifier: LGPL-3.0-only
 
+#include <ctype.h>
+#include <limits.h>
 #include <rz_util/rz_serialize.h>
 #include <rz_list.h>
 #include <rz_vector.h>
@@ -31,6 +33,215 @@ static char *get_type_data(Sdb *sdb, const char *type, const char *sname) {
 	char *members = sdb_get(sdb, key);
 	free(key);
 	return members;
+}
+
+static bool is_qualified_ident_char(unsigned char c) {
+	return isalnum(c) || c == '_' || c == '.' || c == '/' || c == '-';
+}
+
+static bool is_generic_arg_char(unsigned char c) {
+	return is_qualified_ident_char(c) || c == '*' || c == '[' || c == ']';
+}
+
+static bool is_array_dim_bracket(const char *p) {
+	if (*p != '[') {
+		return false;
+	}
+	const char *q = rz_str_trim_head_ro(p + 1);
+	if (!isdigit((unsigned char)*q)) {
+		return false;
+	}
+	while (isdigit((unsigned char)*q)) {
+		q++;
+	}
+	q = rz_str_trim_head_ro(q);
+	return *q == ']';
+}
+
+/**
+ * \brief Fallback parser for SDB-serialized non-C qualified type names (e.g. Go `struct pkg.Type *`).
+ *
+ * The C parser rejects dots, slashes, hyphens, and generic `[...]` suffixes inside
+ * identifiers, so structs/unions/typedefs whose members reference qualified Go names
+ * (such as `struct config.Config *`, `struct atomic.Pointer[sync.readOnly] *`,
+ * `struct my-pkg/sub.Type *`, or `struct pkg.Generic[a.B][4]`) fail
+ * `rz_type_parse_string_single()`.
+ */
+static RZ_OWN RzType *parse_qualified_type_fallback(RZ_NONNULL const char *str) {
+	if (!strchr(str, '.')) {
+		return NULL;
+	}
+	const char *p = rz_str_trim_head_ro(str);
+	bool base_const = false;
+	if (!strncmp(p, "const", 5) && isspace((unsigned char)p[5])) {
+		base_const = true;
+		p = rz_str_trim_head_ro(p + 5);
+	}
+	RzTypeIdentifierKind id_kind = RZ_TYPE_IDENTIFIER_KIND_UNSPECIFIED;
+	if (!strncmp(p, "struct", 6) && isspace((unsigned char)p[6])) {
+		id_kind = RZ_TYPE_IDENTIFIER_KIND_STRUCT;
+		p = rz_str_trim_head_ro(p + 6);
+	} else if (!strncmp(p, "union", 5) && isspace((unsigned char)p[5])) {
+		id_kind = RZ_TYPE_IDENTIFIER_KIND_UNION;
+		p = rz_str_trim_head_ro(p + 5);
+	} else if (!strncmp(p, "enum", 4) && isspace((unsigned char)p[4])) {
+		id_kind = RZ_TYPE_IDENTIFIER_KIND_ENUM;
+		p = rz_str_trim_head_ro(p + 4);
+	}
+	const char *id_start = p;
+	bool has_dot = false;
+	bool has_alpha = false;
+	while (*p && is_qualified_ident_char((unsigned char)*p)) {
+		if (*p == '.' || *p == '/') {
+			if (p == id_start || p[-1] == '.' || p[-1] == '/' || p[-1] == '-') {
+				return NULL;
+			}
+			if (*p == '.') {
+				has_dot = true;
+			}
+		} else if (*p == '-') {
+			if (p == id_start || p[-1] == '.' || p[-1] == '/') {
+				return NULL;
+			}
+		} else if (isalpha((unsigned char)*p) || *p == '_') {
+			has_alpha = true;
+		}
+		p++;
+	}
+	size_t base_len = (size_t)(p - id_start);
+	if (!base_len || !has_dot || !has_alpha ||
+		id_start[base_len - 1] == '.' || id_start[base_len - 1] == '/' || id_start[base_len - 1] == '-') {
+		return NULL;
+	}
+
+	// Optional balanced non-numeric generic parameter suffix (e.g. `[sync.readOnly]`).
+	if (*p == '[' && !is_array_dim_bracket(p)) {
+		const char *gstart = p;
+		p++;
+		int depth = 1;
+		bool generic_has_alpha = false;
+		while (*p && depth > 0) {
+			unsigned char c = (unsigned char)*p;
+			if (!is_generic_arg_char(c)) {
+				return NULL;
+			}
+			if (c == '[') {
+				depth++;
+				if (depth > 8) {
+					return NULL;
+				}
+			} else if (c == ']') {
+				depth--;
+			} else if (isalpha(c) || c == '_') {
+				generic_has_alpha = true;
+			}
+			p++;
+		}
+		if (depth != 0 || (size_t)(p - gstart) <= 2 || !generic_has_alpha) {
+			return NULL;
+		}
+	}
+
+	size_t id_len = (size_t)(p - id_start);
+	if (!id_len || id_len > 512) {
+		return NULL;
+	}
+
+	RzType *cur = RZ_NEW0(RzType);
+	if (!cur) {
+		return NULL;
+	}
+	cur->kind = RZ_TYPE_KIND_IDENTIFIER;
+	cur->identifier.kind = id_kind;
+	cur->identifier.is_const = base_const;
+	cur->identifier.name = rz_str_ndup(id_start, id_len);
+	if (!cur->identifier.name) {
+		free(cur);
+		return NULL;
+	}
+
+	p = rz_str_trim_head_ro(p);
+	while (*p == '*') {
+		p = rz_str_trim_head_ro(p + 1);
+		bool ptr_const = false;
+		if (!strncmp(p, "const", 5) && (!p[5] || isspace((unsigned char)p[5]) || p[5] == '*' || p[5] == '[')) {
+			ptr_const = true;
+			p = rz_str_trim_head_ro(p + 5);
+		}
+		RzType *ptr = RZ_NEW0(RzType);
+		if (!ptr) {
+			rz_type_free(cur);
+			return NULL;
+		}
+		ptr->kind = RZ_TYPE_KIND_POINTER;
+		ptr->pointer.type = cur;
+		ptr->pointer.is_const = ptr_const;
+		cur = ptr;
+	}
+
+	ut64 dims[8];
+	size_t ndims = 0;
+	while (*p == '[') {
+		if (ndims >= RZ_ARRAY_SIZE(dims)) {
+			rz_type_free(cur);
+			return NULL;
+		}
+		p = rz_str_trim_head_ro(p + 1);
+		if (!isdigit((unsigned char)*p)) {
+			rz_type_free(cur);
+			return NULL;
+		}
+		char *end = NULL;
+		unsigned long long count = strtoull(p, &end, 10);
+		if (!end || end == p || count == 0 || count == ULLONG_MAX) {
+			rz_type_free(cur);
+			return NULL;
+		}
+		p = rz_str_trim_head_ro(end);
+		if (*p != ']') {
+			rz_type_free(cur);
+			return NULL;
+		}
+		dims[ndims++] = (ut64)count;
+		p = rz_str_trim_head_ro(p + 1);
+	}
+
+	if (*p != '\0') {
+		rz_type_free(cur);
+		return NULL;
+	}
+
+	for (size_t i = ndims; i > 0; i--) {
+		RzType *arr = RZ_NEW0(RzType);
+		if (!arr) {
+			rz_type_free(cur);
+			return NULL;
+		}
+		arr->kind = RZ_TYPE_KIND_ARRAY;
+		arr->array.type = cur;
+		arr->array.count = dims[i - 1];
+		cur = arr;
+	}
+	return cur;
+}
+
+static RZ_OWN RzType *parse_serialized_type_string(RZ_NONNULL RzTypeParser *parser, RZ_NULLABLE const char *str) {
+	if (RZ_STR_ISEMPTY(str)) {
+		return NULL;
+	}
+	// Tree-sitter-c stops early or silently truncates dot-qualified identifiers
+	// (e.g. "struct config.Config *" -> "config."), so parse them before C fallback.
+	if (strchr(str, '.') && !strstr(str, "...")) {
+		return parse_qualified_type_fallback(str);
+	}
+	char *error_msg = NULL;
+	RzType *ttype = rz_type_parse_string_single(parser, str, &error_msg);
+	if (ttype && !error_msg) {
+		return ttype;
+	}
+	free(error_msg);
+	rz_type_free(ttype);
+	return NULL;
 }
 
 static TypeFormatPair *get_enum_type(RzTypeDB *typedb, Sdb *sdb, const char *sname) {
@@ -86,10 +297,8 @@ static TypeFormatPair *get_enum_type(RzTypeDB *typedb, Sdb *sdb, const char *sna
 	char *underlying = sdb_get(sdb, rz_strbuf_initf(&utkey, "enum.%s.@type", sname));
 	rz_strbuf_fini(&utkey);
 	if (underlying) {
-		char *error_msg = NULL;
-		RzType *ut = rz_type_parse_string_single(typedb->parser, underlying, &error_msg);
+		RzType *ut = parse_serialized_type_string(typedb->parser, underlying);
 		free(underlying);
-		free(error_msg);
 		if (ut) {
 			base_type->type = ut;
 		}
@@ -145,11 +354,9 @@ static TypeFormatPair *get_struct_type(RzTypeDB *typedb, Sdb *sdb, const char *s
 				free(values);
 				goto error;
 			}
-			// Parse type as a C string
-			char *error_msg = NULL;
-			RzType *ttype = rz_type_parse_string_single(typedb->parser, type, &error_msg);
-			if (!ttype || error_msg) {
-				free(error_msg);
+			// Parse type as a C string (with dot-qualified identifier fallback)
+			RzType *ttype = parse_serialized_type_string(typedb->parser, type);
+			if (!ttype) {
 				free(values);
 				goto error;
 			}
@@ -225,10 +432,8 @@ static TypeFormatPair *get_union_type(RzTypeDB *typedb, Sdb *sdb, const char *sn
 			}
 			char *member_rest = NULL; // "offset,bitsize" tail after the type
 			char *value = sdb_anext(values, &member_rest);
-			char *error_msg = NULL;
-			RzType *ttype = rz_type_parse_string_single(typedb->parser, value, &error_msg);
-			if (!ttype || error_msg) {
-				RZ_FREE(error_msg);
+			RzType *ttype = parse_serialized_type_string(typedb->parser, value);
+			if (!ttype) {
 				free(values);
 				goto error;
 			}
@@ -283,10 +488,8 @@ static TypeFormatPair *get_typedef_type(RzTypeDB *typedb, Sdb *sdb, const char *
 
 	base_type->name = rz_str_dup(sname);
 	char *type = get_type_data(sdb, "typedef", sname);
-	char *error_msg = NULL;
-	RzType *ttype = rz_type_parse_string_single(typedb->parser, type, &error_msg);
-	if (!ttype || error_msg) {
-		RZ_FREE(error_msg);
+	RzType *ttype = parse_serialized_type_string(typedb->parser, type);
+	if (!ttype) {
 		goto error;
 	}
 	free(type);
