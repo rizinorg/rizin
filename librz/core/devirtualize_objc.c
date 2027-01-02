@@ -251,6 +251,7 @@ static void devirtualize_msg_dispatch(RzCore *core, RzSetU *msg_dispatch_addr) {
 				rz_core_meta_comment_add(core, str_comment, start);
 				RZ_FREE(str_comment);
 				add_virtual_xrefs(core->analysis, vmethod_name, op->addr);
+				free(vmethod_name);
 			}
 		}
 		start += op->size;

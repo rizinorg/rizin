@@ -3417,7 +3417,6 @@ RZ_API bool rz_core_file_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFil
 		} else {
 			pj_kr(state->d.pj, file_tag, (const ut8 *)filename, strlen(filename));
 		}
-		free(escaped);
 		if (desc) {
 			ut64 fsz = rz_io_desc_size(desc);
 			pj_ki(state->d.pj, "fd", desc->fd);
@@ -3451,7 +3450,6 @@ RZ_API bool rz_core_file_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFil
 		}
 
 		rz_table_add_rowf(state->d.t, "ss", "file", escaped);
-		free(escaped);
 		if (desc) {
 			ut64 fsz = rz_io_desc_size(desc);
 			if (fsz != UT64_MAX) {
@@ -3484,6 +3482,7 @@ RZ_API bool rz_core_file_info_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBinFil
 		rz_warn_if_reached();
 		break;
 	}
+	free(escaped);
 	return true;
 }
 

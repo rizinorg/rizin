@@ -416,12 +416,12 @@ static void define_and_mark_variable(RzAnalysis *analysis, RzTaintState *state, 
 			continue;
 		}
 
-		RzTypeUnionMember *new_mem = RZ_NEW0(RzTypeUnionMember);
-		new_mem->name = rz_str_dup(var->name);
+		RzTypeUnionMember new_mem = { 0 };
+		new_mem.name = rz_str_dup(var->name);
 		RzBaseType *base_type = rz_type_db_get_struct(typedb, name);
 		RzType *mem_type = rz_type_pointer_of_base_type(typedb, base_type, false);
-		new_mem->type = mem_type;
-		rz_vector_push(vect, new_mem);
+		new_mem.type = mem_type;
+		rz_vector_push(vect, &new_mem);
 	}
 
 	var_type = rz_type_identifier_of_base_type(typedb, base_type, false);
