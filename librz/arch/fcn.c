@@ -1024,8 +1024,12 @@ static inline bool op_is_reg_mov_imm(const RzAnalysisOp *op) {
 
 #define CFG_REPAIR_MAX_ROUNDS 8
 
-static void cfg_repair_prune_unreachable_bbs(RzAnalysis *analysis, RzAnalysisFunction *fcn) {
-	if (!fcn || !fcn->bbs || rz_pvector_empty(fcn->bbs)) {
+/**
+ * \brief Prune basic blocks unreachable from \p fcn's entry or trycatch handler roots.
+ */
+RZ_API void rz_analysis_cfg_repair_prune_unreachable_bbs(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisFunction *fcn) {
+	rz_return_if_fail(analysis && fcn);
+	if (!fcn->bbs || rz_pvector_empty(fcn->bbs)) {
 		return;
 	}
 	HtUP *fcn_bbs = ht_up_new(NULL, NULL);
@@ -1134,31 +1138,6 @@ static bool cfg_repair_lift_op_at(RzAnalysis *analysis, ut64 addr, RzAnalysisOpM
 		return false;
 	}
 	return true;
-}
-
-static bool cfg_repair_get_bb_term_op(RzAnalysis *analysis, RzAnalysisBlock *bb, RzAnalysisOp *op_out) {
-	if (!bb || !bb->ninstr) {
-		return false;
-	}
-	if (analysis->opt.delay && bb->ninstr >= 2) {
-		ut64 prev_addr = rz_analysis_block_get_op_addr(bb, bb->ninstr - 2);
-		if (prev_addr != UT64_MAX &&
-			cfg_repair_lift_op_at(analysis, prev_addr, RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_IL, op_out)) {
-			ut32 pt = op_out->type & RZ_ANALYSIS_OP_TYPE_MASK;
-			if (op_out->delay > 0 &&
-				(pt == RZ_ANALYSIS_OP_TYPE_CJMP || pt == RZ_ANALYSIS_OP_TYPE_UJMP ||
-					pt == RZ_ANALYSIS_OP_TYPE_JMP || pt == RZ_ANALYSIS_OP_TYPE_RET ||
-					op_out->type == RZ_ANALYSIS_OP_TYPE_MJMP)) {
-				return true;
-			}
-			rz_analysis_op_fini(op_out);
-		}
-	}
-	ut64 last_addr = rz_analysis_block_get_op_addr(bb, bb->ninstr - 1);
-	if (last_addr == UT64_MAX) {
-		return false;
-	}
-	return cfg_repair_lift_op_at(analysis, last_addr, RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_IL, op_out);
 }
 
 static ut64 cfg_repair_resolve_trampoline(HtUP /*<RzAnalysisBlock *>*/ *tramp_bbs, ut64 start) {
@@ -1319,7 +1298,7 @@ static bool cfg_repair_fcn_indirect_pass(RzAnalysis *analysis, RzAnalysisFunctio
 			continue;
 		}
 		RzAnalysisOp op = { 0 };
-		if (!cfg_repair_get_bb_term_op(analysis, bb, &op)) {
+		if (!rz_analysis_cfg_repair_get_bb_term_op(analysis, bb, &op)) {
 			continue;
 		}
 		ut32 op_type = op.type & RZ_ANALYSIS_OP_TYPE_MASK;
@@ -1358,8 +1337,12 @@ static bool cfg_repair_fcn_indirect_pass(RzAnalysis *analysis, RzAnalysisFunctio
 	return added;
 }
 
-static void cfg_repair_fold_cjmp_edge(RzAnalysis *analysis, RzAnalysisBlock *bb, const RzAnalysisOp *op,
-	ut64 live_target, ut64 dead_target) {
+/**
+ * \brief Fold a conditional jump block \p bb to its sole live edge, updating hints and code xrefs.
+ */
+RZ_API void rz_analysis_cfg_repair_fold_cjmp_edge(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisBlock *bb,
+	RZ_NONNULL const RzAnalysisOp *op, ut64 live_target, ut64 dead_target) {
+	rz_return_if_fail(analysis && bb && op);
 	if (dead_target != UT64_MAX && dead_target != live_target) {
 		rz_analysis_xrefs_deln(analysis, op->addr, dead_target, RZ_ANALYSIS_XREF_TYPE_CODE);
 	}
@@ -1410,13 +1393,13 @@ static void cfg_repair_fcn_opaque_pass(RzAnalysis *analysis, RzAnalysisFunction 
 			continue;
 		}
 		RzAnalysisOp op = { 0 };
-		if (!cfg_repair_get_bb_term_op(analysis, bb, &op)) {
+		if (!rz_analysis_cfg_repair_get_bb_term_op(analysis, bb, &op)) {
 			continue;
 		}
 		bool folded = false;
 		if ((op.type & RZ_ANALYSIS_OP_TYPE_MASK) == RZ_ANALYSIS_OP_TYPE_CJMP) {
 			if (bb->jump == bb->fail && rz_analysis_cfg_repair_is_valid_target(analysis, bb->jump)) {
-				cfg_repair_fold_cjmp_edge(analysis, bb, &op, bb->jump, UT64_MAX);
+				rz_analysis_cfg_repair_fold_cjmp_edge(analysis, bb, &op, bb->jump, UT64_MAX);
 				folded = true;
 			}
 			RzILAbsStepResult step = { 0 };
@@ -1434,7 +1417,7 @@ static void cfg_repair_fcn_opaque_pass(RzAnalysis *analysis, RzAnalysisFunction 
 					dead_target = bb->jump;
 				}
 				if (live_target != UT64_MAX && rz_analysis_cfg_repair_is_valid_target(analysis, live_target)) {
-					cfg_repair_fold_cjmp_edge(analysis, bb, &op, live_target, dead_target);
+					rz_analysis_cfg_repair_fold_cjmp_edge(analysis, bb, &op, live_target, dead_target);
 					folded = true;
 					pruned = true;
 				}
@@ -1451,7 +1434,7 @@ static void cfg_repair_fcn_opaque_pass(RzAnalysis *analysis, RzAnalysisFunction 
 							(bb2->fail != UT64_MAX || bb2->jump == op2.jump) &&
 							rz_analysis_cfg_repair_are_complementary_branches(op.il_op, op2.il_op) &&
 							rz_analysis_cfg_repair_is_valid_target(analysis, bb->jump)) {
-							cfg_repair_fold_cjmp_edge(analysis, bb, &op, bb->jump, bb->fail);
+							rz_analysis_cfg_repair_fold_cjmp_edge(analysis, bb, &op, bb->jump, bb->fail);
 							pruned = true;
 						}
 						rz_analysis_op_fini(&op2);
@@ -1463,7 +1446,7 @@ static void cfg_repair_fcn_opaque_pass(RzAnalysis *analysis, RzAnalysisFunction 
 	}
 	ht_up_free(fcn_bbs);
 	if (pruned) {
-		cfg_repair_prune_unreachable_bbs(analysis, fcn);
+		rz_analysis_cfg_repair_prune_unreachable_bbs(analysis, fcn);
 	}
 }
 

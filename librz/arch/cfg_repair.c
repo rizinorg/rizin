@@ -757,9 +757,38 @@ static bool il_pure_is_complement(RZ_NULLABLE const RzILOpPure *a, RZ_NULLABLE c
 }
 
 /**
+ * \brief Decode and lift the terminating control-flow instruction of \p bb (honoring delay slots).
+ */
+RZ_API bool rz_analysis_cfg_repair_get_bb_term_op(RZ_NONNULL RzAnalysis *analysis,
+	RZ_NONNULL const RzAnalysisBlock *bb, RZ_OUT RZ_NONNULL RzAnalysisOp *op_out) {
+	rz_return_val_if_fail(analysis && bb && op_out, false);
+	if (!bb->ninstr || !analysis->iob.io) {
+		return false;
+	}
+	if (analysis->opt.delay && bb->ninstr >= 2) {
+		ut64 prev_addr = rz_analysis_block_get_op_addr((RzAnalysisBlock *)bb, bb->ninstr - 2);
+		if (prev_addr != UT64_MAX && lift_insn_at(analysis, prev_addr, op_out)) {
+			ut32 pt = op_out->type & RZ_ANALYSIS_OP_TYPE_MASK;
+			if (op_out->delay > 0 &&
+				(pt == RZ_ANALYSIS_OP_TYPE_CJMP || pt == RZ_ANALYSIS_OP_TYPE_UJMP ||
+					pt == RZ_ANALYSIS_OP_TYPE_JMP || pt == RZ_ANALYSIS_OP_TYPE_RET ||
+					op_out->type == RZ_ANALYSIS_OP_TYPE_MJMP)) {
+				return true;
+			}
+			rz_analysis_op_fini(op_out);
+		}
+	}
+	ut64 last_addr = rz_analysis_block_get_op_addr((RzAnalysisBlock *)bb, bb->ninstr - 1);
+	if (last_addr == UT64_MAX) {
+		return false;
+	}
+	return lift_insn_at(analysis, last_addr, op_out);
+}
+
+/**
  * \brief Return true if two pure conditional-branch effects have logically complementary jump conditions.
  */
-RZ_IPI bool rz_analysis_cfg_repair_are_complementary_branches(RZ_NULLABLE const RzILOpEffect *eff1,
+RZ_API bool rz_analysis_cfg_repair_are_complementary_branches(RZ_NULLABLE const RzILOpEffect *eff1,
 	RZ_NULLABLE const RzILOpEffect *eff2) {
 	const RzILOpPure *c1 = NULL;
 	const RzILOpPure *c2 = NULL;

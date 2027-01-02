@@ -1885,6 +1885,10 @@ RZ_API RzAnalysisCond *rz_analysis_cond_new_from_string(const char *str);
 RZ_API bool rz_analysis_cfg_repair_is_valid_target(RZ_NONNULL RzAnalysis *analysis, ut64 target);
 RZ_API bool rz_analysis_cfg_repair_is_getpc_call(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzAnalysisOp *call_op);
 RZ_API bool rz_analysis_cfg_repair_eval_bb(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzAnalysisBlock *bb, RZ_NONNULL const RzAnalysisOp *term_op, RZ_OUT RZ_NONNULL RzILAbsStepResult *res_out);
+RZ_API bool rz_analysis_cfg_repair_are_complementary_branches(RZ_NULLABLE const RzILOpEffect *eff1, RZ_NULLABLE const RzILOpEffect *eff2);
+RZ_API bool rz_analysis_cfg_repair_get_bb_term_op(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzAnalysisBlock *bb, RZ_OUT RZ_NONNULL RzAnalysisOp *op_out);
+RZ_API void rz_analysis_cfg_repair_fold_cjmp_edge(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisBlock *bb, RZ_NONNULL const RzAnalysisOp *op, ut64 live_target, ut64 dead_target);
+RZ_API void rz_analysis_cfg_repair_prune_unreachable_bbs(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisFunction *fcn);
 
 /* jmptbl */
 RZ_API bool rz_analysis_jmptbl(RzAnalysis *analysis, RzAnalysisFunction *fcn, RzAnalysisBlock *block, ut64 jmpaddr, ut64 table, ut64 tablesize, ut64 default_addr, RzStackAddr sp);
