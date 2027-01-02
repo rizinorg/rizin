@@ -143,6 +143,174 @@ static void clear_missing_data_directories(RZ_NONNULL RZ_INOUT PE_(image_nt_head
 	}
 }
 
+/**
+ * \brief Returns whether a COFF machine value is a recognized PE machine type
+ */
+static bool is_valid_pe_machine(ut16 machine) {
+	static const ut16 valid_machines[] = {
+		PE_IMAGE_FILE_MACHINE_I386,
+		PE_IMAGE_FILE_MACHINE_AMD64,
+		PE_IMAGE_FILE_MACHINE_ARM,
+		PE_IMAGE_FILE_MACHINE_ARMNT,
+		PE_IMAGE_FILE_MACHINE_ARM64,
+		PE_IMAGE_FILE_MACHINE_IA64,
+		PE_IMAGE_FILE_MACHINE_THUMB,
+		PE_IMAGE_FILE_MACHINE_ALPHA,
+		PE_IMAGE_FILE_MACHINE_ALPHA64,
+		PE_IMAGE_FILE_MACHINE_AM33,
+		PE_IMAGE_FILE_MACHINE_CEE,
+		PE_IMAGE_FILE_MACHINE_CEF,
+		PE_IMAGE_FILE_MACHINE_EBC,
+		PE_IMAGE_FILE_MACHINE_LOONGARCH32,
+		PE_IMAGE_FILE_MACHINE_LOONGARCH64,
+		PE_IMAGE_FILE_MACHINE_M32R,
+		PE_IMAGE_FILE_MACHINE_M68K,
+		PE_IMAGE_FILE_MACHINE_MIPS16,
+		PE_IMAGE_FILE_MACHINE_MIPSFPU,
+		PE_IMAGE_FILE_MACHINE_MIPSFPU16,
+		PE_IMAGE_FILE_MACHINE_POWERPC,
+		PE_IMAGE_FILE_MACHINE_POWERPCFP,
+		PE_IMAGE_FILE_MACHINE_POWERPCBE,
+		PE_IMAGE_FILE_MACHINE_R10000,
+		PE_IMAGE_FILE_MACHINE_R3000,
+		PE_IMAGE_FILE_MACHINE_R4000,
+		PE_IMAGE_FILE_MACHINE_SH3,
+		PE_IMAGE_FILE_MACHINE_SH3DSP,
+		PE_IMAGE_FILE_MACHINE_SH3E,
+		PE_IMAGE_FILE_MACHINE_SH4,
+		PE_IMAGE_FILE_MACHINE_SH5,
+		PE_IMAGE_FILE_MACHINE_TRICORE,
+		PE_IMAGE_FILE_MACHINE_WCEMIPSV2,
+		PE_IMAGE_FILE_MACHINE_RISCV32,
+		PE_IMAGE_FILE_MACHINE_RISCV64,
+		PE_IMAGE_FILE_MACHINE_RISCV128,
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(valid_machines); i++) {
+		if (machine == valid_machines[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Returns whether a 32-bit integer is a non-zero power of two
+ */
+static inline bool is_power_of_two_u32(ut32 v) {
+	return v != 0 && (v & (v - 1)) == 0;
+}
+
+/**
+ * \brief Checks whether an intact embedded MZ header precedes nt_offset at a non-zero offset
+ * \param buf The buffer
+ * \param nt_offset Candidate NT header offset
+ * \return true when an embedded PE with an intact MZ header points to nt_offset
+ */
+static bool has_embedded_dos_header(RZ_BORROW RZ_NONNULL RzBuffer *buf, ut64 nt_offset) {
+	ut64 scan_end = RZ_MIN(nt_offset, (ut64)PE_WIPED_NT_MAX_OFFSET);
+	ut8 prefix[PE_WIPED_NT_MAX_OFFSET];
+	st64 n = rz_buf_read_at(buf, 0, prefix, scan_end);
+	for (st64 k = 1; k + PE_DOS_HEADER_SIZE <= n; k++) {
+		if (rz_read_le16(prefix + k) == PE_DOS_MAGIC_LE) {
+			ut32 nested_lfanew = rz_read_le32(prefix + k + PE_DOS_HEADER_LFANEW_OFFSET);
+			if ((ut64)k + nested_lfanew == nt_offset) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Strictly validates a candidate NT header for wiped-DOS-header PE recovery
+ * \param buf The buffer
+ * \param buf_size Total size of buf
+ * \param nt_off Candidate offset of the NT header
+ * \return true when nt_off holds a consistent PE/PE+ header with valid sections
+ */
+static bool validate_wiped_nt_header(RZ_BORROW RZ_NONNULL RzBuffer *buf, ut64 buf_size, ut64 nt_off) {
+	if (nt_off < PE_WIPED_NT_MIN_OFFSET || nt_off >= buf_size) {
+		return false;
+	}
+	PE_(image_nt_headers)
+	hdr = { 0 };
+	ut64 cursor = nt_off;
+	if (!PE_(read_nt_headers)(buf, &cursor, &hdr)) {
+		return false;
+	}
+	if (hdr.Signature != PE_NT_SIGNATURE_LE ||
+		!is_valid_pe_machine(hdr.file_header.Machine) ||
+		hdr.file_header.NumberOfSections < 1 ||
+		hdr.file_header.NumberOfSections > PE_WIPED_MAX_SECTIONS ||
+		hdr.file_header.SizeOfOptionalHeader < PE_IMAGE_OPTIONAL_HEADER_DIRECTORIES_OFFSET ||
+		hdr.file_header.SizeOfOptionalHeader > PE_WIPED_MAX_OPT_HEADER_SIZE ||
+		hdr.optional_header.Magic != PE_EXPECTED_OPTIONAL_MAGIC) {
+		return false;
+	}
+	ut32 sa = hdr.optional_header.SectionAlignment;
+	ut32 fa = hdr.optional_header.FileAlignment;
+	if (!is_power_of_two_u32(sa) || !is_power_of_two_u32(fa) || sa < fa) {
+		return false;
+	}
+	ut64 sect_off = nt_off + PE_OPT_HEADER_MAGIC_OFFSET + hdr.file_header.SizeOfOptionalHeader;
+	ut64 sect_end = sect_off + (ut64)hdr.file_header.NumberOfSections * PE_IMAGE_SIZEOF_SECTION_HEADER;
+	if (sect_end > buf_size ||
+		hdr.optional_header.SizeOfImage == 0 ||
+		hdr.optional_header.SizeOfImage < hdr.optional_header.SizeOfHeaders ||
+		hdr.optional_header.SizeOfHeaders < sect_end) {
+		return false;
+	}
+	bool has_valid_section = false;
+	for (ut16 i = 0; i < hdr.file_header.NumberOfSections; i++) {
+		PE_(image_section_header)
+		sh = { 0 };
+		ut64 sh_off = sect_off + (ut64)i * PE_IMAGE_SIZEOF_SECTION_HEADER;
+		if (PE_(read_image_section_header)(buf, &sh_off, &sh) &&
+			sh.VirtualAddress > 0 && (sh.Misc.VirtualSize > 0 || sh.SizeOfRawData > 0)) {
+			has_valid_section = true;
+			break;
+		}
+	}
+	return has_valid_section && !has_embedded_dos_header(buf, nt_off);
+}
+
+/**
+ * \brief Recovers the NT header offset when the MS-DOS header was wiped or overwritten
+ * \param buf The buffer (caller already verified offset 0 does not hold MZ)
+ * \param nt_offset Receives the recovered NT header offset on success
+ * \return true when a valid PE/PE+ NT header was recovered without an intact MZ magic
+ */
+RZ_IPI bool PE_(bin_pe_find_wiped_nt_header)(RZ_BORROW RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_OUT ut64 *nt_offset) {
+	rz_return_val_if_fail(buf && nt_offset, false);
+	ut64 buf_size = rz_buf_size(buf);
+	if (buf_size < PE_WIPED_NT_MIN_OFFSET + PE_OPT_HEADER_MAGIC_OFFSET + sizeof(ut16)) {
+		return false;
+	}
+	// Fast path: MZ magic wiped while e_lfanew remains intact
+	ut32 e_lfanew = 0;
+	ut64 offset = PE_DOS_HEADER_LFANEW_OFFSET;
+	if (rz_buf_read_le32_offset(buf, &offset, &e_lfanew) &&
+		validate_wiped_nt_header(buf, buf_size, e_lfanew)) {
+		*nt_offset = e_lfanew;
+		return true;
+	}
+	// Scan standard aligned offsets [0x40, 0x400) for PE\0\0
+	ut64 max_off = RZ_MIN((ut64)PE_WIPED_NT_MAX_OFFSET, buf_size);
+	size_t scan_len = max_off - PE_WIPED_NT_MIN_OFFSET;
+	ut8 scan_buf[PE_WIPED_NT_MAX_OFFSET];
+	st64 n = rz_buf_read_at(buf, PE_WIPED_NT_MIN_OFFSET, scan_buf, scan_len);
+	for (st64 pos = 0; pos + PE_NT_SIGNATURE_FIELD_SIZE <= n; pos += PE_NT_HEADER_ALIGNMENT) {
+		if (rz_read_le32(scan_buf + pos) == PE_NT_SIGNATURE_LE) {
+			ut64 cand = PE_WIPED_NT_MIN_OFFSET + (ut64)pos;
+			if (validate_wiped_nt_header(buf, buf_size, cand)) {
+				*nt_offset = cand;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 RZ_IPI bool PE_(bin_pe_init_hdr)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzBuffer *buf) {
 	if (!(bin->dos_header = malloc(sizeof(PE_(image_dos_header))))) {
 		rz_sys_perror("malloc (dos header)");
@@ -158,7 +326,14 @@ RZ_IPI bool PE_(bin_pe_init_hdr)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzB
 						 " e_magic e_cblp e_cp e_crlc e_cparhdr e_minalloc e_maxalloc"
 						 " e_ss e_sp e_csum e_ip e_cs e_lfarlc e_ovno e_res e_oemid"
 						 " e_oeminfo e_res2 e_lfanew");
-	if (bin->dos_header->e_lfanew > (unsigned int)bin->size) {
+	ut64 nt_offset = bin->dos_header->e_lfanew;
+	if (bin->dos_header->e_magic != PE_DOS_MAGIC_LE) {
+		if (!PE_(bin_pe_find_wiped_nt_header)(buf, &nt_offset)) {
+			return false;
+		}
+		bin->wiped_dos_header = true;
+		RZ_LOG_INFO("pe: recovered NT header at 0x%" PFMT64x " with wiped DOS header\n", nt_offset);
+	} else if (nt_offset > bin->size) {
 		RZ_LOG_INFO("Invalid e_lfanew field\n");
 		return false;
 	}
@@ -166,8 +341,8 @@ RZ_IPI bool PE_(bin_pe_init_hdr)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzB
 		rz_sys_perror("malloc (nt header)");
 		return false;
 	}
-	bin->nt_header_offset = bin->dos_header->e_lfanew;
-	offset = bin->dos_header->e_lfanew;
+	bin->nt_header_offset = nt_offset;
+	offset = nt_offset;
 	if (!PE_(read_nt_headers)(buf, &offset, bin->nt_headers)) {
 		RZ_LOG_INFO("read (nt header)\n");
 		return false;
@@ -185,7 +360,7 @@ RZ_IPI bool PE_(bin_pe_init_hdr)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzB
 							 " IMAGE_DLLCHARACTERISTICS_NO_BIND=0x0800, IMAGE_DLLCHARACTERISTICS_APPCONTAINER=0x1000, IMAGE_DLLCHARACTERISTICS_WDM_DRIVER=0x2000, "
 							 " IMAGE_DLLCHARACTERISTICS_GUARD_CF=0x4000, IMAGE_DLLCHARACTERISTICS_TERMINAL_SERVER_AWARE=0x8000};");
 #if RZ_BIN_PE64
-	sdb_num_set(bin->kv, "pe_nt_image_headers64.offset", bin->dos_header->e_lfanew);
+	sdb_num_set(bin->kv, "pe_nt_image_headers64.offset", bin->nt_header_offset);
 	sdb_set(bin->kv, "pe_nt_image_headers64.format", "[4]z?? signature (pe_image_file_header)fileHeader (pe_image_optional_header64)optionalHeader");
 	sdb_set(bin->kv, "pe_image_optional_header64.format", "[2]Ex1x1x4x4x4x4x4x8x4x4x2x2x2x2x2x2x4x4x4x4[2]E[2]Bx8x8x8x8x4x4[16]?"
 							      " (pe_magic)magic majorLinkerVersion minorLinkerVersion sizeOfCode sizeOfInitializedData"
@@ -196,7 +371,7 @@ RZ_IPI bool PE_(bin_pe_init_hdr)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzB
 							      " sizeOfStackReserve sizeOfStackCommit sizeOfHeapReserve sizeOfHeapCommit loaderFlags"
 							      " numberOfRvaAndSizes (pe_image_data_directory)dataDirectory");
 #else
-	sdb_num_set(bin->kv, "pe_nt_image_headers32.offset", bin->dos_header->e_lfanew);
+	sdb_num_set(bin->kv, "pe_nt_image_headers32.offset", bin->nt_header_offset);
 	sdb_set(bin->kv, "pe_nt_image_headers32.format", "[4]z?? signature (pe_image_file_header)fileHeader (pe_image_optional_header32)optionalHeader");
 	sdb_set(bin->kv, "pe_image_optional_header32.format", "[2]Ex1x1x4x4x4x4x4x4x4x4x4x2x2x2x2x2x2x4x4x4x4[2]E[2]Bx4x4x4x4x4x4[16]?"
 							      " (pe_magic)magic majorLinkerVersion minorLinkerVersion sizeOfCode sizeOfInitializedData"
@@ -228,10 +403,9 @@ RZ_IPI bool PE_(bin_pe_init_hdr)(RZ_NONNULL PeObj *bin, RZ_BORROW RZ_NONNULL RzB
 	bin->optional_header = &bin->nt_headers->optional_header;
 	bin->data_directory = (PE_(image_data_directory *)) & bin->optional_header->DataDirectory;
 
-	if (bin->dos_header->e_magic != 0x5a4d || // "MZ"
-		(bin->nt_headers->Signature != 0x4550 && // "PE"
-			/* Check also for Phar Lap TNT DOS extender PL executable */
-			bin->nt_headers->Signature != 0x4c50)) { // "PL"
+	if (bin->nt_headers->Signature != PE_NT_SIGNATURE_LE &&
+		/* Check also for Phar Lap TNT DOS extender PL executable */
+		(bin->wiped_dos_header || bin->nt_headers->Signature != PE_PHARLAP_SIGNATURE_LE)) {
 		return false;
 	}
 	return true;

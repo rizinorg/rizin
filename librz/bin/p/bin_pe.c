@@ -429,6 +429,8 @@ static RzStructuredData *pe_structure(RzBinFile *bf) {
 		}
 	}
 
+	pe_structure_add_memdump(pe32, bin);
+
 	return info;
 }
 

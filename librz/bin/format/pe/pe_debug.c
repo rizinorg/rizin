@@ -178,7 +178,8 @@ static bool read_debug_data(RZ_BORROW RZ_NONNULL RzBuffer *buf, RZ_NONNULL const
 		return false;
 	}
 	ut64 buf_size = rz_buf_size(buf);
-	ut64 data_offset = RZ_MIN(entry.PointerToRawData, buf_size);
+	ut64 raw_or_rva = bin->is_memdump && entry.AddressOfRawData ? entry.AddressOfRawData : entry.PointerToRawData;
+	ut64 data_offset = RZ_MIN(raw_or_rva, buf_size);
 	ut64 data_size = RZ_MIN(entry.SizeOfData, buf_size - data_offset);
 	if (!data_size) {
 		return false;
