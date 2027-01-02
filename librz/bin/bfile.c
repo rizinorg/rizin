@@ -167,17 +167,29 @@ RZ_API bool rz_bin_file_set_xtr_data_as_current_obj(
 	if (!o->info) {
 		o->info = RZ_NEW0(RzBinInfo);
 	}
-	free(o->info->file);
-	free(o->info->arch);
-	free(o->info->machine);
-	free(o->info->type);
-	o->info->file = rz_str_dup(bf->file);
-	o->info->arch = rz_str_dup(data->metadata->arch);
-	o->info->machine = rz_str_dup(data->metadata->machine);
-	o->info->type = rz_str_dup(data->metadata->type);
-	o->info->bits = data->metadata->bits;
-	o->info->big_endian = data->metadata->big_endian;
-	o->info->is_encrypted = bf->o->info->is_encrypted;
+	if (o->info) {
+		free(o->info->file);
+		o->info->file = rz_str_dup(bf->file);
+		if (data->metadata) {
+			if (RZ_STR_ISNOTEMPTY(data->metadata->arch)) {
+				free(o->info->arch);
+				o->info->arch = rz_str_dup(data->metadata->arch);
+			}
+			if (RZ_STR_ISNOTEMPTY(data->metadata->machine)) {
+				free(o->info->machine);
+				o->info->machine = rz_str_dup(data->metadata->machine);
+			}
+			if (RZ_STR_ISNOTEMPTY(data->metadata->type)) {
+				free(o->info->type);
+				o->info->type = rz_str_dup(data->metadata->type);
+			}
+			if (data->metadata->bits > 0) {
+				o->info->bits = data->metadata->bits;
+				o->info->big_endian = data->metadata->big_endian;
+			}
+		}
+		o->info->is_encrypted = bf->o->info->is_encrypted;
+	}
 	data->loaded = true;
 	return true;
 }

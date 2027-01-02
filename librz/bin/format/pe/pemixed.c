@@ -13,8 +13,13 @@
  */
 // TODO: return mz file instead pe
 static RZ_OWN RzBuffer *create_dos_buf(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b) {
-	ut64 pe_hdr_off = pe->dos_header->e_lfanew;
-	ut8 *bytes = malloc(RZ_MAX(pe_hdr_off, 1));
+	ut64 pe_hdr_off = pe->nt_header_offset;
+	ut64 buf_size = rz_buf_size(b);
+	if (buf_size == UT64_MAX || !pe_hdr_off || pe_hdr_off > buf_size) {
+		RZ_LOG_ERROR("pemixed: invalid nt header offset for ms-dos stub\n");
+		return NULL;
+	}
+	ut8 *bytes = malloc(pe_hdr_off);
 	if (!bytes) {
 		return NULL;
 	}
@@ -36,14 +41,28 @@ static RZ_OWN RzBuffer *create_dos_buf(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_
  * \return The buffer, or NULL on failure
  */
 static RZ_OWN RzBuffer *create_native_buf(RZ_NONNULL const PeObj *pe, RZ_BORROW RZ_NONNULL RzBuffer *b) {
+	if (!pe->optional_header ||
+		pe->optional_header->NumberOfRvaAndSizes <= PE_IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR) {
+		return NULL;
+	}
+	const ut64 com_dir_rel = 4 + PE_IMAGE_SIZEOF_FILE_HEADER +
+		PE_IMAGE_OPTIONAL_HEADER_DIRECTORIES_OFFSET +
+		PE_IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR * PE_IMAGE_SIZEOF_DATA_DIRECTORY;
+	ut64 buf_size = rz_buf_size(b);
+	if (buf_size == UT64_MAX || UT64_ADD_OVFCHK(pe->nt_header_offset, com_dir_rel)) {
+		RZ_LOG_ERROR("pemixed: nt header offset overflow\n");
+		return NULL;
+	}
+	ut64 offset = pe->nt_header_offset + com_dir_rel;
+	if (offset > buf_size || buf_size - offset < PE_IMAGE_SIZEOF_DATA_DIRECTORY) {
+		RZ_LOG_ERROR("pemixed: .net data directory offset out of bounds\n");
+		return NULL;
+	}
 	RzBuffer *native = rz_buf_new_with_buf(b);
 	if (!native) {
 		RZ_LOG_ERROR("pemixed: cannot copy the buffer\n");
 		return NULL;
 	}
-	ut64 offset = (ut64)pe->dos_header->e_lfanew + 4 + PE_IMAGE_SIZEOF_FILE_HEADER +
-		PE_IMAGE_OPTIONAL_HEADER_DIRECTORIES_OFFSET +
-		PE_IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR * PE_IMAGE_SIZEOF_DATA_DIRECTORY;
 	if (!rz_buf_write_le32_offset(native, &offset, 0) || // VirtualAddress
 		!rz_buf_write_le32_offset(native, &offset, 0)) { // Size
 		RZ_LOG_ERROR("pemixed: cannot clear the .net data directory\n");
@@ -59,7 +78,7 @@ static RZ_OWN RzBuffer *create_native_buf(RZ_NONNULL const PeObj *pe, RZ_BORROW 
  * \param sub_bin SUB_BIN_DOS, SUB_BIN_NATIVE or SUB_BIN_NET
  * \return The buffer, or NULL when the part is unknown or missing
  */
-RZ_BORROW RzBuffer *rz_bin_pemixed_extract(RZ_NONNULL struct rz_bin_pemixed_obj_t *bin, int sub_bin) {
+RZ_API RZ_BORROW RzBuffer *rz_bin_pemixed_extract(RZ_NONNULL struct rz_bin_pemixed_obj_t *bin, int sub_bin) {
 	rz_return_val_if_fail(bin, NULL);
 	switch (sub_bin) {
 	case SUB_BIN_DOS:
@@ -76,7 +95,7 @@ RZ_BORROW RzBuffer *rz_bin_pemixed_extract(RZ_NONNULL struct rz_bin_pemixed_obj_
 /**
  * \brief Frees a mixed file
  */
-void rz_bin_pemixed_free(RZ_NULLABLE RZ_OWN struct rz_bin_pemixed_obj_t *bin) {
+RZ_API void rz_bin_pemixed_free(RZ_NULLABLE RZ_OWN struct rz_bin_pemixed_obj_t *bin) {
 	if (!bin) {
 		return;
 	}
@@ -93,7 +112,7 @@ void rz_bin_pemixed_free(RZ_NULLABLE RZ_OWN struct rz_bin_pemixed_obj_t *bin) {
  * \param size The size of the file
  * \return The mixed file, or NULL when the file is not a PE file with both kinds of code
  */
-RZ_OWN struct rz_bin_pemixed_obj_t *rz_bin_pemixed_from_bytes_new(RZ_NONNULL const ut8 *buf, ut64 size) {
+RZ_API RZ_OWN struct rz_bin_pemixed_obj_t *rz_bin_pemixed_from_bytes_new(RZ_NONNULL const ut8 *buf, ut64 size) {
 	rz_return_val_if_fail(buf, NULL);
 	struct rz_bin_pemixed_obj_t *bin = RZ_NEW0(struct rz_bin_pemixed_obj_t);
 	if (!bin) {
