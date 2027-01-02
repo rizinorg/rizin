@@ -478,6 +478,165 @@ bool test_flirt_skip_tagged_lib_function(void) {
 	mu_end;
 }
 
+bool test_flirt_tail_byte_bounds_check(void) {
+#define TEST_TAIL_BUF_SIZE       0x120
+#define TEST_TAIL_PRELUDE_SIZE   0x20
+#define TEST_TAIL_CRC_SIZE       0x04
+#define TEST_TAIL_EXACT_CRC_SIZE (TEST_TAIL_PRELUDE_SIZE + TEST_TAIL_CRC_SIZE)
+#define TEST_TAIL_SHORT_SIZE     (TEST_TAIL_EXACT_CRC_SIZE + 0x02)
+#define TEST_TAIL_FULL_SIZE      0x30
+#define TEST_TAIL_EOF_ADDR       (TEST_TAIL_BUF_SIZE - TEST_TAIL_EXACT_CRC_SIZE)
+#define TEST_TAIL_OFFSET         0x04
+#define TEST_TAIL_VALUE          0xde
+#define TEST_TAIL_MISMATCH_VALUE 0xff
+#define TEST_X86_NOP             0x90
+#define TEST_X86_RET             0xc3
+	static const ut8 prologue[] = { 0x55, 0x48, 0x89, 0xe5 };
+	static const ut8 crc_bytes[] = { 0x11, 0x22, 0x33, 0x44 };
+	ut8 code[TEST_TAIL_BUF_SIZE];
+	memset(code, TEST_X86_NOP, sizeof(code));
+
+	const ut64 fcn_addrs[] = { 0x00, 0x40, 0x80, 0xc0, TEST_TAIL_EOF_ADDR };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(fcn_addrs); i++) {
+		ut64 off = fcn_addrs[i];
+		memcpy(code + off, prologue, sizeof(prologue));
+		memcpy(code + off + TEST_TAIL_PRELUDE_SIZE, crc_bytes, sizeof(crc_bytes));
+	}
+	// Place matching tail byte inside the adjacent function at 0x24 to prove short fcn0 does not read past its size.
+	code[0x24 + TEST_TAIL_OFFSET] = TEST_TAIL_VALUE;
+	code[0x24 + 0x0f] = TEST_X86_RET;
+	// Full function at 0x80 has the expected tail byte at offset 4 after prelude+CRC.
+	code[0x80 + TEST_TAIL_EXACT_CRC_SIZE + TEST_TAIL_OFFSET] = TEST_TAIL_VALUE;
+	code[0x80 + TEST_TAIL_FULL_SIZE - 1] = TEST_X86_RET;
+	// Full function at 0xc0 has a mismatching tail byte at offset 4 after prelude+CRC.
+	code[0xc0 + TEST_TAIL_EXACT_CRC_SIZE + TEST_TAIL_OFFSET] = TEST_TAIL_MISMATCH_VALUE;
+	code[0xc0 + TEST_TAIL_FULL_SIZE - 1] = TEST_X86_RET;
+
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	char *uri = rz_str_newf("malloc://%" PFMTSZu, sizeof(code));
+	mu_assert_notnull(uri, "uri");
+	RzCoreFile *cf = rz_core_file_open(core, uri, RZ_PERM_RWX, 0);
+	mu_assert_notnull(cf, "open malloc://");
+	rz_core_bin_load(core, uri, 0);
+	free(uri);
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	mu_assert_true(rz_io_write_at(core->io, 0, code, sizeof(code)), "write code");
+
+	const struct {
+		ut64 addr;
+		ut64 size;
+		const char *name;
+	} fcns[] = {
+		{ 0x00, TEST_TAIL_EXACT_CRC_SIZE, "fcn.short_exact" },
+		{ 0x24, 0x10, "fcn.adjacent" },
+		{ 0x40, TEST_TAIL_SHORT_SIZE, "fcn.short_partial" },
+		{ 0x80, TEST_TAIL_FULL_SIZE, "fcn.full_match" },
+		{ 0xc0, TEST_TAIL_FULL_SIZE, "fcn.full_mismatch" },
+		{ TEST_TAIL_EOF_ADDR, TEST_TAIL_EXACT_CRC_SIZE, "fcn.at_eof" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(fcns); i++) {
+		RzAnalysisFunction *f = rz_analysis_create_function(core->analysis, fcns[i].name, fcns[i].addr, RZ_ANALYSIS_FCN_TYPE_FCN);
+		RzAnalysisBlock *bb = rz_analysis_create_block(core->analysis, fcns[i].addr, fcns[i].size);
+		mu_assert_notnull(f, "create function");
+		mu_assert_notnull(bb, "create block");
+		rz_analysis_function_add_block(f, bb);
+		rz_analysis_block_unref(bb);
+	}
+
+	// CRC16 of {0x11, 0x22, 0x33, 0x44} is 0xAD0D; tail byte 0xDE at offset 4 past prelude+CRC.
+	const char *pat =
+		"554889E590909090909090909090909090909090909090909090909090909090 04 AD0D 0030 "
+		":0000 tail_checked_fn ........DE\n"
+		"---\n";
+	char *tmp = rz_file_temp("rz_test_flirt_tail_bounds");
+	mu_assert_notnull(tmp, "rz_file_temp");
+	char *pat_path = rz_str_newf("%s.pat", tmp);
+	free(tmp);
+	mu_assert_notnull(pat_path, "pat_path");
+	mu_assert_true(rz_file_dump(pat_path, (const ut8 *)pat, (int)strlen(pat), false), "dump pat");
+
+	mu_assert_true(rz_sign_flirt_apply(core->analysis, pat_path, RZ_FLIRT_SIG_ARCH_ANY), "apply pat");
+	rz_file_rm(pat_path);
+	free(pat_path);
+
+	RzAnalysisFunction *f_exact = rz_analysis_get_function_at(core->analysis, 0x00);
+	RzAnalysisFunction *f_adj = rz_analysis_get_function_at(core->analysis, 0x24);
+	RzAnalysisFunction *f_short = rz_analysis_get_function_at(core->analysis, 0x40);
+	RzAnalysisFunction *f_match = rz_analysis_get_function_at(core->analysis, 0x80);
+	RzAnalysisFunction *f_mismatch = rz_analysis_get_function_at(core->analysis, 0xc0);
+
+	mu_assert_notnull(f_exact, "short_exact exists");
+	mu_assert_streq(f_exact->name, "fcn.short_exact", "buf_size == begin must not skip tail bytes");
+	mu_assert_false(f_exact->is_lib, "short_exact not marked is_lib");
+	mu_assert_notnull(f_adj, "adjacent function not swallowed by short_exact");
+	mu_assert_streq(f_adj->name, "fcn.adjacent", "adjacent function untouched");
+
+	mu_assert_notnull(f_short, "short_partial exists");
+	mu_assert_streq(f_short->name, "fcn.short_partial", "tail_byte->offset >= avail must fail");
+	mu_assert_false(f_short->is_lib, "short_partial not marked is_lib");
+
+	mu_assert_notnull(f_match, "full_match exists");
+	mu_assert_streq(f_match->name, "flirt.tail_checked_fn", "full matching function renamed");
+	mu_assert_true(f_match->is_lib, "full matching function marked is_lib");
+
+	mu_assert_notnull(f_mismatch, "full_mismatch exists");
+	mu_assert_streq(f_mismatch->name, "fcn.full_mismatch", "mismatching tail byte rejected");
+	mu_assert_false(f_mismatch->is_lib, "full_mismatch not marked is_lib");
+
+	// Also test UT64_MAX-adjacent multi-function tail address overflow guard.
+	const ut64 ovf_addr = UT64_MAX - TEST_TAIL_EXACT_CRC_SIZE - 1;
+	mu_assert_notnull(rz_io_map_new(core->io, cf->fd, RZ_PERM_RWX, 0, ovf_addr, TEST_TAIL_EXACT_CRC_SIZE),
+		"map code near UT64_MAX");
+	RzAnalysisFunction *f_ovf = rz_analysis_create_function(core->analysis, "fcn.near_max", ovf_addr, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisBlock *bb_ovf = rz_analysis_create_block(core->analysis, ovf_addr, TEST_TAIL_EXACT_CRC_SIZE);
+	mu_assert_notnull(f_ovf, "create f_ovf");
+	mu_assert_notnull(bb_ovf, "create bb_ovf");
+	rz_analysis_function_add_block(f_ovf, bb_ovf);
+	rz_analysis_block_unref(bb_ovf);
+
+	// Multi-function module (:0000 + :0024): tail bytes beyond :0024 are verified against live IO
+	// memory, so primary f_exact (size 0x24, with 0xDE at 0x28 in memory) matches and renames both
+	// f_exact and f_adj, while f_short (size 0x26, with 0x90 != 0xDE at 0x68) is rejected.
+	const char *multi_pat =
+		"554889E590909090909090909090909090909090909090909090909090909090 04 AD0D 0034 "
+		":0000 multi_primary :0024 multi_secondary ........DE\n"
+		"---\n";
+	tmp = rz_file_temp("rz_test_flirt_tail_multi");
+	mu_assert_notnull(tmp, "rz_file_temp multi");
+	pat_path = rz_str_newf("%s.pat", tmp);
+	free(tmp);
+	mu_assert_notnull(pat_path, "pat_path multi");
+	mu_assert_true(rz_file_dump(pat_path, (const ut8 *)multi_pat, (int)strlen(multi_pat), false), "dump multi_pat");
+	mu_assert_true(rz_sign_flirt_apply(core->analysis, pat_path, RZ_FLIRT_SIG_ARCH_ANY), "apply multi_pat");
+	rz_file_rm(pat_path);
+	free(pat_path);
+
+	mu_assert_streq(f_exact->name, "flirt.multi_primary", "multi-function primary matched via live IO tail check");
+	mu_assert_streq(f_adj->name, "flirt.multi_secondary", "multi-function secondary renamed");
+	mu_assert_streq(f_short->name, "fcn.short_partial", "multi-function live IO tail mismatch rejected");
+	RzAnalysisFunction *f_eof = rz_analysis_get_function_at(core->analysis, TEST_TAIL_EOF_ADDR);
+	mu_assert_notnull(f_eof, "at_eof exists");
+	mu_assert_streq(f_eof->name, "fcn.at_eof", "multi-function tail past IO EOF rejected");
+	mu_assert_streq(f_ovf->name, "fcn.near_max", "multi-function UT64_MAX overflow rejected");
+
+	rz_core_free(core);
+#undef TEST_X86_RET
+#undef TEST_X86_NOP
+#undef TEST_TAIL_MISMATCH_VALUE
+#undef TEST_TAIL_VALUE
+#undef TEST_TAIL_OFFSET
+#undef TEST_TAIL_EOF_ADDR
+#undef TEST_TAIL_FULL_SIZE
+#undef TEST_TAIL_SHORT_SIZE
+#undef TEST_TAIL_EXACT_CRC_SIZE
+#undef TEST_TAIL_CRC_SIZE
+#undef TEST_TAIL_PRELUDE_SIZE
+#undef TEST_TAIL_BUF_SIZE
+	mu_end;
+}
+
 int all_tests() {
 	test_flirt_pat_run(parse_signature);
 	test_flirt_pat_run(parse_comment);
@@ -492,6 +651,7 @@ int all_tests() {
 	mu_run_test(test_flirt_apply_without_functions);
 	mu_run_test(test_flirt_sigdb_apply_failure);
 	mu_run_test(test_flirt_skip_tagged_lib_function);
+	mu_run_test(test_flirt_tail_byte_bounds_check);
 	return tests_passed != tests_run;
 }
 
