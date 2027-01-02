@@ -6,6 +6,7 @@
 #include <rz_vector.h>
 #include <rz_type.h>
 #include <sdb.h>
+#include "type_internal.h"
 
 typedef struct {
 	RzBaseType *type;
@@ -642,6 +643,69 @@ void sdb_save_base_type(const RzTypeDB *typedb, RZ_NONNULL Sdb *sdb, const RzBas
 RZ_IPI bool types_load_sdb(RZ_NONNULL Sdb *db, RZ_NONNULL RzTypeDB *typedb) {
 	rz_type_db_load_pending(typedb);
 	return sdb_load_base_types(typedb, db);
+}
+
+typedef struct {
+	RzTypeDB *typedb;
+	Sdb *sdb;
+	RzStrBuf key_sb;
+} FormatsLoadCtx;
+
+static bool is_base_type_kind_value(const char *val) {
+	return !strcmp(val, "type") || !strcmp(val, "typedef") ||
+		!strcmp(val, "struct") || !strcmp(val, "enum") ||
+		!strcmp(val, "union");
+}
+
+static bool load_format_cb(void *user, const SdbKv *kv) {
+	FormatsLoadCtx *ctx = user;
+	if (!is_base_type_kind_value(sdbkv_value(kv))) {
+		return true;
+	}
+	const char *name = sdbkv_key(kv);
+	const char *format = sdb_const_get(ctx->sdb, rz_strbuf_setf(&ctx->key_sb, "type.%s", name));
+	if (format) {
+		char *dup = rz_str_dup(format);
+		if (dup && !ht_ss_update(ctx->typedb->formats, name, dup)) {
+			free(dup);
+		}
+	} else {
+		ht_ss_delete(ctx->typedb->formats, name);
+	}
+	return true;
+}
+
+/**
+ * \brief Loads only type format entries (`type.<name>`) from a base-types SDB
+ *
+ * Used by rz_type_db_purge() to materialize formats from deferred type loads
+ * without parsing C base-type definitions or loading callable signatures.
+ */
+RZ_IPI bool types_load_formats_sdb(RZ_NONNULL Sdb *db, RZ_NONNULL RzTypeDB *typedb) {
+	rz_return_val_if_fail(db && typedb, false);
+	FormatsLoadCtx ctx = {
+		.typedb = typedb,
+		.sdb = db,
+	};
+	rz_strbuf_init(&ctx.key_sb);
+	sdb_foreach(db, load_format_cb, &ctx);
+	rz_strbuf_fini(&ctx.key_sb);
+	return true;
+}
+
+RZ_IPI bool rz_type_db_load_formats_sdb(RZ_NONNULL RzTypeDB *typedb, RZ_NONNULL const char *path) {
+	rz_return_val_if_fail(typedb && path, false);
+	if (!rz_file_exists(path)) {
+		return false;
+	}
+	Sdb *db = sdb_new(0, path, 0);
+	if (!db) {
+		return false;
+	}
+	bool result = types_load_formats_sdb(db, typedb);
+	sdb_close(db);
+	sdb_free(db);
+	return result;
 }
 
 struct typedb_sdb {

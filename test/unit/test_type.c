@@ -2456,8 +2456,116 @@ static bool test_type_parser_leaks_and_errors(void) {
 	mu_end;
 }
 
+static bool test_type_db_purge_preserves_pending_formats(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_notnull(typedb, "new typedb");
+	const char *types_dir = TEST_BUILD_TYPES_DIR;
+
+	// Pre-set a stale format on "void" (which types-atomic.sdb defines with no
+	// type.void format key) to verify rz_type_db_purge()'s format-only loader
+	// clears stale formats identically to full sdb_load_base_types().
+	rz_type_db_format_set(typedb, "void", "x");
+	mu_assert_streq(rz_type_db_format_get(typedb, "void"), "x", "stale format set before pending init");
+
+	// Queue multiple overlapping init calls (64-bit linux, then 32-bit windows)
+	// without materializing them before purging.
+	rz_type_db_init(typedb, types_dir, NULL, 0, NULL);
+	rz_type_db_init(typedb, types_dir, "x86", 64, "linux");
+	rz_type_db_init(typedb, types_dir, "x86", 32, "windows");
+	rz_type_db_init(typedb, types_dir, "x86", 32, "windows");
+
+	rz_type_db_purge(typedb);
+
+	// Base types and callables must be empty after purge.
+	mu_assert_null(rz_type_db_get_base_type(typedb, "int"), "base types purged");
+	mu_assert_null(rz_type_db_get_base_type(typedb, "LPSTR"), "windows base types purged");
+	mu_assert_null(rz_type_func_get(typedb, "printf"), "libc callables purged");
+	mu_assert_null(rz_type_func_get(typedb, "CreateFileA"), "windows callables purged");
+
+	// Formats from both atomic types and typedefs in pending SDBs must survive,
+	// with the later 32-bit load overriding the earlier 64-bit format, and stale
+	// format on formatless base type ("void") cleared.
+	mu_assert_null(rz_type_db_format_get(typedb, "void"), "stale format cleared by formatless pending base type");
+	mu_assert_streq(rz_type_db_format_get(typedb, "char"), "c", "atomic format survived purge");
+	mu_assert_streq(rz_type_db_format_get(typedb, "size_t"), "d4", "32-bit format overrode 64-bit");
+	mu_assert_streq(rz_type_db_format_get(typedb, "LPSTR"), "s", "windows typedef format survived purge");
+	mu_assert_streq(rz_type_db_format_get(typedb, "LPCWSTR"), "z", "windows wide-string typedef format survived purge");
+
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
+static bool test_type_db_pending_loads_dedup(void) {
+	RzTypeDB *typedb = rz_type_db_new();
+	mu_assert_notnull(typedb, "new typedb");
+	const char *types_dir = TEST_BUILD_TYPES_DIR;
+
+	// Queue duplicate and overriding init calls mirroring real RzCore startup,
+	// including darwin -> macos normalization and final 32-bit windows target.
+	rz_type_db_init(typedb, types_dir, NULL, 32, NULL);
+	rz_type_db_init(typedb, types_dir, "x86", 64, "darwin");
+	rz_type_db_init(typedb, types_dir, "x86", 64, "linux");
+	rz_type_db_init(typedb, types_dir, "x86", 32, "windows");
+	rz_type_db_init(typedb, types_dir, "x86", 32, "windows");
+
+	// Verify final state honors last-writer-wins order (32-bit overrides 64-bit).
+	RzBaseType *size_t_bt = rz_type_db_get_base_type(typedb, "size_t");
+	mu_assert_notnull(size_t_bt, "size_t loaded");
+	mu_assert_eq(size_t_bt->size, 32, "32-bit size_t overrode 64-bit");
+	mu_assert_streq(rz_type_db_format_get(typedb, "size_t"), "d4", "32-bit size_t format");
+	mu_assert_notnull(rz_type_db_get_base_type(typedb, "LPSTR"), "windows types loaded");
+	mu_assert_streq(rz_type_db_format_get(typedb, "LPSTR"), "s", "windows LPSTR format loaded");
+	mu_assert_notnull(rz_type_func_get(typedb, "printf"), "libc callables loaded");
+	mu_assert_notnull(rz_type_func_get(typedb, "CreateFileA"), "windows callables loaded");
+
+	// Exercise rz_type_as_string() fast-path across all identifier/pointer kinds.
+	char *errmsg = NULL;
+	RzType *t = rz_type_parse_string_single(typedb->parser, "const char *", &errmsg);
+	mu_assert_streq_free(rz_type_as_string(typedb, t), "const char *", "const atomic ptr");
+	rz_type_free(t);
+	free(errmsg);
+
+	t = rz_type_parse_string_single(typedb->parser, "const LPSTR", &errmsg);
+	mu_assert_streq_free(rz_type_as_string(typedb, t), "const LPSTR", "const typedef");
+	rz_type_free(t);
+	free(errmsg);
+
+	t = rz_type_parse_string_single(typedb->parser, "nonexistent_t *", &errmsg);
+	mu_assert_streq_free(rz_type_as_string(typedb, t), "unknown_t *", "unknown ptr");
+	rz_type_free(t);
+	free(errmsg);
+
+	t = rz_type_parse_string_single(typedb->parser, "nonexistent_t", &errmsg);
+	mu_assert_streq_free(rz_type_as_string(typedb, t), "unknown_t", "unknown id");
+	rz_type_free(t);
+	free(errmsg);
+
+	mu_assert_eq(rz_type_parse_string(typedb, "struct s_fast { int a; }; union u_fast { int b; }; enum e_fast { E0 = 0 };", &errmsg), 0, "parse fast-path base types");
+	free(errmsg);
+
+	t = rz_type_parse_string_single(typedb->parser, "struct s_fast *", &errmsg);
+	mu_assert_streq_free(rz_type_as_string(typedb, t), "struct s_fast *", "struct ptr");
+	rz_type_free(t);
+	free(errmsg);
+
+	t = rz_type_parse_string_single(typedb->parser, "union u_fast", &errmsg);
+	mu_assert_streq_free(rz_type_as_string(typedb, t), "union u_fast", "union id");
+	rz_type_free(t);
+	free(errmsg);
+
+	t = rz_type_parse_string_single(typedb->parser, "enum e_fast", &errmsg);
+	mu_assert_streq_free(rz_type_as_string(typedb, t), "enum e_fast", "enum id");
+	rz_type_free(t);
+	free(errmsg);
+
+	rz_type_db_free(typedb);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_c_highlight);
+	mu_run_test(test_type_db_purge_preserves_pending_formats);
+	mu_run_test(test_type_db_pending_loads_dedup);
 	mu_run_test(test_atomic_is_void_typedef);
 	mu_run_test(test_type_parser_leaks_and_errors);
 	mu_run_test(test_type_format_to_c_declaration_struct);
