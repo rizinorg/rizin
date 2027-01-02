@@ -1,0 +1,34 @@
+name: Find the push comparison base
+description: Include changes from earlier dev pushes whose checks did not finish successfully
+
+outputs:
+  base:
+    description: Previous successful dev push, or the current ref for normal push detection
+    value: ${{ steps.previous.outputs.sha || github.ref }}
+  full:
+    description: Run all checks when there is no reliable dev baseline
+    value: ${{ github.ref == 'refs/heads/dev' && !steps.previous.outputs.sha }}
+
+runs:
+  using: composite
+  steps:
+    - id: previous
+      if: github.ref == 'refs/heads/dev'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        # A newer push can cancel this workflow before its path-specific jobs finish.
+        # Never use a later run as the baseline when rerunning an older push.
+        workflow=${GITHUB_WORKFLOW_REF%@*}
+        if ! sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/${workflow##*/}/runs" \
+          --method GET -f event=push -f branch="$GITHUB_REF_NAME" -f status=success -F per_page=1 \
+          --jq ".workflow_runs[0] | select(.run_number < $GITHUB_RUN_NUMBER) | .head_sha // empty"); then
+          echo '::warning::Could not query successful pushes; running all checks.'
+        elif [[ -z $sha ]]; then
+          echo 'No earlier successful push found; running all checks.'
+        elif git rev-parse --verify --quiet "$sha^{commit}" >/dev/null || git fetch --no-tags --depth=1 origin "$sha"; then
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+        else
+          echo '::warning::Could not fetch the previous successful push; running all checks.'
+        fi
