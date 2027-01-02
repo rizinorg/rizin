@@ -4,7 +4,6 @@
 #include <rz_asm.h>
 #include <rz_util.h>
 #include "minunit.h"
-#include "test_config.h"
 
 /**
  * \brief A source to assemble, for x86 32 bits little endian unless set otherwise.
@@ -1346,11 +1345,9 @@ static const RoundTripTest round_trip_arm_64[] = {
 	{ "a3feff35", 0 }, // cbnz w3, 0xffffffffffffffd4
 	{ "43ffffb4", 0 }, // cbz x3, 0xffffffffffffffe8
 	{ "e0138891", 0 }, // addg x0, sp, 0x80, 4
-#if !TEST_CAPSTONE_V4
-	// capstone v4 prints the offset as 0x0
 	{ "0c09a091", 0 }, // addg x12, x8, 0x200, 2
-#endif
 	{ "e03f82d1", 0 }, // subg x0, sp, 0x20, 0xf
+	{ "e03fbfd1", 0 }, // subg x0, sp, 0x3f0, 0xf
 	{ "1f10df9a", 0 }, // irg sp, x0
 	{ "6d10c79a", 0 }, // irg x13, x3, x7
 	{ "ed00df9a", 0 }, // subp x13, x7, sp
