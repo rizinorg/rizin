@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-24.04
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     outputs:
-      edited: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && (github.ref == 'refs/heads/stable' || contains(github.ref, 'release-') || contains(github.ref, 'docker-special-'))) || steps.filter.outputs.edited == 'true' }}
+      edited: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && (github.ref == 'refs/heads/stable' || contains(github.ref, 'release-') || contains(github.ref, 'docker-special-'))) || steps.filter.outputs.edited }}
       riscv: ${{ github.event_name != 'merge_group' && (github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && (github.ref == 'refs/heads/stable' || contains(github.ref, 'release-') || contains(github.ref, 'docker-special-'))) || steps.filter.outputs.edited == 'true' || steps.filter.outputs.riscv_extra == 'true') }}
       docker: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && (github.ref == 'refs/heads/stable' || contains(github.ref, 'release-') || contains(github.ref, 'docker-special-'))) || steps.filter.outputs.edited == 'true' || steps.filter.outputs.docker_extra == 'true' }}
       concurrency_ref: ${{ steps.concurrency.outputs.ref }}
@@ -96,13 +96,16 @@ jobs:
               - 'Dockerfile'
               - '.dockerignore'
 
+  # A skipped required check counts as passing. Run both builds if change detection fails.
   linux-meson-gcc-tests:
     needs: changes
     name: linux-meson-gcc-tests
-    if: ${{ needs.changes.outputs.edited == 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.changes.result != 'skipped' &&
+          (needs.changes.result != 'success' || needs.changes.outputs.edited != 'false') }}
     runs-on: ubuntu-24.04
     concurrency:
-      group: ${{ github.workflow }}-linux-meson-gcc-tests-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      group: ${{ github.workflow }}-linux-meson-gcc-tests-${{ needs.changes.outputs.concurrency_ref || github.ref }}-${{ github.event_name }}
       cancel-in-progress: true
     timeout-minutes: 45
     steps:
@@ -121,10 +124,12 @@ jobs:
   macos-meson-clang-tests:
     needs: changes
     name: macos-meson-clang-tests
-    if: ${{ needs.changes.outputs.edited == 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.changes.result != 'skipped' &&
+          (needs.changes.result != 'success' || needs.changes.outputs.edited != 'false') }}
     runs-on: macos-15
     concurrency:
-      group: ${{ github.workflow }}-macos-meson-clang-tests-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      group: ${{ github.workflow }}-macos-meson-clang-tests-${{ needs.changes.outputs.concurrency_ref || github.ref }}-${{ github.event_name }}
       cancel-in-progress: true
     timeout-minutes: 60
     steps:

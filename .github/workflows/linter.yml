@@ -84,12 +84,15 @@ jobs:
             - '.github/workflows/linter.yml'
             - '.pylintrc'
 
+  # A skipped required check counts as passing. Run both linters if change detection fails.
   cmd_descs_yaml_check:
     needs: changes
     runs-on: ubuntu-24.04
-    if: ${{ needs.changes.outputs.yaml == 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.changes.result != 'skipped' &&
+          (needs.changes.result != 'success' || needs.changes.outputs.yaml != 'false') }}
     concurrency:
-      group: ${{ github.workflow }}-cmd_descs_yaml_check-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      group: ${{ github.workflow }}-cmd_descs_yaml_check-${{ needs.changes.outputs.concurrency_ref || github.ref }}-${{ github.event_name }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
@@ -160,9 +163,11 @@ jobs:
   clang-format:
     needs: changes
     runs-on: ubuntu-24.04
-    if: ${{ needs.changes.outputs.clang-format == 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.changes.result != 'skipped' &&
+          (needs.changes.result != 'success' || needs.changes.outputs.clang-format != 'false') }}
     concurrency:
-      group: ${{ github.workflow }}-clang-format-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      group: ${{ github.workflow }}-clang-format-${{ needs.changes.outputs.concurrency_ref || github.ref }}-${{ github.event_name }}
       cancel-in-progress: true
     steps:
     - name: Checkout repository
