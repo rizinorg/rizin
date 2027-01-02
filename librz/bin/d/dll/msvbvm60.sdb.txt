@@ -93,7 +93,7 @@
 192=__vbaCyForInit
 193=__vbaCyForNext
 194=__vbaCyI2
-195=TipGetAddressOfPredeclaredInstance=
+195=TipGetAddressOfPredeclaredInstance
 196=__vbaCyI4
 197=__vbaCyInt
 198=__vbaCyMul

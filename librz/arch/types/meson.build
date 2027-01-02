@@ -67,6 +67,7 @@ win_types_extra = [
   'fileapi',
   'libloaderapi',
   'memoryapi',
+  'msvbvm60',
   'ncrypt',
   'objbase',
   'oleauto',
