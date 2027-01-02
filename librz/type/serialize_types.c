@@ -353,23 +353,28 @@ error:
 	return NULL;
 }
 
-bool sdb_load_base_types(RzTypeDB *typedb, Sdb *sdb) {
+static bool sdb_load_base_types_ex(RzTypeDB *typedb, Sdb *sdb, bool overwrite) {
 	rz_return_val_if_fail(typedb && sdb, false);
 	void **iter;
-	RzPVector *items = sdb_get_items(sdb, false);
+	RzPVector /*<SdbKv *>*/ *items = sdb_get_items(sdb, false);
 	rz_pvector_foreach (items, iter) {
 		SdbKv *kv = *iter;
+		const char *key = sdbkv_key(kv);
+		if (!overwrite && ht_sp_find(typedb->types, key, NULL)) {
+			continue;
+		}
+		const char *val = sdbkv_value(kv);
 		TypeFormatPair *tpair = NULL;
-		if (!strcmp(sdbkv_value(kv), "struct")) {
-			tpair = get_struct_type(typedb, sdb, sdbkv_key(kv));
-		} else if (!strcmp(sdbkv_value(kv), "enum")) {
-			tpair = get_enum_type(typedb, sdb, sdbkv_key(kv));
-		} else if (!strcmp(sdbkv_value(kv), "union")) {
-			tpair = get_union_type(typedb, sdb, sdbkv_key(kv));
-		} else if (!strcmp(sdbkv_value(kv), "typedef")) {
-			tpair = get_typedef_type(typedb, sdb, sdbkv_key(kv));
-		} else if (!strcmp(sdbkv_value(kv), "type")) {
-			tpair = get_atomic_type(typedb, sdb, sdbkv_key(kv));
+		if (RZ_STR_EQ(val, "struct")) {
+			tpair = get_struct_type(typedb, sdb, key);
+		} else if (RZ_STR_EQ(val, "enum")) {
+			tpair = get_enum_type(typedb, sdb, key);
+		} else if (RZ_STR_EQ(val, "union")) {
+			tpair = get_union_type(typedb, sdb, key);
+		} else if (RZ_STR_EQ(val, "typedef")) {
+			tpair = get_typedef_type(typedb, sdb, key);
+		} else if (RZ_STR_EQ(val, "type")) {
+			tpair = get_atomic_type(typedb, sdb, key);
 		}
 		if (tpair && tpair->type) {
 			ht_sp_update(typedb->types, tpair->type->name, tpair->type);
@@ -389,6 +394,10 @@ bool sdb_load_base_types(RzTypeDB *typedb, Sdb *sdb) {
 	}
 	rz_pvector_free(items);
 	return true;
+}
+
+bool sdb_load_base_types(RzTypeDB *typedb, Sdb *sdb) {
+	return sdb_load_base_types_ex(typedb, sdb, true);
 }
 
 static void save_struct(const RzTypeDB *typedb, Sdb *sdb, const RzBaseType *type) {
@@ -663,16 +672,24 @@ static bool types_export_sdb(RZ_NONNULL Sdb *db, RZ_NONNULL const RzTypeDB *type
 	return true;
 }
 
-static bool sdb_load_by_path(RZ_NONNULL RzTypeDB *typedb, RZ_NONNULL const char *path) {
+static bool sdb_load_by_path_ex(RZ_NONNULL RzTypeDB *typedb, RZ_NONNULL const char *path, bool overwrite) {
 	rz_return_val_if_fail(typedb && path, false);
 	if (RZ_STR_ISEMPTY(path)) {
 		return false;
 	}
 	Sdb *db = sdb_new(0, path, 0);
-	bool result = types_load_sdb(db, typedb);
+	if (!db) {
+		return false;
+	}
+	rz_type_db_load_pending(typedb);
+	bool result = sdb_load_base_types_ex(typedb, db, overwrite);
 	sdb_close(db);
 	sdb_free(db);
 	return result;
+}
+
+static bool sdb_load_by_path(RZ_NONNULL RzTypeDB *typedb, RZ_NONNULL const char *path) {
+	return sdb_load_by_path_ex(typedb, path, true);
 }
 
 static bool sdb_load_from_string(RZ_NONNULL RzTypeDB *typedb, RZ_NONNULL const char *string) {
@@ -700,6 +717,21 @@ RZ_API bool rz_type_db_load_sdb(RzTypeDB *typedb, RZ_NONNULL const char *path) {
 		return false;
 	}
 	return sdb_load_by_path(typedb, path);
+}
+
+/**
+ * \brief Loads missing types from compiled SDB without overwriting existing entries
+ *
+ * \param typedb RzTypeDB instance
+ * \param path A path to the compiled SDB containing serialized types
+ * \return true on success, false if \p path does not exist or loading fails
+ */
+RZ_API bool rz_type_db_merge_sdb(RZ_NONNULL RzTypeDB *typedb, RZ_NONNULL const char *path) {
+	rz_return_val_if_fail(typedb && path, false);
+	if (!rz_file_exists(path)) {
+		return false;
+	}
+	return sdb_load_by_path_ex(typedb, path, false);
 }
 
 /**
