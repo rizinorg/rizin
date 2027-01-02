@@ -7,7 +7,6 @@
 #include <rz_drx.h>
 
 #include "bsd/bsd_debug.h"
-#include "procfs.h"
 #include "drx.c"
 #include "bt.c"
 #include "rz_util/rz_log.h"
@@ -17,14 +16,6 @@
 #else
 #define WAITPID_FLAGS 0
 #endif
-
-#define PROC_NAME_SZ   1024
-#define PROC_REGION_SZ 100
-// PROC_REGION_SZ - 2 (used for `0x`). Due to how RZ_STR_DEF works this can't be
-// computed.
-#define PROC_REGION_LEFT_SZ 98
-#define PROC_PERM_SZ        5
-#define PROC_UNKSTR_SZ      128
 
 static int rz_debug_handle_signals(RzDebug *dbg) {
 	return bsd_handle_signals(dbg);
@@ -282,112 +273,16 @@ static int rz_debug_native_map_dealloc(RzDebug *dbg, ut64 addr, int size) {
 	return false;
 }
 
-static void _map_free(RzDebugMap *map) {
-	if (!map) {
-		return;
-	}
-	free(map->name);
-	free(map->file);
-	free(map);
-}
-
 static RzList /*<RzDebugMap *>*/ *rz_debug_native_map_get(RzDebug *dbg) {
 	RzList *list = NULL;
-	int ign;
-	char unkstr[PROC_UNKSTR_SZ + 1];
-	RzDebugMap *map;
-	int i, perm, unk = 0;
-	char *pos_c;
-	char path[1024], line[1024], name[PROC_NAME_SZ + 1];
-	char region[PROC_REGION_SZ + 1], region2[PROC_REGION_SZ + 1], perms[PROC_PERM_SZ + 1];
-	FILE *fd;
 	if (dbg->pid == -1) {
 		return NULL;
 	}
-	/* prepend 0x prefix */
-	region[0] = region2[0] = '0';
-	region[1] = region2[1] = 'x';
 
 	list = bsd_native_sysctl_map(dbg);
-	if (list) {
-		return list;
-	}
-	snprintf(path, sizeof(path), "/proc/%d/map", dbg->pid);
-	fd = rz_sys_fopen(path, "r");
-	if (!fd) {
-		RZ_LOG_ERROR("Cannot open '%s, Try mounting procfs in /proc/", path);
-		return NULL;
-	}
-
-	list = rz_list_new();
 	if (!list) {
-		fclose(fd);
 		return NULL;
 	}
-	list->free = (RzListFree)_map_free;
-	while (!feof(fd)) {
-		size_t line_len;
-		bool map_is_shared = false;
-		ut64 map_start, map_end;
-
-		if (!fgets(line, sizeof(line), fd)) {
-			break;
-		}
-		/* kill the newline if we got one */
-		line_len = strlen(line);
-		if (line[line_len - 1] == '\n') {
-			line[line_len - 1] = '\0';
-			line_len--;
-		}
-		/* maps files should not have empty lines */
-		if (line_len == 0) {
-			break;
-		}
-		// 0x8070000 0x8072000 2 0 0xc1fde948 rw- 1 0 0x2180 COW NC vnode /usr/bin/gcc
-		if (sscanf(line, "%" RZ_STR_DEF(PROC_REGION_LEFT_SZ) "s %" RZ_STR_DEF(PROC_REGION_LEFT_SZ) "s %d %d 0x%" RZ_STR_DEF(PROC_UNKSTR_SZ) "s %3s %d %d",
-			    &region[2], &region2[2], &ign, &ign,
-			    unkstr, perms, &ign, &ign) != 8) {
-			RZ_LOG_ERROR("%s: Unable to parse \"%s\"\n", __func__, path);
-			rz_list_free(list);
-			return NULL;
-		}
-
-		/* snag the file name */
-		pos_c = strchr(line, '/');
-		if (pos_c) {
-			strncpy(name, pos_c, sizeof(name) - 1);
-		} else {
-			name[0] = '\0';
-		}
-
-		if (!*name) {
-			snprintf(name, sizeof(name), "unk%d", unk++);
-		}
-		perm = 0;
-		for (i = 0; i < 5 && perms[i]; i++) {
-			switch (perms[i]) {
-			case 'r': perm |= RZ_PERM_R; break;
-			case 'w': perm |= RZ_PERM_W; break;
-			case 'x': perm |= RZ_PERM_X; break;
-			case 'p': map_is_shared = false; break;
-			case 's': map_is_shared = true; break;
-			}
-		}
-
-		map_start = rz_num_get(NULL, region);
-		map_end = rz_num_get(NULL, region2);
-		if (map_start == map_end || map_end == 0) {
-			RZ_LOG_WARN("%s: ignoring invalid map size: %s - %s\n", __func__, region, region2);
-			continue;
-		}
-		map = rz_debug_map_new(name, map_start, map_end, perm, 0);
-		if (!map) {
-			break;
-		}
-		map->file = rz_str_dup(name);
-		rz_list_append(list, map);
-	}
-	fclose(fd);
 	return list;
 }
 

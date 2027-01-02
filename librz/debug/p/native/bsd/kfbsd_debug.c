@@ -259,6 +259,7 @@ RzList *bsd_native_sysctl_map(RzDebug *dbg) {
 		return NULL;
 	}
 	while (bp < eb) {
+		perm = 0;
 		kve = (struct kinfo_vmentry *)(uintptr_t)bp;
 		name = kve->kve_path;
 		map_start = kve->kve_start;
