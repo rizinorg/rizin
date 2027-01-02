@@ -6,6 +6,7 @@
 #include <rz_analysis.h>
 
 #include "java/jvm.h"
+#include "java/jvm_il.h"
 
 typedef struct java_analysis_context_t {
 	LookupSwitch ls;
@@ -136,6 +137,9 @@ static int java_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, cons
 				ctx->next_pc = addr + bc.size;
 			}
 		}
+		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
+			op->il_op = rz_java_il_op(&bc);
+		}
 		bytecode_clean(&bc);
 	} else {
 		RZ_LOG_DEBUG("[!] java_analysis: jvm fetch failed.\n");
@@ -147,7 +151,8 @@ static int java_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, cons
 static char *get_reg_profile(RzAnalysis *analysis) {
 	const char *p =
 		"=PC	pc\n"
-		"=SP	garbage\n"
+		"=SP	sp\n"
+		"=BP	fp\n"
 		"=SR	garbage\n"
 		"=A0	garbage\n"
 		"=A1	garbage\n"
@@ -157,7 +162,9 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		"=A5	garbage\n"
 		"=A6	garbage\n"
 		"gpr	pc	    .32 0  0\n"
-		"gpr	garbage	.32 32 0\n";
+		"gpr	sp	    .32 4  0\n"
+		"gpr	fp	    .32 8  0\n"
+		"gpr	garbage	.32 12 0\n";
 	return rz_str_dup(p);
 }
 
@@ -206,4 +213,5 @@ RzAnalysisPlugin rz_analysis_plugin_java = {
 	.init = java_analysis_init,
 	.fini = java_analysis_fini,
 	.get_reg_profile = &get_reg_profile,
+	.il_config = rz_java_il_config,
 };

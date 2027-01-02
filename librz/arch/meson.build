@@ -220,6 +220,7 @@ arch_isa_sources = [
   'isa/i8080/i8080dis.c',
   'isa/java/assembler.c',
   'isa/java/jvm.c',
+  'isa/java/jvm_il.c',
   'isa/lh5801/lh5801.c',
   'isa/luac/lua_arch.c',
   'isa/luac/v50/analysis_50.c',

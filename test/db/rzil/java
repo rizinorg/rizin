@@ -1,0 +1,42 @@
+NAME=Java RzIL lift and step arithmetic loop
+FILE=malloc://0x1000
+ARGS=-eio.cache=1
+CMDS=<<EOF
+e asm.arch=java
+e analysis.arch=java
+e cfg.bigendian=true
+wx 033c083d1b1c603c8402ff1c9dfff800 @ 0
+aoi 4 @ 0
+ar pc=0
+ar sp=0x800
+ar fp=0x900
+aezi
+aezs 40
+ar pc
+ar sp
+pxw 8 @ 0x904
+EOF
+EXPECT=<<EOF
+0x0 (seq (set sp (- (var sp) (bv 32 0x4))) (storew 0 (var sp) (bv 32 0x0)))
+0x1 (seq (set v (loadw 0 32 (var sp))) (set sp (+ (var sp) (bv 32 0x4))) (storew 0 (+ (var fp) (bv 32 0x4)) (var v)))
+0x2 (seq (set sp (- (var sp) (bv 32 0x4))) (storew 0 (var sp) (bv 32 0x5)))
+0x3 (seq (set v (loadw 0 32 (var sp))) (set sp (+ (var sp) (bv 32 0x4))) (storew 0 (+ (var fp) (bv 32 0x8)) (var v)))
+pc = 0x00000010
+sp = 0x00000800
+0x00000904  0x0000000f 0x00000000                        ........
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=Java RzIL lift real class method prologue
+FILE=bins/java/ExCaseTableSwitch.class
+CMDS=<<EOF
+aoi 3 @ method.public.CaseTableSwitch.String_a_int
+EOF
+EXPECT=<<EOF
+0x4a1 (seq (set sp (- (var sp) (bv 32 0x4))) (storew 0 (var sp) (loadw 0 32 (+ (var fp) (bv 32 0x4)))))
+0x4a2 (seq (set v (loadw 0 32 (var sp))) (set sp (+ (var sp) (bv 32 0x4))) (storew 0 (+ (var fp) (bv 32 0x8)) (var v)))
+0x4a3 (seq (set sp (- (var sp) (bv 32 0x4))) (storew 0 (var sp) (loadw 0 32 (+ (var fp) (bv 32 0x8)))))
+EOF
+EXPECT_ERR=
+RUN
