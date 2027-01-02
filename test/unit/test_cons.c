@@ -4,6 +4,9 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_cons.h>
+#if __UNIX__ && !EMSCRIPTEN
+#include <unistd.h>
+#endif
 #include "minunit.h"
 
 bool test_rz_cons() {
@@ -385,6 +388,90 @@ static bool test_cons_visual_write_carriage_return(void) {
 	mu_end;
 }
 
+#if __UNIX__ && !EMSCRIPTEN
+#define TEST_CONS_DEFAULT_COLUMNS 80
+#define TEST_CONS_ENV_COLUMNS     240
+#define TEST_CONS_FORCED_COLUMNS  120
+static bool test_cons_unix_columns_env(void) {
+	int saved_stdin = -1;
+	int pfd[2] = { -1, -1 };
+	if (isatty(0)) {
+		if (pipe(pfd) != 0) {
+			mu_fail("pipe failed");
+		}
+		saved_stdin = dup(0);
+		if (saved_stdin < 0 || dup2(pfd[0], 0) < 0) {
+			if (saved_stdin >= 0) {
+				close(saved_stdin);
+			}
+			close(pfd[0]);
+			close(pfd[1]);
+			mu_fail("redirect stdin to pipe failed");
+		}
+		close(pfd[0]);
+		pfd[0] = -1;
+	}
+	char *saved = rz_sys_getenv("COLUMNS");
+	RzCons *cons = rz_cons_new();
+	if (!cons) {
+		if (saved_stdin >= 0) {
+			dup2(saved_stdin, 0);
+			close(saved_stdin);
+		}
+		if (pfd[1] >= 0) {
+			close(pfd[1]);
+		}
+		free(saved);
+		mu_fail("create console");
+	}
+
+	rz_sys_setenv("COLUMNS", NULL);
+	int w_unset = rz_cons_get_size(cons, NULL);
+
+	rz_sys_setenv("COLUMNS", "240");
+	int w_valid = rz_cons_get_size(cons, NULL);
+
+	rz_sys_setenv("COLUMNS", "invalid");
+	int w_invalid = rz_cons_get_size(cons, NULL);
+
+	rz_sys_setenv("COLUMNS", "0");
+	int w_zero = rz_cons_get_size(cons, NULL);
+
+	rz_sys_setenv("COLUMNS", "-10");
+	int w_neg = rz_cons_get_size(cons, NULL);
+
+	rz_sys_setenv("COLUMNS", "2147483648");
+	int w_overflow = rz_cons_get_size(cons, NULL);
+
+	rz_sys_setenv("COLUMNS", "240");
+	cons->force_columns = TEST_CONS_FORCED_COLUMNS;
+	int w_forced = rz_cons_get_size(cons, NULL);
+
+	rz_sys_setenv("COLUMNS", saved);
+	free(saved);
+	rz_cons_free(cons);
+	if (saved_stdin >= 0) {
+		dup2(saved_stdin, 0);
+		close(saved_stdin);
+	}
+	if (pfd[1] >= 0) {
+		close(pfd[1]);
+	}
+
+	mu_assert_eq(w_unset, TEST_CONS_DEFAULT_COLUMNS, "unset COLUMNS defaults to 80");
+	mu_assert_eq(w_valid, TEST_CONS_ENV_COLUMNS, "valid COLUMNS sets non-TTY width");
+	mu_assert_eq(w_invalid, TEST_CONS_DEFAULT_COLUMNS, "invalid COLUMNS falls back to 80");
+	mu_assert_eq(w_zero, TEST_CONS_DEFAULT_COLUMNS, "non-positive COLUMNS falls back to 80");
+	mu_assert_eq(w_neg, TEST_CONS_DEFAULT_COLUMNS, "negative COLUMNS falls back to 80");
+	mu_assert_eq(w_overflow, TEST_CONS_DEFAULT_COLUMNS, "out-of-range COLUMNS falls back to 80");
+	mu_assert_eq(w_forced, TEST_CONS_FORCED_COLUMNS, "force_columns overrides COLUMNS");
+	mu_end;
+}
+#undef TEST_CONS_DEFAULT_COLUMNS
+#undef TEST_CONS_ENV_COLUMNS
+#undef TEST_CONS_FORCED_COLUMNS
+#endif
+
 bool all_tests() {
 	mu_run_test(test_rz_cons);
 	mu_run_test(test_cons_justify);
@@ -395,6 +482,9 @@ bool all_tests() {
 	mu_run_test(test_cons_last_capture);
 	mu_run_test(test_cons_last_sizes);
 	mu_run_test(test_cons_visual_write_carriage_return);
+#if __UNIX__ && !EMSCRIPTEN
+	mu_run_test(test_cons_unix_columns_env);
+#endif
 	return tests_passed != tests_run;
 }
 
