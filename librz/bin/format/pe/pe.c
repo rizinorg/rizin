@@ -12,14 +12,42 @@
 #include "pe.h"
 #include <time.h>
 
-PE_DWord PE_(bin_pe_rva_to_paddr)(RZ_NONNULL const PeObj *bin, PE_DWord rva) {
-	PE_DWord section_base;
-	int i, section_size;
-	for (i = 0; i < bin->num_sections; i++) {
-		section_base = bin->sections[i].vaddr;
-		section_size = bin->sections[i].vsize;
-		if (rva >= section_base && rva < section_base + section_size) {
-			return bin->sections[i].paddr + (rva - section_base);
+/**
+ * \brief Converts a relative virtual address (RVA) to a physical file offset
+ * \param bin The PE object
+ * \param rva The RVA to translate
+ * \return The corresponding file offset, or \p rva if no section contains it
+ *
+ * When section virtual ranges overlap (for example, a section whose VirtualSize
+ * extends over following sections), a section whose raw file data backs \p rva
+ * within the file bounds is preferred over an earlier section that covers \p rva
+ * only virtually.
+ */
+ut64 PE_(bin_pe_rva_to_paddr)(RZ_NONNULL const PeObj *bin, PE_DWord rva) {
+	if (!bin->sections) {
+		return rva;
+	}
+	// Pass 1: prefer a section whose raw data backs this RVA within the file.
+	for (int i = 0; i < bin->num_sections; i++) {
+		const struct pe_section_t *sec = &bin->sections[i];
+		if ((ut64)rva < sec->vaddr) {
+			continue;
+		}
+		const ut64 off = (ut64)rva - sec->vaddr;
+		const ut64 raw_span = RZ_MIN(sec->vsize, sec->size);
+		if (off < raw_span && sec->paddr < bin->size && off < bin->size - sec->paddr) {
+			return sec->paddr + off;
+		}
+	}
+	// Pass 2: fall back to virtual-range matching for unbacked / BSS RVAs.
+	for (int i = 0; i < bin->num_sections; i++) {
+		const struct pe_section_t *sec = &bin->sections[i];
+		if ((ut64)rva < sec->vaddr) {
+			continue;
+		}
+		const ut64 off = (ut64)rva - sec->vaddr;
+		if (off < sec->vsize && !UT64_ADD_OVFCHK(sec->paddr, off)) {
+			return sec->paddr + off;
 		}
 	}
 	return rva;
