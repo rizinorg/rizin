@@ -36,7 +36,6 @@ typedef struct {
 	Sdb *kv;
 	char version[ART_VERSION_SIZE];
 	ArtHeader header;
-	ut64 file_size;
 } ArtObj;
 
 static bool art_check_buffer(RzBuffer *buf) {
@@ -81,18 +80,16 @@ static bool art_parse_header(ArtObj *ao, RzBuffer *buf) {
 	return true;
 }
 
-static bool art_is_in_file(const ArtObj *ao, ut32 offset, ut32 size) {
-	return (ut64)offset + size <= ao->file_size;
-}
-
-static void art_warn_out_of_bounds(const ArtObj *ao) {
-	const ArtHeader *art = &ao->header;
-	if (!art_is_in_file(ao, 0, art->image_size)) {
-		RZ_LOG_WARN("art: the image is bigger than the file\n");
+static bool art_check_sections(const ArtHeader *art, ut64 file_size) {
+	if (art->image_size > file_size) {
+		RZ_LOG_ERROR("art: the image is bigger than the file\n");
+		return false;
 	}
-	if (art->bitmap_size && !art_is_in_file(ao, art->bitmap_offset, art->bitmap_size)) {
-		RZ_LOG_WARN("art: section bitmap is out of bounds\n");
+	if (art->bitmap_size && (ut64)art->bitmap_offset + art->bitmap_size > file_size) {
+		RZ_LOG_ERROR("art: section bitmap is out of bounds\n");
+		return false;
 	}
+	return true;
 }
 
 static void art_fill_sdb(Sdb *db, const ArtObj *ao) {
@@ -125,12 +122,14 @@ static bool art_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb 
 	if (!ao) {
 		return false;
 	}
-	ao->file_size = rz_buf_size(buf);
-	if (ao->file_size == UT64_MAX || !art_parse_header(ao, buf) || !(ao->kv = sdb_new0())) {
+	const ut64 file_size = rz_buf_size(buf);
+	if (file_size == UT64_MAX ||
+		!art_parse_header(ao, buf) ||
+		!art_check_sections(&ao->header, file_size) ||
+		!(ao->kv = sdb_new0())) {
 		free(ao);
 		return false;
 	}
-	art_warn_out_of_bounds(ao);
 	art_fill_sdb(ao->kv, ao);
 	sdb_ns_set(sdb, "info", ao->kv);
 	obj->bin_obj = ao;
@@ -193,7 +192,7 @@ static RzPVector /*<RzBinAddr *>*/ *art_entries(RzBinFile *bf) {
 }
 
 static void art_add_section(const ArtObj *ao, RzPVector /*<RzBinSection *>*/ *sections, const char *name, ut32 offset, ut32 size) {
-	if (!size || !art_is_in_file(ao, offset, size)) {
+	if (!size) {
 		return;
 	}
 	RzBinSection *section = RZ_NEW0(RzBinSection);
@@ -220,7 +219,7 @@ static RzPVector /*<RzBinSection *>*/ *art_sections(RzBinFile *bf) {
 	if (!ret) {
 		return NULL;
 	}
-	art_add_section(ao, ret, "load", 0, RZ_MIN(ao->header.image_size, ao->file_size));
+	art_add_section(ao, ret, "load", 0, ao->header.image_size);
 	art_add_section(ao, ret, "bitmap", ao->header.bitmap_offset, ao->header.bitmap_size);
 	return ret;
 }

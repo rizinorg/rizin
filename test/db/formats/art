@@ -109,18 +109,24 @@ ERROR: No binary object currently selected.
 EOF
 RUN
 
-NAME=ART image and bitmap beyond the file
-FILE=hex://6172740a3031320000000070fffffffff0ffffffffffffffadadadad0000007100100071005000710060007100f0ffff40000070010000000001020304050607bbbbbbbbbbbbbbbb
-CMDS=<<EOF
-iS
-EOF
+NAME=ART image bigger than the file
+FILE=hex://6172740a3031320000000070490000004000000008000000adadadad0000007100100071005000710060007100f0ffff40000070010000000001020304050607bbbbbbbbbbbbbbbb
+CMDS=iS
 EXPECT=<<EOF
-     paddr size      vaddr vsize align perm name type flags 
-------------------------------------------------------------
-0x00000000 0x48 0x70000000  0x48   0x0 -r-- load      
 EOF
 EXPECT_ERR=<<EOF
-WARNING: art: the image is bigger than the file
-WARNING: art: section bitmap is out of bounds
+ERROR: art: the image is bigger than the file
+ERROR: No binary object currently selected.
+EOF
+RUN
+
+NAME=ART bitmap beyond the file
+FILE=hex://6172740a303132000000007040000000f0ffffffffffffffadadadad0000007100100071005000710060007100f0ffff40000070010000000001020304050607bbbbbbbbbbbbbbbb
+CMDS=iS
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: art: section bitmap is out of bounds
+ERROR: No binary object currently selected.
 EOF
 RUN
