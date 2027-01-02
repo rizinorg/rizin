@@ -21,6 +21,8 @@ RZ_IPI RzBinXtrPlugin *rz_bin_get_xtrplugin_by_name(RzBin *bin, const char *name
 RZ_IPI RzBinPlugin *rz_bin_get_binplugin_by_name(RzBin *bin, const char *name);
 RZ_IPI RzBinPlugin *rz_bin_get_binplugin_by_filename(RzBin *bin);
 RZ_IPI RZ_OWN char *rz_bin_file_golang_compiler(RZ_NONNULL RzBinFile *binfile);
+RZ_IPI RZ_OWN char *rz_bin_file_rust_compiler(RZ_NONNULL RzBinFile *binfile);
+RZ_IPI void rz_bin_file_append_rust_auditable_structure(RZ_NONNULL RzBinFile *bf, RZ_NONNULL RzBinObject *o);
 
 RZ_IPI void rz_bin_object_free(RzBinObject *o);
 RZ_IPI ut64 rz_bin_object_get_baddr(RzBinObject *o);

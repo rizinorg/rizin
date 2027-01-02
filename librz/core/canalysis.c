@@ -5534,6 +5534,9 @@ RZ_API void rz_core_analysis_type_init(RzCore *core) {
 		return;
 	}
 	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+	RzBinObject *obj = core->bin ? rz_bin_cur_object(core->bin) : NULL;
+	const char *lang = (obj && RZ_BIN_LANGUAGE_MASK(obj->lang) == RZ_BIN_LANGUAGE_RUST) ? "rust" : NULL;
+	rz_type_db_set_lang(typedb, lang);
 	rz_type_db_init(typedb, types_dir, analysis_arch, bits, os);
 	free(types_dir);
 }
