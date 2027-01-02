@@ -442,6 +442,8 @@ RZ_API bool rz_inflate_buf(RZ_NONNULL RzBuffer *src, RZ_NONNULL RzBuffer *dst, u
 RZ_API bool rz_lzma_dec_buf(RZ_NONNULL RzBuffer *src, RZ_NONNULL RzBuffer *dst, ut64 block_size, ut8 *src_consumed);
 RZ_API bool rz_lzma_enc_buf(RZ_NONNULL RzBuffer *src, RZ_NONNULL RzBuffer *dst, ut64 block_size, ut8 *src_consumed);
 RZ_API bool rz_lzma_alone_dec_buf(RZ_NONNULL RzBuffer *src, RZ_NONNULL RzBuffer *dst, ut64 block_size);
+RZ_API RZ_OWN ut8 *rz_inflatew_buf_bounded(RZ_NONNULL RzBuffer *src, ut64 offset, ut64 src_len, size_t max_out, bool allow_partial, int wbits, RZ_OUT RZ_NONNULL size_t *out_len);
+RZ_API RZ_OWN ut8 *rz_lzma_raw_dec_buf_bounded(RZ_NONNULL RzBuffer *src, ut64 offset, ut64 src_len, RZ_NONNULL const ut8 props[5], bool use_bcj_x86, size_t max_out, bool allow_partial, RZ_OUT RZ_NONNULL size_t *out_len);
 
 #ifdef __cplusplus
 }
