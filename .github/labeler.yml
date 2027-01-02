@@ -1,222 +1,559 @@
+# Command-line tools
 rizin:
 - changed-files:
   - any-glob-to-any-file:
     - binrz/rizin/*
-    - librz/main/rizin.c
+    - binrz/blob/*
+    - librz/main/{main,rizin}.c
+    - librz/include/rz_main.h
+    - binrz/man/rizin.1
+    - test/db/tools/rz
+
+rz-ar:
+- changed-files:
+  - any-glob-to-any-file:
+    - binrz/rz-ar/*
+    - librz/main/rz-ar.c
+    - binrz/man/rz-ar.1
+    - subprojects/rzar/**/*
+    - librz/io/p/io_ar.c
+    - test/db/tools/rz_ar
+    - test/db/formats/ar
 
 rz-bin:
 - changed-files:
   - any-glob-to-any-file:
     - binrz/rz-bin/*
     - librz/main/rz-bin.c
+    - binrz/man/rz-bin.1
+    - test/db/tools/rz_bin
 
 rz-diff:
 - changed-files:
   - any-glob-to-any-file:
     - binrz/rz-diff/*
     - librz/main/rz-diff.c
+    - binrz/man/rz-diff.1
+    - test/db/tools/rz_diff
 
 rz-find:
 - changed-files:
   - any-glob-to-any-file:
     - binrz/rz-find/*
     - librz/main/rz-find.c
+    - binrz/man/rz-find.1
+    - test/db/tools/rz_find
 
 rz-gg:
 - changed-files:
   - any-glob-to-any-file:
     - binrz/rz-gg/*
     - librz/main/rz-gg.c
+    - binrz/man/rz-gg.1
+    - test/db/tools/rz_gg*
 
 rz-hash:
 - changed-files:
   - any-glob-to-any-file:
     - binrz/rz-hash/*
     - librz/main/rz-hash.c
+    - binrz/man/rz-hash.1
+    - test/db/tools/rz_hash
 
 rz-run:
 - changed-files:
   - any-glob-to-any-file:
     - binrz/rz-run/*
     - librz/main/rz-run.c
+    - binrz/man/rz-run.1
+    - test/db/tools/rz_run
+    - test/db/archos/*/rz_run
 
 rz-asm:
 - changed-files:
   - any-glob-to-any-file:
     - binrz/rz-asm/*
     - librz/main/rz-asm.c
+    - binrz/man/rz-asm.1
+    - test/db/tools/rz_asm
 
 rz-ax:
 - changed-files:
   - any-glob-to-any-file:
     - binrz/rz-ax/*
     - librz/main/rz-ax.c
+    - binrz/man/rz-ax.1
+    - test/db/tools/rz_ax
 
 rz-sign:
 - changed-files:
   - any-glob-to-any-file:
     - binrz/rz-sign/*
     - librz/main/rz-sign.c
+    - binrz/man/rz-sign.1
+    - test/db/tools/rz_sign
 
-RzAnalysis:
+rz-test:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/arch/**/*
+    - binrz/rz-test/*
+    - binrz/man/rz-test.1
+    - test/**/*
 
-RzAsm-Assembler:
+unit-test:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/arch/**/*ass*
-    - librz/arch/p/asm/asm_x86_nz.c
+    - test/unit/**/*
 
-RzAsm-Disassembler:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/**/*dis*
-
-RzBin:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/bin/**/*
-
-RzBreakpoint:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/bp/**/*
-
-RzConfig:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/config/**/*
-
-RzCons:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/cons/**/*
-
-RzCore:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/core/**/*
-
-RzCrypto:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/crypto/**/*
-
-RzDebug:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/debug/**/*
-
-RzEgg:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/egg/**/*
-
-RzFlag:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/flag/**/*
-
-RzHash:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/hash/**/*
-
-RzIO:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/io/**/*
-
-RzLang:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/lang/**/*
-
-RzMagic:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/magic/**/*
-
-RzParse:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/p/parse/**/*
-    - librz/arch/p_gnu/parse/**/*
-
-RzDiff:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/diff/**/*
-
-RzReg:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/reg/**/*
-
-RzSearch:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/search/**/*
-
-RzSocket:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/socket/**/*
-
-RzSyscall:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/syscall/**/*
-
-RzType:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/type/**/*
-
-RzUtil:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/util/**/*
-
+# Libraries and public headers
 API:
 - changed-files:
   - any-glob-to-any-file:
     - librz/include/**/*
 
-buildsystem:
+RzArch:
 - changed-files:
   - any-glob-to-any-file:
-    - sys/**/*
+    - librz/arch/**/*
+    - librz/include/rz_{arch,asm,platform}.h
+    - librz/core/carch.c
+    - test/db/asm/**/*
+    - test/db/extras/asm/**/*
+    - test/integration/test_cpu_platform_profiles.c
 
-command:
+# Analysis shares the top level of librz/arch with the assembly, parse and platform APIs.
+RzAnalysis:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/core/cmd*
+    - librz/arch/!(aop|arch|asm*|binutils_as|deprecated*|filter|parse*|platform_*).{c,h}
+    - librz/arch/{p,p_gnu}/analysis/**/*
+    - librz/arch/isa/**/{analysis_*,*_analysis.*}
+    - librz/arch/il/**/*
+    - librz/arch/types/cc-*
+    - librz/include/rz_analysis.h
+    - librz/core/{canalysis,analysis_*}.c
+    - librz/core/cmd/cmd_analysis.c
+    - librz/core/cmd_descs/cmd_analysis.yaml
+    - test/db/analysis/**/*
+    - test/{unit,integration}/test_analysis_*
 
-documentation:
+# Only some asm plugins implement .assemble. Others only disassemble.
+RzAsm-Assembler:
 - changed-files:
   - any-glob-to-any-file:
-    - doc/**/*
-    - binrz/man/**/*
+    - librz/arch/assembler/**/*
+    - librz/arch/{aop.c,asm.c,asm_private.h,binutils_as.*}
+    - librz/arch/isa/**/{assembler,*_assembler*,assembly_*,*_ass,asm,gbasm}.*
+    - librz/arch/isa_gnu/z80/z80asm.*
+    - librz/arch/p/asm/asm_{*_as,x86_nasm,x86_nz}.c
+    - librz/arch/p/asm/asm_{8051,arm_cs,avr,bf,dalvik,dcpu16,gb,java,luac}.c
+    - librz/arch/p/asm/asm_{mips_cs,null,rl78,sh,wasm}.c
+    - librz/arch/p_gnu/asm/asm_z80_gnu.c
+    - librz/include/rz_asm.h
+    - test/unit/test_assembler.c
+
+RzAsm-Disassembler:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/{aop.c,asm.c,asm_private.h}
+    - librz/arch/isa/**/*dis.*
+    - librz/arch/isa/**/*disas*
+    - librz/arch/isa/luac/luajit/asm_*
+    - librz/arch/isa_gnu/**/*-dis.*
+    - librz/arch/isa_gnu/common_gnu/disas-asm.h
+    - librz/arch/isa_gnu/z80/z80.c
+    - librz/arch/p/asm/asm_!(*_as|x86_nasm|x86_nz).c
+    - librz/arch/p_gnu/asm/**/*
+    - librz/include/rz_asm.h
+    - librz/core/disasm.c
+    - test/db/cmd/cmd_disassembly
+
+RzParse:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/{filter.c,parse.c,parse_helper.*}
+    - librz/arch/{p,p_gnu}/parse/**/*
+    - librz/include/rz_parse.h
+    - test/unit/test_parse.c
+
+RzBin:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/bin/**/*
+    - librz/include/rz_bin{,_*}.h
+    - librz/core/cbin.c
+    - test/db/formats/**/*
+    - test/{unit,integration}/test_bin*.c
+
+RzBreakpoint:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/debug/bp*.c
+    - librz/debug/serialize_bp.c
+    - librz/debug/p/native/drx.c
+    - librz/include/rz_{bp,drx}.h
+    - test/db/archos/*/dbg_{bps*,cmdbps,wps}
+
+RzConfig:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/config/**/*
+    - librz/include/rz_config.h
+    - librz/core/cconfig.c
+    - librz/core/config/**/*
+    - test/unit/test_config.c
+
+RzCons:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/cons/**/*
+    - librz/include/rz_cons.h
+    - test/unit/test_cons*.c
+
+RzCore:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/core/**/*
+    - librz/include/rz_core.h
+    - test/unit/test_core_*.c
+
+RzCrypto:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/crypto/**/*
+    - librz/include/rz_crypto.h
+    - librz/include/rz_crypto/**/*
+    - test/unit/test_crypto.c
+
+RzDebug:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/debug/**/*
+    - librz/include/rz_debug.h
+    - librz/core/cdebug.c
+    - librz/core/cmd/cmd_debug.c
+    - librz/core/cmd_descs/cmd_debug.yaml
+    - subprojects/{ptrace-wrap,rzqnx,rzw32dbg_wrap}/**/*
+    - test/db/archos/*/{dbg*,.dbg*}
+    - test/unit/test_debug*.c
+
+RzDiff:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/diff/**/*
+    - librz/include/rz_diff.h
+    - test/unit/test_diff.c
+
+RzEgg:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/egg/**/*
+    - librz/include/rz_egg.h
+    - librz/include/sflib/**/*
+    - test/unit/test_egg_*.c
+
+RzFlag:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/flag/**/*
+    - librz/include/rz_flag.h
+    - librz/core/cflag.c
+    - test/unit/test_flags.c
+
+RzHash:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/hash/**/*
+    - librz/include/rz_hash.h
+    - librz/core/chash.c
+    - test/unit/test_hash.c
+
+RzIO:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/io/**/*
+    - librz/include/rz_io.h
+    - librz/core/cio.c
+    - subprojects/rzar/**/*
+    - test/db/io/**/*
+    - test/unit/test_io*.c
+
+RzLang:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/lang/**/*
+    - librz/include/rz_lang.h
+    - librz/core/clang.c
+
+RzMagic:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/magic/**/*
+    - librz/include/rz_magic.h
+    - test/unit/test_magic.c
+
+RzReg:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/reg/**/*
+    - librz/include/rz_reg.h
+    - librz/core/creg.c
+    - librz/debug/p/native/reg/**/*
+    - subprojects/rzgdb/include/reg/**/*
+    - test/unit/test_reg.c
+
+RzSearch:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/search/**/*
+    - librz/include/rz_search.h
+    - librz/core/csearch.c
+    - librz/core/cmd/cmd_search*.c
+    - librz/core/cmd_descs/cmd_search.yaml
+    - test/unit/test_search.c
+
+RzSocket:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/socket/**/*
+    - librz/include/rz_socket.h
+    - test/unit/test_socket.c
+
+RzSyscall:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/syscall/**/*
+    - librz/include/rz_syscall.h
+    - librz/core/csyscall.c
+    - sys/syscall_preprocessing.py
+    - test/unit/test_syscall.c
+
+RzType:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/type/**/*
+    - librz/include/rz_type.h
+    - librz/arch/types/{functions,types}-*
+    - librz/core/ctypes.c
+    - librz/include/rz_pf.h
+    - test/unit/test_type.c
+
+RzUtil:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/util/**/*
+    - librz/include/rz_util.h
+    - librz/include/rz_util/**/*
+
+RzInquiry:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/inquiry/**/*
+    - librz/include/rz_inquiry/**/*
+    - librz/core/cmd/cmd_inquiry.c
+    - test/db/inquiry/**/*
+    - test/unit/test_inquiry_*.c
+
+"RzAbstInt: Constant":
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/inquiry/absint/val_domain_constant.c
+
+RzMark:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/mark/**/*
+    - librz/include/rz_mark.h
+    - librz/core/cmark.c
+    - librz/core/cmd/cmd_mark.c
+    - librz/core/cmd_descs/cmd_mark.yaml
+    - test/db/cmd/cmd_mark
+    - test/unit/test_{marks,serialize_mark}.c
+
+RzNum:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/util/num/**/*
+    - librz/util/unum.c
+    - librz/include/rz_util/rz_num*.h
+    - subprojects/rizin-math-parser{.wrap,/**}
+    - test/unit/test_unum.c
+
+mangling:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/demangler/**/*
+    - librz/bin/bin_demangle.c
+    - librz/include/rz_demangler.h
+    - subprojects/libdemangle.wrap
+    - test/db/formats/demangling_bin
 
 RZIL:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/arch/il/*
+    - librz/arch/il/**/*
+    - librz/arch/il_trace.c
     - librz/arch/isa/**/*_il*
+    - librz/arch/isa/**/il/**/*
+    - librz/arch/isa/**/il_*
     - librz/il/**/*
     - librz/include/rz_il/**/*
     - librz/include/rz_il.h
     - librz/core/cil.c
+    - librz/inquiry/il_cache.c
+    - librz/include/rz_inquiry/rz_il_cache.h
+    - doc/{rzil,math-il-lift}.md
+    - test/db/rzil/**/*
+    - test/unit/test_{il_*,c6x_il}.c
+    - test/integration/test_analysis_il.c
+    - test/bench/bench_il.c
+
+ESIL:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/esil/**/*
+    - librz/arch/isa/**/*_esil*
+    - librz/debug/desil.c
+    - librz/include/rz_esil/**/*
+    - librz/core/cesil.c
+    - librz/core/config/cconfig_esil.c
+    - librz/core/tui/esil.c
+    - doc/esil.md
+    - binrz/man/rz-esil.7
+    - test/db/esil/**/*
 
 FLIRT:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/signature/*
-    - librz/include/rz_sign.h
+    - librz/sign/**/*
+    - librz/include/rz_{flirt,sign}.h
     - librz/core/csign.c
+    - librz/core/cmd/cmd_flirt.c
+    - librz/core/cmd_descs/cmd_flirt.yaml
+    - subprojects/sigdb.wrap
+    - test/db/cmd/cmd_signature
+    - test/unit/test_flirt.c
+
+capstone:
+- changed-files:
+  - any-glob-to-any-file:
+    - subprojects/capstone-*.wrap
+    - subprojects/packagefiles/capstone-*/**/*
+    - librz/arch/p/**/*_cs.[ch]
+    - librz/arch/p/asm/cs_helper.h
+    - librz/arch/p/analysis/analysis_sysz.c
+    - librz/arch/isa/**/*_cs.[ch]
+
+# Commands and user interface
+command:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/core/cmd/**/*
+    - librz/core/cmd_descs/**/*
+    - librz/include/rz_cmd.h
+    - test/db/cmd/**/*
+    - test/db/extras/cmd/**/*
+    - test/unit/test_{cmd,core_cmd}.c
+
+shell:
+- changed-files:
+  - any-glob-to-any-file:
+    - subprojects/rizin-shell-parser/**/*
+    - librz/core/cmd/{cmd_shell.c,rz-shell-parser-cmds.inc}
+    - librz/core/cmd_descs/cmd_shell.yaml
+    - doc/rzshell.md
+    - test/db/cmd/shell
+
+visual:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/core/tui/**/*
+    - librz/core/cmd/cmd_interactive*.c
+    - librz/core/cmd_descs/cmd_interactive*.yaml
+    - test/db/cmd/cmd_visual
+
+panel:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/core/tui/panels.c
+    - librz/core/cmd/cmd_interactive_panel.c
+    - librz/core/cmd_descs/cmd_interactive_panel.yaml
+    - librz/include/rz_util/rz_panels.h
+
+dietline:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/cons/{dietline,line,emacs_mode}.c
+    - test/unit/test_cons_line.c
+
+graph:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/core/{agraph,cagraph,cgraph}.c
+    - librz/core/tui/vmenus_graph.c
+    - librz/util/graph_*
+    - librz/include/rz_agraph.h
+    - librz/include/rz_util/rz_graph*.h
+    - test/unit/test_{agraph,graph*}.c
+    - test/integration/test_analysis_graph.c
+
+projects:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/core/project*.c
+    - librz/core/cmd/cmd_project.c
+    - librz/core/cmd_descs/cmd_project.yaml
+    - librz/include/rz_project.h
+    - test/prj/**/*
+    - test/db/cmd/project
+    - test/integration/test_*project*.c
+
+pf:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/type/pf/**/*
+    - librz/include/rz_pf.h
+    - doc/pf.md
+    - test/db/cmd/cmd_pf*
+    - test/unit/test_pf.c
+
+json:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/util/{json_*,pj,structured_data_json}.c
+    - librz/include/rz_util/rz_{json,pj}.h
+    - sys/check_cmd_json_modes.py
+    - test/db/json/**/*
+    - test/db/cmd/cmd_*json*
+    - test/unit/test_{json,pj}.c
+
+# Build, CI and documentation
+buildsystem:
+- changed-files:
+  - any-glob-to-any-file:
+    - '**/meson.build'
+    - '**/meson_options.txt'
+    - librz/*.cmake.in
+    - librz/plugins.h.in
+    - subprojects/*.wrap
+    - subprojects/packagefiles/**/*
+    - cross-compile/**/*
+    - sys/**/*
+    - dist/**/*
+    - patches/**/*
+    - Dockerfile
+    - .dockerignore
+    - snapcraft.yaml
+    - .github/meson-*.ini
+    - .github/{cmake_test,subproject_test}/**/*
+
+dependencies:
+- changed-files:
+  - any-glob-to-any-file:
+    - subprojects/*.wrap
+    - subprojects/packagefiles/**/*
+    - subprojects/{nettle,xxhash,yxml}/**/*
+    - .github/dependabot.yml
 
 infrastructure:
 - changed-files:
@@ -225,500 +562,901 @@ infrastructure:
     - .travis.yml
     - .lgtm.yml
     - .builds/**/*
-    - .github/workflows/*
+    - .github/**/*
+    - .woodpecker/**/*
+    - codecov.yml
+    - travis-*
+    - CODEOWNERS
+    - .clang-format
+    - .pylintrc
+    - .prettierignore
+    - REUSE.toml
 
-rz-test:
+github_actions:
 - changed-files:
   - any-glob-to-any-file:
-    - binrz/rz-test/*
-    - test/**/*
+    - .github/workflows/**/*
+    - .github/labeler.yml
+    - .github/dependabot.yml
 
-visual:
+documentation:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/core/tui/*
-    - librz/core/visual.c
-    - librz/core/visual_tabs.inc
-    - librz/core/vmenus.c
-    - librz/core/vmenus_graph.c
+    - doc/**/*
+    - binrz/man/**/*
+    - '**/*.md'
+    - Doxyfile
+    - examples/**/*
 
-panel:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/core/tui/*
-    - librz/core/panels.c
-
-dietline:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/cons/dietline.c
-    - librz/cons/line.c
-
+# Binary formats and debug information
 ELF:
 - changed-files:
   - any-glob-to-any-file:
     - librz/bin/format/elf/**/*
     - librz/bin/p/bin_elf*
     - librz/bin/p/bin_cgc.*
+    - librz/bin/d/elf*
+    - librz/core/config/cconfig_elf.c
+    - test/db/formats/elf/**/*
+    - test/db/formats/cgc
+    - test/db/cmd/{elf,simple-elf,cmd_pf_elf}
 
 PE:
 - changed-files:
   - any-glob-to-any-file:
     - librz/bin/format/pe/**/*
     - librz/bin/format/mdmp/**/*
-    - librz/bin/p/bin_pe*
-    - librz/bin/p/bin_mdmp.*
+    - librz/bin/p/bin_{pe,pe64,mdmp,xtr_pemixed}.*
+    - librz/bin/d/pe32
+    - test/db/formats/pe/**/*
+    - test/db/formats/mdmp
 
 Mach-O:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/bin/format/mach0/**/*
+    - librz/bin/format/{mach0,objc,xnu}/**/*
     - librz/bin/p/bin_mach0*
+    - librz/bin/p/bin_{dyldcache,symbols,xnu_kernelcache,xtr_fatmach0,xtr_sep64}.c
+    - librz/bin/d/macho
+    - test/db/formats/mach0/**/*
+    - test/db/formats/dyldcache
+    - test/db/analysis/mach0
+    - test/unit/test_bin_{mach0,cf_dict}.c
+
+COFF:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/bin/format/{coff,ecoff}/**/*
+    - librz/bin/p/bin_{coff,ecoff}.c
+    - test/db/formats/{coff,ecoff}
+
+MZ:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/bin/format/mz/**/*
+    - librz/bin/p/bin_mz.c
+    - librz/bin/d/mz
+    - test/db/formats/mz/**/*
+
+OMF:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/bin/format/omf/**/*
+    - librz/bin/p/bin_omf.c
+    - librz/arch/omf_process.c
+    - test/db/formats/omf*
+    - test/integration/test_format_omf.c
 
 DEX:
 - changed-files:
   - any-glob-to-any-file:
     - librz/bin/format/dex/**/*
     - librz/bin/p/bin_dex.*
+    - librz/bin/d/{dex,dex.h,cdex.h}
+    - librz/core/p/core_dex.c
+    - test/db/formats/dex
 
-java:
+ART:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/bin/format/java/**/*
-    - librz/bin/p/bin_java.*
-    - librz/core/p/core_java.*
-    - librz/arch/is*/java/**/*
-    - librz/arch/p/asm/_*java*_
-    - librz/arch/p/analysis/_*java*_
+    - librz/bin/p/bin_art.c
 
-X86:
+DMP:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/arch/is*/x86/**/*
-    - librz/arch/p/asm/*_x86_*
-    - librz/arch/p/analysis/*_x86_*
-    - librz/bp/p/bp_x86.c
+    - librz/bin/format/dmp/**/*
+    - librz/bin/p/bin_dmp64.c
+    - librz/debug/p/debug_dmp.c
+    - librz/io/p/io_dmp.c
+    - test/db/formats/dmp/**/*
 
-ARM:
+MDMP:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/arch/is*/arm/**/*
-    - librz/arch/p/asm/*_arm_*
-    - librz/arch/p/analysis/*_arm_*
-    - librz/debug/p/native/arm.c
-    - librz/bp/p/bp_arm.c
+    - librz/bin/format/mdmp/**/*
+    - librz/bin/p/bin_mdmp.c
+    - test/db/formats/mdmp
 
-MSP430:
+LE:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/arch/isa/msp430/**/*
-    - librz/arch/p/asm/*_msp430_*
-    - librz/arch/p/analysis/*_msp430_*
-    - librz/arch/p/arch_msp430.c
+    - librz/bin/format/le/**/*
+    - librz/bin/p/bin_le.c
+    - test/db/formats/le
 
-MIPS:
+NE:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/arch/isa/mips/**/*
-    - librz/arch/isa_gnu/mips/**/*
-    - librz/arch/p/asm/*_mips_*
-    - librz/arch/p/analysis/*_mips_*
-    - librz/bp/p/bp_mips.c
+    - librz/bin/format/ne/**/*
+    - librz/bin/p/bin_ne.c
+    - test/db/formats/ne
 
-Hexagon:
+PEF:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/arch/isa/hexagon/**/*
-    - librz/arch/p/asm/*_hexagon_*
-    - librz/arch/p/analysis/*_hexagon_*
+    - librz/bin/format/pef/**/*
+    - librz/bin/p/bin_pef.c
+    - test/db/formats/pef
 
-PPC:
+QNX:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/arch/is*/ppc/**/*
-    - librz/arch/p/asm/*_ppc_*
-    - librz/arch/p/analysis/*_ppc_*
-    - librz/bp/p/bp_ppc.c
+    - librz/bin/format/qnx/**/*
+    - librz/bin/p/bin_qnx.c
+    - test/db/formats/qnx
+    - librz/debug/p/debug_qnx.c
+    - librz/io/p/io_qnx.c
+    - subprojects/rzqnx/**/*
 
-6502:
+TE:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/arch/is*/6502/**/*
-    - librz/arch/p/asm/_*6502*_
-    - librz/arch/p/analysis/_*6502*_
+    - librz/bin/format/te/**/*
+    - librz/bin/p/bin_te.c
+    - test/db/formats/te
 
-8051:
+reloc:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/arch/is*/8051/**/*
-    - librz/arch/p/asm/_*8051*_
-    - librz/arch/p/analysis/_*8051*_
+    - librz/bin/{bobj_process_reloc,relocs_patch}.c
+    - librz/bin/format/**/*_reloc*
+    - test/db/formats/*/*reloc*
+    - test/db/formats/elf/elf-rel{arm,aarch64,mips,-*}
 
-Am29k:
+dbginfo:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/arch/is*/amd29k/**/*
-    - librz/arch/p/asm/_*amd29k*_
-    - librz/arch/p/analysis/_*amd29k*_
-
-AVR:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/avr/**/*
-    - librz/arch/p/asm/_*avr*_
-    - librz/arch/p/analysis/_*avr*_
-
-CIL:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/cil/**/*
-    - librz/arch/p/asm/_*cil*_
-    - librz/arch/p/analysis/_*cil*_
-
-CR16:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/cr16/**/*
-    - librz/arch/p/asm/_*cr16*_
-    - librz/arch/p/analysis/_*cr16*_
-
-Dalvik:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/dalvik/**/*
-    - librz/arch/p/asm/_*dalvik*_
-    - librz/arch/p/analysis/_*dalvik*_
-
-DCPU16:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/dcpu16/**/*
-    - librz/arch/p/asm/_*dcpu16*_
-    - librz/arch/p/analysis/_*dcpu16*_
-
-EBC:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/ebc/**/*
-    - librz/arch/p/asm/_*ebc*_
-    - librz/arch/p/analysis/_*ebc*_
-
-Gameboy:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/gb/**/*
-    - librz/arch/p/asm/_*gb*_
-    - librz/arch/p/analysis/_*gb*_
-
-H8300:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/h8300/**/*
-    - librz/arch/p/asm/_*h8300*_
-    - librz/arch/p/analysis/_*h8300*_
-
-i4004:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/i4004/**/*
-    - librz/arch/p/asm/_*i4004*_
-    - librz/arch/p/analysis/_*i4004*_
-
-i8080:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/i8080/**/*
-    - librz/arch/p/asm/_*i8080*_
-    - librz/arch/p/analysis/_*i8080*_
-
-LH5801:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/lh5801/**/*
-    - librz/arch/p/asm/_*lh5801*_
-    - librz/arch/p/analysis/_*lh5801*_
-
-LM32:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/lm32/**/*
-    - librz/arch/p/asm/_*lm32*_
-    - librz/arch/p/analysis/_*lm32*_
-
-LUA:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/luac/**/*
-    - librz/arch/p/asm/_*luac*_
-    - librz/arch/p/analysis/_*luac*_
-
-MCORE:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/mcore/**/*
-    - librz/arch/p/asm/_*mcore*_
-    - librz/arch/p/analysis/_*mcore*_
-
-MCS96:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/mcs96/**/*
-    - librz/arch/p/asm/_*mcs96*_
-    - librz/arch/p/analysis/_*mcs96*_
-
-OR1K:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/or1k/**/*
-    - librz/arch/p/asm/_*or1k*_
-    - librz/arch/p/analysis/_*or1k*_
-
-PIC:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/pic/**/*
-    - librz/arch/p/asm/_*pic*_
-    - librz/arch/p/analysis/_*pic*_
-
-Propeller:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/propeller/**/*
-    - librz/arch/p/asm/_*propeller*_
-    - librz/arch/p/analysis/_*propeller*_
-
-PYC:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/pyc/**/*
-    - librz/arch/p/asm/_*pyc*_
-    - librz/arch/p/analysis/_*pyc*_
-
-RL78:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/rl78/**/*
-    - librz/arch/p/asm/_*rl78*_
-    - librz/arch/p/analysis/_*rl78*_
-
-RSP:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/rsp/**/*
-    - librz/arch/p/asm/_*rsp*_
-    - librz/arch/p/analysis/_*rsp*_
-
-RX:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/rx/**/*
-    - librz/arch/p/asm/_*rx*_
-    - librz/arch/p/analysis/_*rx*_
-
-SH:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/sh/**/*
-    - librz/arch/p/asm/_*sh*_
-    - librz/arch/p/analysis/_*sh*_
-
-SNES:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/snes/**/*
-    - librz/arch/p/asm/_*snes*_
-    - librz/arch/p/analysis/_*snes*_
-
-SPC700:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/spc700/**/*
-    - librz/arch/p/asm/_*spc700*_
-    - librz/arch/p/analysis/_*spc700*_
-
-TMS320:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/tms320/**/*
-    - librz/arch/p/asm/_*tms320*_
-    - librz/arch/p/analysis/_*tms320*_
-
-TriCore:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/tricore/**/*
-    - librz/arch/p/asm/_*tricore*_
-    - librz/arch/p/analysis/_*tricore*_
-
-V810:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/v810/**/*
-    - librz/arch/p/asm/_*v810*_
-    - librz/arch/p/analysis/_*v810*_
-
-V850:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/v850/**/*
-    - librz/arch/p/asm/_*v850*_
-    - librz/arch/p/analysis/_*v850*_
-
-WASM:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/wasm/**/*
-    - librz/arch/p/asm/_*wasm*_
-    - librz/arch/p/analysis/_*wasm*_
-
-XAP:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/is*/xap/**/*
-    - librz/arch/p/asm/_*xap*_
-    - librz/arch/p/analysis/_*xap*_
-
-ARC:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/p/asm/_*arc*_
-    - librz/arch/p/analysis/_*arc*_
-    - librz/arch/is*/arc/**/*
-
-CRIS:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/p/asm/_*cris*_
-    - librz/arch/p/analysis/_*cris*_
-    - librz/arch/is*/cris/**/*
-
-HPPA:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/p/asm/_*hppa*_
-    - librz/arch/p/analysis/_*hppa*_
-    - librz/arch/is*/hppa/**/*
-
-LANAI:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/p/asm/_*lanai*_
-    - librz/arch/p/analysis/_*lanai*_
-    - librz/arch/is*/lanai/**/*
-
-NIOS:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/p/asm/_*nios*_
-    - librz/arch/p/analysis/_*nios*_
-    - librz/arch/is*/nios/**/*
-
-RISC-V:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/p/asm/_*riscv*_
-    - librz/arch/p/analysis/_*riscv*_
-    - librz/arch/is*/riscv/**/*
-
-SPARC:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/p/asm/_*sparc*_
-    - librz/arch/p/analysis/_*sparc*_
-    - librz/arch/is*/sparc/**/*
-
-VAX:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/p/asm/_*vax*_
-    - librz/arch/p/analysis/_*vax*_
-    - librz/arch/is*/vax/**/*
-
-Xtensa:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/p/asm/_*xtensa*_
-    - librz/arch/p/analysis/_*xtensa*_
-    - librz/arch/is*/xtensa/**/*
-
-Z80:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/p/asm/_*z80*_
-    - librz/arch/p/analysis/_*z80*_
-    - librz/arch/is*/z80/**/*
-
-ESIL:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/esil/*
-    - librz/debug/p/debug_esil.c
-    - librz/debug/desil.c
-    - librz/core/cil.c
+    - librz/bin/{dbginfo,stabs}.c
+    - librz/bin/{dwarf,pdb}/**/*
+    - librz/include/rz_bin_{source_line,stabs,dwarf}.h
+    - librz/include/rz_pdb.h
+    - librz/arch/{dwarf,pdb}_process.c
+    - test/integration/test_{dwarf*,pdb,stabs}.c
+    - test/db/cmd/{dwarf,stabs}
 
 DWARF:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/bin/dwarf/*
+    - librz/bin/dwarf/**/*
     - librz/arch/dwarf_process.c
+    - librz/arch/isa/**/*_dwarf_*
+    - librz/include/rz_bin_dwarf.h
+    - test/db/cmd/dwarf
+    - test/db/extras/cmd/dwarf*
+    - test/{integration,unit}/test_*dwarf*.c
 
 PDB:
 - changed-files:
   - any-glob-to-any-file:
     - librz/bin/pdb/**/*
     - librz/include/rz_pdb.h
-    - librz/arch/type_pdb.c
+    - librz/arch/pdb_process.c
     - librz/core/cpdb.c
+    - librz/core/config/cconfig_pdb.c
+    - test/db/formats/pdb
+    - test/db/cmd/cmd_idp
+    - test/{integration,unit}/test_pdb.c
 
+# Architectures
+# Match both plain and suffixed plugin names, e.g. arch_arm_cs.c and analysis_8051.c.
+# The globstar also covers the asm, analysis and parse subdirectories.
+"6502":
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/6502/**/*
+    - librz/arch/p/**/*_6502[._]*
+    - librz/arch/opcodes/6502.sdb.txt
+    - test/db/{analysis,asm,esil,rzil}/6502
+
+"8051":
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/8051/**/*
+    - librz/arch/p/**/*_8051[._]*
+    - librz/arch/opcodes/8051.sdb.txt
+    - librz/bin/format/omf/omf51.*
+    - test/db/{analysis,asm,esil,rzil}/8051
+
+Alpha:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/alpha/**/*
+    - librz/arch/p/**/*_alpha[._]*
+    - librz/debug/p/native/linux_alpha.c
+    - librz/debug/p/native/reg/linux-alpha.h
+    - test/db/{analysis,asm,esil,rzil}/alpha
+
+Am29k:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/amd29k/**/*
+    - librz/arch/p/**/*_amd29k[._]*
+    - test/db/{analysis,asm,esil,rzil}/amd29k{,_*}
+
+ARC:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa_gnu/arc/**/*
+    - librz/arch/p_gnu/**/*_arc[._]*
+    - librz/arch/opcodes/arc.sdb.txt
+    - test/db/{analysis,asm,esil,rzil}/arc{,_*}
+
+ARM:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/arm/**/*
+    - librz/arch/p/**/*_arm[._]*
+    - librz/arch/assembler/arch_arm.c
+    - librz/arch/opcodes/arm.sdb.txt
+    - librz/arch/types/{cc,types}-arm-*
+    - subprojects/rzgdb/include/reg/arm*.h
+    - librz/arch/platforms/arm-*
+    - librz/bin/format/elf/elf*_arm.c
+    - librz/debug/p/native/{arm,*_arm*,*_aarch64}.c
+    - librz/debug/p/native/reg/*-arm*.h
+    - librz/egg/emit/arm.c
+    - librz/include/sflib/*-arm-*/**/*
+    - librz/syscall/d/*-arm-*
+    - test/db/formats/elf/{arm,thumb,elf-relarm,elf-relaarch64}
+    - test/db/formats/mach0/{arm64e,thumb}
+    - test/db/formats/pe/arm
+    - test/db/analysis/{golang_arm,thumb}
+    - test/db/archos/*-arm*/**/*
+    - test/db/{analysis,asm,esil,rzil}/arm{,32,64,_*}
+
+AVR:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/avr/**/*
+    - librz/arch/p/**/*_avr[._]*
+    - librz/arch/opcodes/avr.sdb.txt
+    - librz/arch/types/cc-avr-*
+    - subprojects/rzgdb/include/reg/avr*.h
+    - librz/arch/cpus/avr-*
+    - librz/reg/d/avr-*
+    - librz/bin/p/bin_avr.c
+    - doc/avr.md
+    - test/db/formats/avr
+    - test/db/formats/elf/{avr,elf-rel-avr}
+    - test/unit/test_analysis_avr.c
+    - test/db/{analysis,asm,esil,rzil}/avr
+
+BPF:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/p/**/*_{bpf,cbpf}[._]*
+    - test/db/{analysis,asm,esil,rzil}/{bpf,cbpf}
+
+Brainfuck:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/p/**/*_bf[._]*
+    - librz/bin/p/bin_bf.c
+    - test/db/formats/bf
+    - test/db/{analysis,asm,esil,rzil}/bf
+
+C166:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/c166/**/*
+    - librz/arch/p/**/*_c166[._]*
+    - librz/arch/opcodes/c166.sdb.txt
+    - librz/arch/types/cc-c166-*
+    - librz/arch/cpus/c166-*
+    - librz/bin/format/c166/**/*
+    - librz/bin/format/omf/omf166.*
+    - librz/bin/p/bin_c166.c
+    - test/db/formats/{c166_raw,omf_166}
+    - test/unit/test_bin_c166.c
+    - test/db/{analysis,asm,esil,rzil}/c166{,_*}
+
+CHIP-8:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/p/**/*_chip8[._]*
+    - librz/arch/opcodes/chip8.sdb.txt
+    - test/db/{analysis,asm,esil,rzil}/chip8
+
+CIL:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/cil/**/*
+    - librz/arch/p/**/*_cil[._]*
+    - librz/bin/format/dotnet/**/*
+    - librz/bin/format/pe/pe*_clr.c
+    - test/db/formats/msil
+    - test/db/formats/pe/dotnet*
+    - test/integration/test_bin_dotnet.c
+    - test/db/{analysis,asm,esil,rzil}/cil
+
+CR16:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/cr16/**/*
+    - librz/arch/p/**/*_cr16[._]*
+    - test/db/{analysis,asm,esil,rzil}/cr16
+
+CRIS:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa_gnu/cris/**/*
+    - librz/arch/p_gnu/**/*_cris[._]*
+    - librz/arch/isa_gnu/common_gnu/*/cris.h
+    - test/db/{analysis,asm,esil,rzil}/cris
+
+Dalvik:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/dalvik/**/*
+    - librz/arch/p/**/*_dalvik[._]*
+    - librz/arch/opcodes/dalvik.sdb.txt
+    - test/db/{analysis,asm,esil,rzil}/dalvik
+
+DCPU16:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/dcpu16/**/*
+    - librz/arch/p/**/*_dcpu16[._]*
+
+EBC:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/ebc/**/*
+    - librz/arch/p/**/*_ebc[._]*
+    - test/db/{analysis,asm,esil,rzil}/ebc
+
+Gameboy:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/gb/**/*
+    - librz/arch/p/**/*_gb[._]*
+    - librz/bin/format/nin/gb*.h
+    - librz/bin/p/bin_ningb*.c
+    - test/db/formats/{gbc,gba}
+    - test/db/{analysis,asm,esil,rzil}/gb
+
+H8300:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/h8300/**/*
+    - librz/arch/p/**/*_h8300[._]*
+    - librz/arch/types/cc-h8300-*
+    - test/unit/test_analysis_h8300.c
+    - test/db/{analysis,asm,esil,rzil}/h8300{,_*}
+
+H8500:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/h8500/**/*
+    - librz/arch/p/**/*_h8500[._]*
+    - test/db/{analysis,asm,esil,rzil}/h8500
+
+Hexagon:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/hexagon/**/*
+    - librz/arch/p/**/*_hexagon[._]*
+    - librz/arch/types/cc-hexagon-*
+    - test/db/{analysis,asm,esil,rzil}/hexagon
+
+HPPA:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/hppa/**/*
+    - librz/arch/p/**/*_hppa[._]*
+    - librz/arch/types/cc-hppa-*
+    - librz/arch/isa_gnu/common_gnu/*/hppa.h
+    - test/db/formats/elf/hppa
+    - test/db/{analysis,asm,esil,rzil}/hppa
+
+i4004:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/i4004/**/*
+    - librz/arch/p/**/*_i4004[._]*
+    - librz/arch/opcodes/i4004.sdb.txt
+    - test/db/{analysis,asm,esil,rzil}/i4004
+
+i8080:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/i8080/**/*
+    - librz/arch/p/**/*_i8080[._]*
+    - librz/arch/opcodes/i8080.sdb.txt
+    - test/db/{analysis,asm,esil,rzil}/i8080
+
+java:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/java/**/*
+    - librz/arch/p/**/*_java[._]*
+    - librz/arch/opcodes/java.sdb.txt
+    - librz/bin/format/java/**/*
+    - librz/bin/p/bin_java.c
+    - librz/core/p/core_java.c
+    - test/db/formats/java
+    - test/db/{analysis,asm,esil,rzil}/java
+
+LANAI:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa_gnu/lanai/**/*
+    - librz/arch/p_gnu/**/*_lanai[._]*
+    - librz/arch/isa_gnu/common_gnu/*/lanai.h
+
+LH5801:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/lh5801/**/*
+    - librz/arch/p/**/*_lh5801[._]*
+    - librz/arch/opcodes/LH5801.sdb.txt
+    - test/db/{analysis,asm,esil,rzil}/lh5801
+
+LM32:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/lm32/**/*
+    - librz/arch/p/**/*_lm32[._]*
+    - librz/arch/opcodes/lm32.sdb.txt
+    - subprojects/rzgdb/include/reg/lm32*.h
+    - test/db/{analysis,asm,esil,rzil}/lm32
+
+LoongArch:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/loongarch/**/*
+    - librz/arch/p/**/*_loongarch[._]*
+    - librz/debug/p/native/reg/*-loongarch*.h
+    - test/db/{analysis,asm,esil,rzil}/loongarch
+
+LUA:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/luac/**/*
+    - librz/arch/p/**/*_luac[._]*
+    - librz/arch/luac_process.c
+    - librz/bin/format/luac/**/*
+    - librz/bin/p/bin_luac.c
+    - test/db/formats/luac/**/*
+    - test/db/formats/luajit
+    - test/db/{analysis,asm,esil,rzil}/{luac*,luajit}
+
+M680x:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/p/**/*_m680x[._]*
+    - test/db/{analysis,asm,esil,rzil}/m680x
+
+M68K:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/m68k/**/*
+    - librz/arch/p/**/*_m68k[._]*
+    - librz/arch/opcodes/m68k.sdb.txt
+    - librz/arch/types/cc-m68k-*
+    - test/db/formats/elf/m68k
+    - test/db/extras/cmd/m68k
+    - test/unit/test_analysis_m68k.c
+    - test/db/{analysis,asm,esil,rzil}/m68k{,_*}
+
+Malbolge:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/p/**/*_malbolge[._]*
+    - librz/arch/opcodes/malbolge.sdb.txt
+
+MCORE:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/mcore/**/*
+    - librz/arch/p/**/*_mcore[._]*
+    - test/db/{analysis,asm,esil,rzil}/mcore
+
+MCS96:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/mcs96/**/*
+    - librz/arch/p/**/*_mcs96[._]*
+    - librz/bin/format/omf/omf96.*
+    - test/db/formats/omf_96
+    - test/db/{analysis,asm,esil,rzil}/mcs96{,_*}
+
+MIL-STD-1750:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/milstd1750/**/*
+    - librz/arch/p/**/*_milstd1750[._]*
+    - test/db/formats/milstd1750
+    - test/db/{analysis,asm,esil,rzil}/milstd1750
+
+MIPS:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/mips/**/*
+    - librz/arch/p/**/*_mips[._]*
+    - librz/arch/opcodes/mips.sdb.txt
+    - librz/arch/types/cc-mips-*
+    - librz/arch/isa_gnu/common_gnu/*/mips.h
+    - subprojects/rzgdb/include/reg/mips*.h
+    - librz/bin/format/elf/{elf*_mips_got,nanomips_elf}.*
+    - librz/debug/p/native/*_mips*.c
+    - librz/debug/p/native/reg/*-mips*.h
+    - librz/syscall/d/*-mips-*
+    - test/db/formats/elf/{mips,elf-relmips}
+    - test/db/{analysis,asm,esil,rzil}/mips{,_*}
+
+MSP430:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/msp430/**/*
+    - librz/arch/p/**/*_msp430[._]*
+    - librz/arch/opcodes/msp430.sdb.txt
+    - librz/arch/types/cc-msp430-*
+    - test/db/{analysis,asm,esil,rzil}/msp430
+
+OR1K:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/or1k/**/*
+    - librz/arch/p/**/*_or1k[._]*
+    - test/db/{analysis,asm,esil,rzil}/or1k
+
+PIC:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/pic/**/*
+    - librz/arch/p/**/*_pic[._]*
+    - librz/arch/opcodes/pic18c.sdb.txt
+    - test/db/formats/elf/pic
+    - test/db/{analysis,asm,esil,rzil}/pic{,_*}
+
+PPC:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/ppc/**/*
+    - librz/arch/p/**/*_ppc[._]*
+    - librz/arch/opcodes/ppc.sdb.txt
+    - librz/arch/types/cc-ppc-*
+    - librz/arch/isa_gnu/common_gnu/*/ppc.h
+    - librz/debug/p/native/*_ppc.c
+    - librz/debug/p/native/reg/*-ppc*.h
+    - test/db/archos/*-ppc*/**/*
+    - test/db/{analysis,asm,esil,rzil}/ppc{,32,64,_*}
+
+Propeller:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/propeller/**/*
+    - librz/arch/p/**/*_propeller[._]*
+    - librz/arch/opcodes/propeller.sdb.txt
+
+PYC:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/pyc/**/*
+    - librz/arch/p/**/*_pyc[._]*
+    - librz/bin/format/pyc/**/*
+    - librz/bin/p/bin_pyc.c
+    - test/db/formats/pyc
+
+RISC-V:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/riscv/**/*
+    - librz/arch/p/**/*_riscv[._]*
+    - librz/arch/opcodes/riscv.sdb.txt
+    - librz/arch/types/cc-riscv-*
+    - subprojects/rzgdb/include/reg/riscv*.h
+    - librz/debug/p/native/*_riscv*.c
+    - librz/debug/p/native/reg/*-riscv*.h
+    - doc/examples/cross_builds/*-riscv*.ini
+    - sys/riscv_extension_parser_generator.py
+    - .github/riscv*-qemu-setup-all.sh
+    - test/db/archos/*-riscv*/**/*
+    - test/db/formats/elf/{elf-riscv*,riscv*}
+    - test/db/{analysis,asm,esil,rzil}/riscv{,_*}
+
+RL78:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/rl78/**/*
+    - librz/arch/p/**/*_rl78[._]*
+    - librz/arch/opcodes/rl78.sdb.txt
+    - test/db/{analysis,asm,esil,rzil}/rl78
+
+RSP:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/rsp/**/*
+    - librz/arch/p/**/*_rsp[._]*
+
+RX:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/rx/**/*
+    - librz/arch/p/**/*_rx[._]*
+    - librz/arch/opcodes/rx.sdb.txt
+    - librz/arch/types/cc-rx-*
+    - test/db/{analysis,asm,esil,rzil}/rx
+
+SH:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/sh/**/*
+    - librz/arch/p/**/*_sh[._]*
+    - librz/arch/assembler/arch_sh.c
+    - librz/arch/opcodes/sh.sdb.txt
+    - librz/arch/types/cc-sh-*
+    - subprojects/rzgdb/include/reg/sh*.h
+    - test/db/{analysis,asm,esil,rzil}/sh{,3,_*}
+
+SNES:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/snes/**/*
+    - librz/arch/p/**/*_snes[._]*
+    - librz/bin/p/bin_ninsnes.c
+    - test/db/formats/sfc
+    - test/db/{analysis,asm,esil,rzil}/snes{,_*}
+
+SPARC:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/sparc/**/*
+    - librz/arch/p/**/*_sparc[._]*
+    - librz/arch/opcodes/sparc.sdb.txt
+    - librz/arch/types/cc-sparc-*
+    - librz/syscall/d/*-sparc-*
+    - test/db/formats/elf/sparc
+    - test/db/{analysis,asm,esil,rzil}/sparc{,_*}
+
+SPC700:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/spc700/**/*
+    - librz/arch/p/**/*_spc700[._]*
+    - librz/arch/types/cc-spc700-*
+    - librz/bin/format/spc700/**/*
+    - librz/bin/p/bin_spc700.c
+    - test/db/formats/spc700
+    - test/db/{analysis,asm,esil,rzil}/spc700
+
+SystemZ:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/p/**/*_sysz[._]*
+    - librz/arch/opcodes/sysz.sdb.txt
+    - librz/arch/types/cc-sysz-*
+    - librz/debug/p/native/reg/*-s390x.h
+    - cross-compile/s390x.txt
+    - test/db/archos/*-sysz/**/*
+    - doc/examples/cross_builds/*-s390x.ini
+    - test/db/{analysis,asm,esil,rzil}/sysz
+
+TMS320:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/tms320/**/*
+    - librz/arch/p/**/*_tms320[._]*
+    - librz/arch/opcodes/tms320.sdb.txt
+    - librz/arch/types/cc-tms320-*
+    - test/unit/test_{c6x,tms320}_*.c
+    - test/db/formats/elf/tms320
+    - test/db/{analysis,asm,esil,rzil}/tms320{,.*,_*}
+
+TriCore:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/tricore/**/*
+    - librz/arch/p/**/*_tricore[._]*
+    - librz/arch/opcodes/tricore.sdb.txt
+    - librz/arch/types/cc-tricore-*
+    - subprojects/rzgdb/include/reg/tricore*.h
+    - test/db/{analysis,asm,esil,rzil}/tricore
+
+V810:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/v810/**/*
+    - librz/arch/p/**/*_v810[._]*
+    - librz/arch/opcodes/v810.sdb.txt
+    - librz/arch/types/cc-v810-*
+    - test/db/{analysis,asm,esil,rzil}/v810
+
+V850:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/v850/**/*
+    - librz/arch/p/**/*_v850[._]*
+    - librz/arch/opcodes/v850.sdb.txt
+    - librz/arch/types/cc-v850-*
+    - subprojects/rzgdb/include/reg/v850*.h
+    - test/db/formats/elf/v850
+    - test/db/{analysis,asm,esil,rzil}/v850
+
+VAX:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/vax/**/*
+    - librz/arch/p/**/*_vax[._]*
+    - test/db/{analysis,asm,esil,rzil}/vax
+
+WASM:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/wasm/**/*
+    - librz/arch/p/**/*_wasm[._]*
+    - librz/bin/format/wasm/**/*
+    - librz/bin/p/bin_wasm.c
+    - test/db/formats/web_assembly
+    - test/db/{analysis,asm,esil,rzil}/wasm
+
+X86:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/x86/**/*
+    - librz/arch/p/**/*_x86[._]*
+    - librz/arch/assembler/arch_x86.c
+    - librz/arch/opcodes/x86.sdb.txt
+    - librz/arch/types/{cc,types}-x86-*
+    - subprojects/rzgdb/include/reg/x86*.h
+    - librz/arch/platforms/x86-*
+    - librz/debug/p/native/*_x86*.c
+    - librz/debug/p/native/drx.c
+    - librz/include/rz_drx.h
+    - librz/debug/p/native/{bt,reg}/*-x{86,64}*
+    - librz/egg/emit/x{86,64}.c
+    - librz/include/sflib/*-x86-*/**/*
+    - librz/syscall/d/*-x86-*
+    - test/db/archos/*-x{86,64}/**/*
+    - test/db/formats/elf/elf-rel-x86*
+    - test/db/extras/asm/x86.*
+    - test/db/{analysis,asm,esil,rzil}/x86{,_*}
+
+XAP:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/xap/**/*
+    - librz/arch/p/**/*_xap[._]*
+    - test/db/{analysis,asm,esil,rzil}/xap{,_*}
+
+XCore:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/p/**/*_xcore[._]*
+    - test/db/{analysis,asm,esil,rzil}/xcore
+
+Xtensa:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa/xtensa/**/*
+    - librz/arch/p/**/*_xtensa[._]*
+    - librz/arch/opcodes/xtensa.sdb.txt
+    - librz/arch/types/cc-xtensa-*
+    - librz/arch/isa_gnu/common_gnu/*/xtensa.h
+    - test/db/{analysis,asm,esil,rzil}/xtensa{,_*}
+
+Z80:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/isa_gnu/z80/**/*
+    - librz/arch/p_gnu/**/*_z80[._]*
+    - librz/arch/opcodes/z80.sdb.txt
+    - test/db/{analysis,asm,esil,rzil}/z80
+
+# Debuggers and platforms
 GDB:
 - changed-files:
   - any-glob-to-any-file:
     - subprojects/rzgdb/**/*
     - librz/io/p/io_gdb.c
     - librz/debug/p/debug_gdb.c
+    - doc/gdb.md
+    - test/scripts/gdb*
+    - test/db/archos/*/dbg_gdb*
 
 WinDbg:
 - changed-files:
   - any-glob-to-any-file:
     - subprojects/rzwinkd/**/*
-    - librz/io/p/io_winkd.c
-    - librz/io/p/io_windbg.c
-    - librz/debug/p/debug_winkd.c
-    - librz/debug/p/debug_windbg.c
+    - librz/io/p/io_{winkd,windbg}.c
+    - librz/debug/p/debug_{winkd,windbg}.c
+    - librz/debug/p/common_winkd.*
+    - doc/windbg.md
+
+heap:
+- changed-files:
+  - any-glob-to-any-file:
+    - subprojects/rzheap/**/*
+    - librz/core/{heap_*,windows_heap_*}.c
+    - librz/core/cmd/cmd_windows_heap.c
+    - librz/core/cmd_descs/cmd_heap.yaml
+    - librz/include/rz_{heap_*,windows_heap,jemalloc_types}.h
+    - test/db/cmd/cmd_heap_*
+    - test/db/archos/*/dbg_dmh*
+
+Android:
+- changed-files:
+  - any-glob-to-any-file:
+    - .github/meson-android-*.ini
+    - librz/arch/types/*-android*
+    - librz/debug/p/native/android_*.c
+    - librz/bin/p/bin_{art,bootimg}.c
+    - test/db/formats/bootimg
 
 BSD:
 - changed-files:
   - any-glob-to-any-file:
+    - .builds/*bsd.yml
     - librz/debug/p/native/bsd/**/*
+    - librz/debug/p/native/{*bsd,dragonfly}.c
     - librz/debug/p/native/reg/*bsd*
     - librz/syscall/d/*bsd*
+    - test/db/archos/*bsd-*/**/*
+
+Linux:
+- changed-files:
+  - any-glob-to-any-file:
+    - librz/arch/types/*-linux*
+    - librz/debug/p/native/linux/**/*
+    - librz/debug/p/native/linux_*.c
+    - librz/debug/p/native/reg/linux-*
+    - librz/include/sflib/linux-*/**/*
+    - librz/syscall/d/linux-*
+    - test/db/archos/linux-*/**/*
+
+macOS:
+- changed-files:
+  - any-glob-to-any-file:
+    - .woodpecker/macos-*.yml
+    - binrz/rizin/*macos*
+    - dist/macos/**/*
+    - sys/macos-cert.sh
+    - librz/arch/types/*-macos*
+    - librz/debug/p/native/xnu/**/*
+    - librz/debug/p/native/{apple_*,darwin,maps/darwin}.c
+    - librz/debug/p/native/reg/darwin-*
+    - librz/include/sflib/darwin-*/**/*
+    - librz/io/p/io_mach.c
+    - librz/syscall/d/darwin-*
+    - test/db/archos/darwin-*/**/*
 
 Windows:
 - changed-files:
   - any-glob-to-any-file:
-    - librz/arch/d/*windows*
-    - librz/io/p/io_rzk_windows.*
+    - dist/windows/**/*
+    - sys/cross-*-windows.txt
+    - librz/arch/types/*-windows*
+    - librz/debug/p/common_windows.*
+    - librz/debug/p/native/windows.c
     - librz/debug/p/native/windows/**/*
-    - librz/debug/p/native/maps/windows*
-    - librz/debug/p/native/reg/windows*
-    - librz/core/windows_heap.c
+    - librz/debug/p/native/{bt,maps,reg}/windows*
+    - librz/core/{heap_windows,windows_heap_live_debug}.c
+    - librz/core/cmd/cmd_windows_heap.c
+    - librz/include/rz_windows*.h
+    - librz/io/p/io_w32*.c
     - librz/syscall/d/windows*
-
-MacOS:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/arch/d/*macos*
-    - librz/debug/p/native/xnu/**/*
-    - librz/debug/p/native/maps/darwin.c
-    - librz/debug/p/native/darwin.c
-    - librz/syscall/d/darwin*
-
-RzInquiry:
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/inquiry/**/*
-
-"RzAbstInt: Constant":
-- changed-files:
-  - any-glob-to-any-file:
-    - librz/inquiry/absint/val_domain_constant.c
+    - librz/util/w32-sys.c
+    - subprojects/rzw32dbg_wrap/**/*
+    - subprojects/rzheap/rz_windows/**/*
+    - test/db/archos/windows-*/**/*
