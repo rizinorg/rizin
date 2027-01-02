@@ -1086,7 +1086,8 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				return std_32bit_2reg(ao, m, false);
 			}
 
-			if (num > 4095) {
+			// addw has no flag-setting form
+			if ((m & S_BIT) || num > 4095) {
 				return -1;
 			}
 
@@ -1175,6 +1176,9 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		case THUMB_REG_REG_CONST: {
 			ao->o = 0x40f10000;
 			ao->o |= getthimmed12(ao->a[2], &err);
+			if (err) {
+				return -1;
+			}
 			return std_32bit_2reg(ao, m, false);
 		} break;
 		case THUMB_REG_REG: {
@@ -1257,6 +1261,9 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 			// intentional fallthrough
 		case THUMB_REG_REG_CONST: {
 			ut32 imm = getthimmed12(ao->a[2], &err);
+			if (err) {
+				return -1;
+			}
 			ao->o = 0x00f00000;
 			ao->o |= imm;
 			return std_32bit_2reg(ao, m, false);
@@ -1478,6 +1485,9 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		case THUMB_REG_REG_CONST: {
 			ao->o = 0x20f00000;
 			ao->o |= getthimmed12(ao->a[2], &err);
+			if (err) {
+				return -1;
+			}
 			return std_32bit_2reg(ao, m, false);
 		} break;
 		case THUMB_REG_REG_SHIFT: {
@@ -1601,6 +1611,9 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		case THUMB_REG_CONST: {
 			ut8 reg1 = getreg(ao->a[0]);
 			ut32 num = getthimmed12(ao->a[1], &err);
+			if (err) {
+				return -1;
+			}
 			ao->o = 0x10f1000f;
 			ao->o |= reg1 << 24;
 			ao->o |= num;
@@ -1634,6 +1647,9 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				return 2;
 			}
 			num = getthimmed12(ao->a[1], &err);
+			if (err) {
+				return -1;
+			}
 			ao->o = 0xb0f1000f;
 			ao->o |= reg1 << 24;
 			ao->o |= num;
@@ -2660,9 +2676,21 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				return 2;
 			}
 
+			ut32 thnum = getthimmed12(ao->a[1], &err);
+			if (err) {
+				// `mov` without flags can still use the 16-bit immediate form (movw)
+				ut32 wnum = getnum(ao->a[1], &err);
+				if ((m & S_BIT) || wnum > UT16_MAX) {
+					return -1;
+				}
+				ao->o = 0x40f20000;
+				ao->o |= reg1;
+				ao->o |= getthzeroimmed16(wnum);
+				return 4;
+			}
 			ao->o = 0x4ff00000;
 			ao->o |= reg1;
-			ao->o |= getthimmed12(ao->a[1], &err);
+			ao->o |= thnum;
 			if (m & S_BIT) {
 				ao->o |= 1 << 28;
 			}
@@ -4613,7 +4641,8 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				return std_32bit_2reg(ao, m, false);
 			}
 
-			if (num > 4096) {
+			// subw has no flag-setting form
+			if ((m & S_BIT) || num > 4095) {
 				return -1;
 			}
 
