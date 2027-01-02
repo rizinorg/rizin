@@ -4,6 +4,7 @@
 
 #include <rz_bin.h>
 #include <rz_type.h>
+#include <rz_types_overflow.h>
 #include <string.h>
 #include <rz_demangler.h>
 #include <mspack.h>
@@ -150,7 +151,15 @@ static RzPVector /*<RzPdbMsfStream *>*/ *pdb7_extract_streams(RzPdb *pdb, RzPdbM
 			rz_pvector_set(streams, stream->stream_idx, stream);
 			continue;
 		}
-		ut8 *stream_data = (ut8 *)malloc((size_t)stream->blocks_num * pdb->super_block->block_size);
+		if (stream->blocks_num > pdb->super_block->num_blocks ||
+			SZT_MUL_OVFCHK(stream->blocks_num, pdb->super_block->block_size)) {
+			RZ_FREE(stream);
+			rz_pvector_free(streams);
+			RZ_LOG_ERROR("Error stream size.\n");
+			return NULL;
+		}
+		size_t stream_alloc_size = (size_t)stream->blocks_num * pdb->super_block->block_size;
+		ut8 *stream_data = (ut8 *)malloc(stream_alloc_size);
 		if (!stream_data) {
 			RZ_FREE(stream);
 			rz_pvector_free(streams);
@@ -165,8 +174,13 @@ static RzPVector /*<RzPdbMsfStream *>*/ *pdb7_extract_streams(RzPdb *pdb, RzPdbM
 				rz_pvector_free(streams);
 				return NULL;
 			}
-			rz_buf_seek(pdb->buf, (long long)block_idx * pdb->super_block->block_size, RZ_BUF_SET);
-			rz_buf_read(pdb->buf, stream_data + j * pdb->super_block->block_size, pdb->super_block->block_size);
+			ut64 block_off = (ut64)block_idx * pdb->super_block->block_size;
+			if (rz_buf_read_at(pdb->buf, block_off, stream_data + j * (size_t)pdb->super_block->block_size, pdb->super_block->block_size) != (st64)pdb->super_block->block_size) {
+				RZ_FREE(stream);
+				RZ_FREE(stream_data);
+				rz_pvector_free(streams);
+				return NULL;
+			}
 		}
 		stream->stream_data = rz_buf_new_with_pointers(stream_data, stream->stream_size, true);
 		if (!stream->stream_data) {
@@ -186,23 +200,25 @@ error_memory:
 
 static RzPdbMsfStreamDirectory *pdb7_extract_msf_stream_directory(RzPdb *pdb) {
 	// Get block map
-	ut32 block_num = count_blocks(pdb->super_block->num_directory_bytes, pdb->super_block->block_size);
-	if (!block_num) {
-		RZ_LOG_ERROR("Error block map size.\n");
+	ut64 block_num = count_blocks(pdb->super_block->num_directory_bytes, pdb->super_block->block_size);
+	if (SZT_MUL_OVFCHK(sizeof(ut32), block_num) ||
+		SZT_MUL_OVFCHK(block_num, pdb->super_block->block_size)) {
+		RZ_LOG_ERROR("Error stream directory size.\n");
 		goto error;
 	}
-	rz_buf_seek(pdb->buf, (long long)pdb->super_block->block_size * pdb->super_block->block_map_addr, RZ_BUF_SET);
-	ut32 *block_map = (ut32 *)malloc(sizeof(ut32) * block_num);
+	size_t stream_directory_len = (size_t)block_num * pdb->super_block->block_size;
+	ut64 block_map_off = (ut64)pdb->super_block->block_size * pdb->super_block->block_map_addr;
+	ut32 *block_map = (ut32 *)malloc(sizeof(ut32) * (size_t)block_num);
 	if (!block_map) {
 		goto error_memory;
 	}
 	for (size_t i = 0; i < block_num; i++) {
 		ut32 block_idx;
-		if (!rz_buf_read_le32(pdb->buf, &block_idx)) {
+		if (!rz_buf_read_le32_at(pdb->buf, block_map_off + i * sizeof(ut32), &block_idx)) {
 			RZ_FREE(block_map);
 			goto error;
 		}
-		if (block_idx > pdb->super_block->num_blocks) {
+		if (block_idx >= pdb->super_block->num_blocks) {
 			RZ_LOG_ERROR("Error block index.\n");
 			RZ_FREE(block_map);
 			goto error;
@@ -210,15 +226,18 @@ static RzPdbMsfStreamDirectory *pdb7_extract_msf_stream_directory(RzPdb *pdb) {
 		block_map[i] = block_idx;
 	}
 
-	ut32 stream_directory_len = block_num * pdb->super_block->block_size;
 	ut8 *stream_directory = (ut8 *)malloc(stream_directory_len);
 	if (!stream_directory) {
 		RZ_FREE(block_map);
 		goto error_memory;
 	}
 	for (size_t i = 0; i < block_num; i++) {
-		rz_buf_seek(pdb->buf, (long long)block_map[i] * pdb->super_block->block_size, RZ_BUF_SET);
-		rz_buf_read(pdb->buf, stream_directory + i * pdb->super_block->block_size, pdb->super_block->block_size);
+		ut64 block_off = (ut64)block_map[i] * pdb->super_block->block_size;
+		if (rz_buf_read_at(pdb->buf, block_off, stream_directory + i * (size_t)pdb->super_block->block_size, pdb->super_block->block_size) != (st64)pdb->super_block->block_size) {
+			RZ_FREE(stream_directory);
+			RZ_FREE(block_map);
+			goto error;
+		}
 	}
 	RzBuffer *sd = rz_buf_new_with_pointers(stream_directory, stream_directory_len, true);
 	if (!sd) {
@@ -359,6 +378,9 @@ RZ_API RZ_OWN RzPdb *rz_bin_pdb_parse_from_buf(RZ_NONNULL const RzBuffer *buf) {
 	}
 	pdb->buf = (RzBuffer *)buf;
 	pdb->super_block = RZ_NEW0(RzPdbMsfSuperBlock);
+	if (!pdb->super_block) {
+		goto error;
+	}
 	st64 len = rz_buf_read(pdb->buf, (ut8 *)pdb->super_block->file_magic, PDB_SIGNATURE_LEN);
 	if (len != PDB_SIGNATURE_LEN) {
 		RZ_LOG_ERROR("Wrong magic length!\n");
@@ -378,10 +400,13 @@ RZ_API RZ_OWN RzPdb *rz_bin_pdb_parse_from_buf(RZ_NONNULL const RzBuffer *buf) {
 	}
 	ut64 bufsize = rz_buf_size((RzBuffer *)buf); // length of whole PDB file
 	bool valid =
+		pdb->super_block->block_size > 0 &&
 		pdb->super_block->num_blocks > 0 &&
 		(ut64)pdb->super_block->num_blocks * pdb->super_block->block_size == bufsize &&
 		pdb->super_block->free_block_map_block < pdb->super_block->num_blocks &&
-		pdb->super_block->num_directory_bytes > 0;
+		pdb->super_block->block_map_addr < pdb->super_block->num_blocks &&
+		pdb->super_block->num_directory_bytes > 0 &&
+		pdb->super_block->num_directory_bytes <= bufsize;
 	if (!valid) {
 		RZ_LOG_ERROR("Invalid MSF superblock!\n");
 		goto error;
