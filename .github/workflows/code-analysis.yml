@@ -9,6 +9,8 @@ on:
     - 'container-*'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  schedule:
+    - cron: '0 6 * * 0'
 
 # Automatically cancel any previous workflow on new push.
 concurrency:
@@ -16,14 +18,91 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  changes:
     runs-on: ubuntu-24.04
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    outputs:
+      has_matrix: ${{ steps.plan.outputs.has_matrix }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 2
+    - uses: dorny/paths-filter@v4
+      id: filter
+      if: github.event_name != 'schedule' && !startsWith(github.ref, 'refs/tags/')
+      with:
+        # Empty token forces complete local git diff instead of the PR files REST API.
+        token: ''
+        base: ${{ github.event_name == 'push' && github.ref || '' }}
+        filters: |
+          cpp:
+            - '**.c'
+            - '**.cc'
+            - '**.cpp'
+            - '**.cxx'
+            - '**.h'
+            - '**.hh'
+            - '**.hpp'
+            - '**.hxx'
+            - '**.in'
+            - '**.inc'
+            - '**/meson.build'
+            - '**/meson_options.txt'
+            - 'subprojects/**'
+            - 'patches/**'
+            - 'sys/create_tags_rz.py'
+            - 'sys/syscall_preprocessing.py'
+            - 'sys/check_meson_subproject.py'
+            - 'sys/meson_git_wrapper.py'
+            - 'sys/meson_cmake_prefix_dir.py'
+            - 'sys/version.py'
+            - '.github/workflows/code-analysis.yml'
+          python:
+            - '**.py'
+            - '.github/workflows/code-analysis.yml'
+          javascript:
+            - '**.js'
+            - '**.jsx'
+            - '**.mjs'
+            - '**.cjs'
+            - '**.ts'
+            - '**.tsx'
+            - '**.mts'
+            - '**.cts'
+            - '.github/workflows/code-analysis.yml'
+    - name: Compute CodeQL matrix
+      id: plan
+      env:
+        FORCE: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') }}
+        CPP: ${{ steps.filter.outputs.cpp }}
+        PYTHON: ${{ steps.filter.outputs.python }}
+        JS: ${{ steps.filter.outputs.javascript }}
+      run: |
+        langs=$(jq -cn '
+          [
+            (if env.FORCE == "true" or env.CPP == "true" then "CodeQL-cpp" else empty end),
+            (if env.FORCE == "true" or env.PYTHON == "true" then "CodeQL-python" else empty end),
+            (if env.FORCE == "true" or env.JS == "true" then "CodeQL-javascript" else empty end)
+          ]')
+        if [ "$langs" = "[]" ]; then
+          echo "has_matrix=false" >> "$GITHUB_OUTPUT"
+          echo 'matrix=["CodeQL-python"]' >> "$GITHUB_OUTPUT"
+        else
+          echo "has_matrix=true" >> "$GITHUB_OUTPUT"
+          echo "matrix=$langs" >> "$GITHUB_OUTPUT"
+        fi
+
+  build:
+    needs: changes
+    runs-on: ubuntu-24.04
+    if: ${{ needs.changes.outputs.has_matrix == 'true' }}
 
     strategy:
       fail-fast: false
       matrix:
-        name: [CodeQL-cpp, CodeQL-python, CodeQL-javascript]
+        name: ${{ fromJSON(needs.changes.outputs.matrix) }}
 
     steps:
     - name: Checkout repository
