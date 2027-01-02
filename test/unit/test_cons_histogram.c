@@ -508,6 +508,36 @@ bool test_histogram_horizontal_data_f_precision(void) {
 	mu_end;
 }
 
+static ut64 addr_with_gap(void *user, ut64 index) {
+	ut64 gap = *(ut64 *)user;
+	return 0x1000 + index * 0x10 + (index >= 2 ? gap : 0);
+}
+
+bool test_histogram_addr_cb(void) {
+	ut64 gap = 0x70000;
+	RzHistogramOptions opts = { 0 };
+	opts.ruler = true;
+	opts.offset = true;
+	opts.offpos = 0x1000;
+	opts.blocksize = 0x10;
+	opts.cols = 60;
+	opts.addr_cb = addr_with_gap;
+	opts.addr_user = &gap;
+
+	ut8 data[] = { 50, 100, 150, 200 };
+	char *res = rz_strbuf_drain(rz_histogram_horizontal(&opts, data, 4, 6));
+	mu_assert_notnull(strstr(res, "0x1000 "), "start before the gap");
+	mu_assert_notnull(strstr(res, "0x1010 "), "middle before the gap");
+	mu_assert_notnull(strstr(res, "0x71030\n"), "end after the gap");
+	free(res);
+
+	res = rz_strbuf_drain(rz_histogram_vertical(&opts, data, 4, 0x10));
+	mu_assert_notnull(strstr(res, "0x00001010 001"), "row before the gap");
+	mu_assert_notnull(strstr(res, "0x00071020 002"), "row after the gap");
+	free(res);
+	mu_end;
+}
+
 // Combination test: every feature toggled on at once must still render
 // without crashing and must show evidence of each feature.
 bool test_histogram_horizontal_combined_features(void) {
@@ -1542,6 +1572,7 @@ bool all_tests() {
 	mu_run_test(test_histogram_horizontal_baseline_marker);
 	mu_run_test(test_histogram_horizontal_narrow_chart);
 	mu_run_test(test_histogram_horizontal_data_f_precision);
+	mu_run_test(test_histogram_addr_cb);
 	mu_run_test(test_histogram_horizontal_combined_features);
 	mu_run_test(test_histogram_horizontal_row_width_contract);
 	mu_run_test(test_histogram_horizontal_no_duplicate_labels);

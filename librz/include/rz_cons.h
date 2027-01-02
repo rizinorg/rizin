@@ -859,6 +859,9 @@ typedef struct rz_cons_canvas_line_style_t {
 #define ARROW_LEFT  9
 #define SELF_LOOP   10
 
+/// Returns the address of the value at \p index
+typedef ut64 (*RzHistogramAddrCb)(void *user, ut64 index);
+
 typedef struct rz_histogram_options_t {
 	bool unicode; ///< Use Unicode characters instead of ASCII
 	bool thinline; ///< Use thin lines instead of block lines
@@ -878,6 +881,8 @@ typedef struct rz_histogram_options_t {
 	double value_scale; ///< Multiplier on integer row values for ruler labels (0 = 1.0)
 	const char *value_unit; ///< Optional unit suffix after ruler values (NULL = none)
 	RZ_NULLABLE const double *data_f; ///< Optional fp data buffer; overrides ut8 data when set
+	RZ_NULLABLE RzHistogramAddrCb addr_cb; ///< Address of each value, for data with gaps; offpos and the block size are used when NULL
+	void *addr_user; ///< Passed to addr_cb
 	RzConsPrintablePalette *pal; ///< Colors palette if color is enabled
 } RzHistogramOptions;
 
