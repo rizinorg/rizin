@@ -1185,12 +1185,17 @@ static ut64 get_pre_decoding_start(RZ_BORROW RzBuffer *buffer, ut64 addr) {
 		return addr;
 	}
 
-	size_t seek = rz_buf_tell(buffer);
+	ut64 seek = 0;
+	if (!rz_buf_tell(buffer, &seek)) {
+		return addr;
+	}
 	size_t look_back = 0;
 	bool is_last_insn = false;
 	// Search until we cross a boundary or have found a last instruction.
 	while (addr >= HEX_INSN_SIZE && seek >= HEX_INSN_SIZE && look_back < 4 && !is_last_insn) {
-		seek = rz_buf_seek(buffer, -HEX_INSN_SIZE, RZ_BUF_CUR);
+		if (!rz_buf_seek(buffer, (ut64)(st64)-HEX_INSN_SIZE, RZ_BUF_CUR, &seek)) {
+			break;
+		}
 		addr -= HEX_INSN_SIZE;
 		look_back++;
 		ut8 tmp[HEX_INSN_SIZE] = { 0 };
@@ -1276,12 +1281,14 @@ RZ_API void hexagon_reverse_opcode(HexReversedOpcode *rz_reverse, const ut64 add
 	// Seek to initial position for IO buffers.
 	// Only for IO buffers an address is a valid seek.
 	// For bytes buffers (e.g. given in case of `rz-asm`) the address is not a valid seek, but distinct.
-	if (buffer->type == RZ_BUFFER_IO && rz_buf_seek(buffer, addr, RZ_BUF_SET) != addr) {
+	ut64 seek_pos = 0;
+	if (buffer->type == RZ_BUFFER_IO && (!rz_buf_seek(buffer, addr, RZ_BUF_SET, &seek_pos) || seek_pos != addr)) {
 		RZ_LOG_DEBUG("Could not seek to address: 0x%" PFMT64x ". Attempting to read out of mapped memory region?\n", addr);
 		rz_buf_free(buffer);
 		return;
 	}
-	ut64 initial_buffer_offset = rz_buf_tell(buffer);
+	ut64 initial_buffer_offset = 0;
+	rz_buf_tell(buffer, &initial_buffer_offset);
 	ut64 current_addr = get_pre_decoding_start(buffer, addr);
 	// current_addr == addr is true if the instruction at addr
 	// lies at an IO map boundary.
@@ -1289,19 +1296,20 @@ RZ_API void hexagon_reverse_opcode(HexReversedOpcode *rz_reverse, const ut64 add
 	// Down below, we will mark a packet valid if this flag is set.
 	bool addr_at_io_map_border = current_addr == addr;
 
-	rz_buf_seek(buffer, current_addr, RZ_BUF_SET);
+	rz_buf_seek(buffer, current_addr, RZ_BUF_SET, NULL);
 
 	HexInsnContainer *hic = NULL;
 	// Do pre- and post-decoding to know the context.
 	while (do_decoding_loop(current_addr, addr, hic)) {
 		if (hex_get_hic_at_addr(state, current_addr)) {
 			// Already decoded and still in buffer.
-			rz_buf_seek(buffer, HEX_INSN_SIZE, RZ_BUF_CUR);
+			rz_buf_seek(buffer, HEX_INSN_SIZE, RZ_BUF_CUR, NULL);
 			current_addr += HEX_INSN_SIZE;
 			continue;
 		}
 		hic = decode_hic(state, rz_reverse, buffer, current_addr);
-		if (rz_buf_tell(buffer) == current_addr + HEX_INSN_SIZE) {
+		ut64 cur_pos = 0;
+		if (rz_buf_tell(buffer, &cur_pos) && cur_pos == current_addr + HEX_INSN_SIZE) {
 			// Update current_addr only if it read successful.
 			current_addr += HEX_INSN_SIZE;
 		}
@@ -1315,7 +1323,7 @@ RZ_API void hexagon_reverse_opcode(HexReversedOpcode *rz_reverse, const ut64 add
 		// Should have been decoded before. Maybe a race condition
 		// if the same RzCore is used by several threads via a plugin and
 		// the hic was already pushed out of the buffer by other decodings.
-		rz_buf_seek(buffer, initial_buffer_offset, RZ_BUF_SET);
+		rz_buf_seek(buffer, initial_buffer_offset, RZ_BUF_SET, NULL);
 		hic = decode_hic(state, rz_reverse, buffer, addr);
 	}
 	if (!hic) {

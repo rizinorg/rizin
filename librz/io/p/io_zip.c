@@ -576,23 +576,23 @@ static ut64 rz_io_zip_lseek(RzIO *io, RzIODesc *fd, ut64 offset, int whence) {
 	}
 
 	zfo = fd->data;
-	seek_val = rz_buf_tell(zfo->b);
+	rz_buf_tell(zfo->b, &seek_val);
 
 	switch (whence) {
 	case SEEK_SET:
 		seek_val = (rz_buf_size(zfo->b) < offset) ? rz_buf_size(zfo->b) : offset;
 		io->off = seek_val;
-		rz_buf_seek(zfo->b, seek_val, RZ_BUF_SET);
+		rz_buf_seek(zfo->b, seek_val, RZ_BUF_SET, NULL);
 		return seek_val;
 	case SEEK_CUR:
-		seek_val = (rz_buf_size(zfo->b) < (offset + rz_buf_tell(zfo->b))) ? rz_buf_size(zfo->b) : offset + rz_buf_tell(zfo->b);
+		seek_val = (rz_buf_size(zfo->b) < (offset + seek_val)) ? rz_buf_size(zfo->b) : offset + seek_val;
 		io->off = seek_val;
-		rz_buf_seek(zfo->b, seek_val, RZ_BUF_SET);
+		rz_buf_seek(zfo->b, seek_val, RZ_BUF_SET, NULL);
 		return seek_val;
 	case SEEK_END:
 		seek_val = rz_buf_size(zfo->b);
 		io->off = seek_val;
-		rz_buf_seek(zfo->b, seek_val, RZ_BUF_SET);
+		rz_buf_seek(zfo->b, seek_val, RZ_BUF_SET, NULL);
 		return seek_val;
 	}
 	return seek_val;
@@ -609,13 +609,15 @@ static int rz_io_zip_read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t count) {
 	}
 	int r = rz_buf_read_at(zfo->b, io->off, buf, count);
 	if (r >= 0) {
-		rz_buf_seek(zfo->b, r, RZ_BUF_CUR);
+		rz_buf_seek(zfo->b, r, RZ_BUF_CUR, NULL);
 	}
 	return r;
 }
 
 static int rz_io_zip_realloc_buf(RzIOZipFileObj *zfo, size_t count) {
-	return rz_buf_resize(zfo->b, rz_buf_tell(zfo->b) + count);
+	ut64 pos = 0;
+	rz_buf_tell(zfo->b, &pos);
+	return rz_buf_resize(zfo->b, pos + count);
 }
 
 static bool rz_io_zip_truncate_buf(RzIOZipFileObj *zfo, int size) {
@@ -646,7 +648,9 @@ static int rz_io_zip_write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count)
 	if (!(zfo->perm & RZ_PERM_W)) {
 		return -1;
 	}
-	if (rz_buf_tell(zfo->b) + count >= rz_buf_size(zfo->b)) {
+	ut64 pos = 0;
+	rz_buf_tell(zfo->b, &pos);
+	if (pos + count >= rz_buf_size(zfo->b)) {
 		rz_io_zip_realloc_buf(zfo, count);
 	}
 	if (rz_buf_size(zfo->b) < io->off) {
@@ -655,7 +659,7 @@ static int rz_io_zip_write(RzIO *io, RzIODesc *fd, const ut8 *buf, size_t count)
 	zfo->modified = 1;
 	ret = rz_buf_write_at(zfo->b, io->off, buf, count);
 	if (ret >= 0) {
-		rz_buf_seek(zfo->b, ret, RZ_BUF_CUR);
+		rz_buf_seek(zfo->b, ret, RZ_BUF_CUR, NULL);
 	}
 	// XXX - Implement a flush of some sort, but until then, lets
 	// just write through

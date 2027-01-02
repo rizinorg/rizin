@@ -55,7 +55,9 @@ Method *java_method_new(ConstPool **pool, ut32 poolsize, RzBuffer *buf, ut64 off
 	Method *method = RZ_NEW0(Method);
 	rz_return_val_if_fail(method, NULL);
 	method->offset = offset;
-	ut64 base = offset - rz_buf_tell(buf);
+	ut64 pos = 0;
+	rz_buf_tell(buf, &pos);
+	ut64 base = offset - pos;
 
 	if (!java_method_new_aux(buf, method)) {
 		goto err;
@@ -64,7 +66,8 @@ Method *java_method_new(ConstPool **pool, ut32 poolsize, RzBuffer *buf, ut64 off
 	if (method->attributes_count < 1) {
 		return method;
 	}
-	if (method->attributes_count * 6 + rz_buf_tell(buf) >= rz_buf_size(buf)) {
+	rz_buf_tell(buf, &pos);
+	if (method->attributes_count * 6 + pos >= rz_buf_size(buf)) {
 		goto err;
 	}
 
@@ -75,7 +78,8 @@ Method *java_method_new(ConstPool **pool, ut32 poolsize, RzBuffer *buf, ut64 off
 	}
 
 	for (ut32 i = 0; i < method->attributes_count; ++i) {
-		offset = rz_buf_tell(buf) + base;
+		rz_buf_tell(buf, &pos);
+		offset = pos + base;
 		Attribute *attr = java_attribute_new(buf, offset);
 		if (attr && java_attribute_resolve(pool, poolsize, attr, buf, is_oak)) {
 			method->attributes[i] = attr;

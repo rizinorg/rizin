@@ -798,6 +798,22 @@ bool test_rz_io_srec_malformed(void) {
 	mu_end;
 }
 
+bool test_rz_io_sparse_seek_fail_preserves_off(void) {
+	RzIO *io = rz_io_new();
+	RzIODesc *desc = rz_io_open_nomap(io, "sparse://32", RZ_PERM_RW, 0);
+	mu_assert_notnull(desc, "open sparse");
+	mu_assert_eq(rz_io_desc_seek(desc, 0x10, RZ_IO_SEEK_SET), 0x10, "valid seek");
+	const ut8 val = 0x5a;
+	mu_assert_eq(rz_io_desc_write(desc, &val, 1), 1, "write at 0x10");
+	mu_assert_eq(rz_io_desc_seek(desc, 0x10, RZ_IO_SEEK_SET), 0x10, "seek back to 0x10");
+	mu_assert_eq(rz_io_desc_seek(desc, UT64_MAX, RZ_IO_SEEK_SET), UT64_MAX, "UT64_MAX seek fails");
+	ut8 out = 0;
+	mu_assert_eq(rz_io_desc_read(desc, &out, 1), 1, "read after failed seek");
+	mu_assert_eq(out, 0x5a, "failed seek preserves sparse offset");
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests(void) {
 	mu_run_test(test_rz_io_read_at_mapped);
 	mu_run_test(test_rz_io_nread_at);
@@ -819,6 +835,7 @@ bool all_tests(void) {
 	mu_run_test(test_rz_io_map_del_on_close_all);
 	mu_run_test(test_rz_io_boundaries);
 	mu_run_test(test_rz_io_srec_malformed);
+	mu_run_test(test_rz_io_sparse_seek_fail_preserves_off);
 	return tests_passed != tests_run;
 }
 

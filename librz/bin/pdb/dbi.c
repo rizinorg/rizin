@@ -126,7 +126,9 @@ RZ_IPI bool dbi_stream_parse(RzPdb *pdb, RzPdbMsfStream *stream) {
 	if (!parse_dbi_stream_header(s, buf)) {
 		return false;
 	}
-	s->hdr_size = rz_buf_tell(buf);
+	ut64 hdr_size = 0;
+	rz_buf_tell(buf, &hdr_size);
+	s->hdr_size = hdr_size;
 	if (!modules_parse(s, buf)) {
 		return false;
 	}
@@ -135,7 +137,7 @@ RZ_IPI bool dbi_stream_parse(RzPdb *pdb, RzPdbMsfStream *stream) {
 	ut64 pos = s->hdr_size + s->hdr.mod_info_size + s->hdr.section_contribution_size + s->hdr.section_map_size +
 		s->hdr.source_info_size + s->hdr.type_server_map_size +
 		s->hdr.ec_substream_size;
-	rz_buf_seek(buf, pos, RZ_BUF_SET);
+	rz_buf_seek(buf, pos, RZ_BUF_SET, NULL);
 	if (!parse_dbi_dbg_header(s, buf)) {
 		return false;
 	}

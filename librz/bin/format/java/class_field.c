@@ -42,7 +42,9 @@ Field *java_field_new(ConstPool **pool, ut32 poolsize, RzBuffer *buf, ut64 offse
 	Field *field = RZ_NEW0(Field);
 	rz_return_val_if_fail(field, NULL);
 	field->offset = offset;
-	ut64 base = offset - rz_buf_tell(buf);
+	ut64 pos = 0;
+	rz_buf_tell(buf, &pos);
+	ut64 base = offset - pos;
 
 	if (!rz_buf_read_be16(buf, &field->access_flags) ||
 		!rz_buf_read_be16(buf, &field->name_index) ||
@@ -63,7 +65,8 @@ Field *java_field_new(ConstPool **pool, ut32 poolsize, RzBuffer *buf, ut64 offse
 	}
 
 	for (ut32 i = 0; i < field->attributes_count; ++i) {
-		offset = rz_buf_tell(buf) + base;
+		rz_buf_tell(buf, &pos);
+		offset = pos + base;
 		Attribute *attr = java_attribute_new(buf, offset);
 		if (attr && java_attribute_resolve(pool, poolsize, attr, buf, false)) {
 			field->attributes[i] = attr;

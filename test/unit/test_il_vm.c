@@ -1647,6 +1647,28 @@ static bool test_rzil_vm_runtime_rmode_compact_composition() {
 	mu_end;
 }
 
+static bool test_rzil_loadw_into_high_offset() {
+	const ut64 high_addr = 0xffffffff80001000ULL;
+	const ut64 initial_cursor = 0x42;
+	RzBuffer *sparse = rz_buf_new_sparse(0);
+	mu_assert_notnull(sparse, "sparse buf");
+	const ut8 data[4] = { 0x78, 0x56, 0x34, 0x12 };
+	mu_assert_eq(rz_buf_write_at(sparse, high_addr, data, sizeof(data)), sizeof(data), "write high addr");
+	mu_assert_true(rz_buf_seek(sparse, initial_cursor, RZ_BUF_SET, NULL), "set initial cursor");
+
+	RzBitVector *key = rz_bv_new_from_ut64(64, high_addr);
+	RzBitVector *out = rz_bv_new_zero(32);
+	mu_assert_true(rz_il_loadw_into(sparse, out, key, 32, false), "loadw_into high addr");
+	mu_assert_eq(rz_bv_to_ut64(out), 0x12345678, "loadw_into LE value");
+	ut64 cur = 0;
+	mu_assert_true(rz_buf_tell(sparse, &cur), "tell after high-addr loadw_into");
+	mu_assert_eq(cur, initial_cursor, "cursor preserved after high-addr loadw_into");
+	rz_bv_free(key);
+	rz_bv_free(out);
+	rz_buf_free(sparse);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rzil_vm_init);
 	mu_run_test(test_rzil_vm_global_vars);
@@ -1683,6 +1705,7 @@ bool all_tests() {
 	mu_run_test(test_rzil_opbuilder_float_rmode_aliases);
 	mu_run_test(test_rzil_vm_runtime_rmode_avoids_let_capture);
 	mu_run_test(test_rzil_vm_runtime_rmode_compact_composition);
+	mu_run_test(test_rzil_loadw_into_high_offset);
 	mu_run_test(test_rzil_vm_halt_on_exc);
 	return tests_passed != tests_run;
 }

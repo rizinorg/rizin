@@ -25,8 +25,8 @@ typedef void *(*ParseEntryFcn)(RzBuffer *b, ut64 max);
  * \return The number of bytes read, 0 on failure
  */
 static size_t consume_uleb128_r(RZ_NONNULL RzBuffer *b, ut64 max, ut64 limit, RZ_NONNULL RZ_OUT ut64 *out) {
-	st64 cur = rz_buf_tell(b);
-	if (cur < 0 || max >= rz_buf_size(b) || (ut64)cur > max) {
+	ut64 cur = 0;
+	if (!rz_buf_tell(b, &cur) || max >= rz_buf_size(b) || cur > max) {
 		return 0;
 	}
 	ut64 offset = cur;
@@ -34,7 +34,9 @@ static size_t consume_uleb128_r(RZ_NONNULL RzBuffer *b, ut64 max, ut64 limit, RZ
 	if (!rz_buf_read_uleb128_offset(b, &offset, &value) || offset - 1 > max || offset - cur > WASM_LEB128_MAX_SIZE || value > limit) {
 		return 0;
 	}
-	rz_buf_seek(b, offset, RZ_BUF_SET);
+	if (!rz_buf_seek(b, offset, RZ_BUF_SET, NULL)) {
+		return 0;
+	}
 	*out = value;
 	return offset - cur;
 }
@@ -47,8 +49,8 @@ static size_t consume_uleb128_r(RZ_NONNULL RzBuffer *b, ut64 max, ut64 limit, RZ
  * \return The number of bytes read, 0 on failure
  */
 static size_t consume_sleb128_r(RZ_NONNULL RzBuffer *b, ut64 max, RZ_NONNULL RZ_OUT st64 *out) {
-	st64 cur = rz_buf_tell(b);
-	if (cur < 0 || max >= rz_buf_size(b) || (ut64)cur > max) {
+	ut64 cur = 0;
+	if (!rz_buf_tell(b, &cur) || max >= rz_buf_size(b) || cur > max) {
 		return 0;
 	}
 	ut64 offset = cur;
@@ -56,7 +58,9 @@ static size_t consume_sleb128_r(RZ_NONNULL RzBuffer *b, ut64 max, RZ_NONNULL RZ_
 	if (!rz_buf_read_sleb128_offset(b, &offset, &value) || offset - 1 > max || offset - cur > WASM_LEB128_MAX_SIZE || value < ST32_MIN || value > ST32_MAX) {
 		return 0;
 	}
-	rz_buf_seek(b, offset, RZ_BUF_SET);
+	if (!rz_buf_seek(b, offset, RZ_BUF_SET, NULL)) {
+		return 0;
+	}
 	*out = value;
 	return offset - cur;
 }
@@ -98,8 +102,8 @@ static size_t consume_u1_r(RzBuffer *b, ut64 max, ut8 *out) {
 }
 
 static size_t consume_str_r(RzBuffer *b, ut64 max, size_t sz, char *out) {
-	ut64 cur = rz_buf_tell(b);
-	if (!b || max >= rz_buf_size(b) || cur > max) {
+	ut64 cur = 0;
+	if (!b || max >= rz_buf_size(b) || !rz_buf_tell(b, &cur) || cur > max) {
 		return 0;
 	}
 	if (!(cur + sz - 1 <= max)) {
@@ -114,7 +118,8 @@ static size_t consume_str_r(RzBuffer *b, ut64 max, size_t sz, char *out) {
 }
 
 static size_t consume_init_expr_r(RzBuffer *b, ut64 max, ut8 eoc, void *out) {
-	if (!b || max >= rz_buf_size(b) || rz_buf_tell(b) > max) {
+	ut64 pos = 0;
+	if (!b || max >= rz_buf_size(b) || !rz_buf_tell(b, &pos) || pos > max) {
 		return 0;
 	}
 	size_t res = 0;
@@ -122,7 +127,7 @@ static size_t consume_init_expr_r(RzBuffer *b, ut64 max, ut8 eoc, void *out) {
 	if (!rz_buf_read8(b, &cur)) {
 		return 0;
 	}
-	while (rz_buf_tell(b) <= max && cur != eoc) {
+	while (rz_buf_tell(b, &pos) && pos <= max && cur != eoc) {
 		if (!rz_buf_read8(b, &cur)) {
 			return 0;
 		}
@@ -135,8 +140,8 @@ static size_t consume_init_expr_r(RzBuffer *b, ut64 max, ut8 eoc, void *out) {
 }
 
 static size_t consume_locals_r(RzBuffer *b, ut64 max, RzBinWasmCodeEntry *out) {
-	ut64 cur = rz_buf_tell(b);
-	if (!b || max >= rz_buf_size(b) || cur > max) {
+	ut64 cur = 0;
+	if (!b || max >= rz_buf_size(b) || !rz_buf_tell(b, &cur) || cur > max) {
 		return 0;
 	}
 	ut32 count = out->local_count;
@@ -146,7 +151,7 @@ static size_t consume_locals_r(RzBuffer *b, ut64 max, RzBinWasmCodeEntry *out) {
 		}
 	}
 	ut32 j = 0;
-	while (rz_buf_tell(b) <= max && j < count) {
+	while (rz_buf_tell(b, &cur) && cur <= max && j < count) {
 		if (!(consume_u32_r(b, max, &out->locals[j].count))) {
 			goto beach;
 		}
@@ -165,10 +170,11 @@ beach:
 }
 
 static size_t consume_limits_r(RzBuffer *b, ut64 max, RzBinWasmResizableLimits *out) {
-	if (!b || max >= rz_buf_size(b) || rz_buf_tell(b) > max || !out) {
+	ut64 pos = 0;
+	if (!b || max >= rz_buf_size(b) || !rz_buf_tell(b, &pos) || pos > max || !out) {
 		return 0;
 	}
-	ut32 i = rz_buf_tell(b);
+	ut32 i = pos;
 	if (!(consume_u7_r(b, max, &out->flags))) {
 		return 0;
 	}
@@ -178,7 +184,10 @@ static size_t consume_limits_r(RzBuffer *b, ut64 max, RzBinWasmResizableLimits *
 	if (out->flags && (!(consume_u32_r(b, max, &out->maximum)))) {
 		return 0;
 	}
-	return (size_t)(rz_buf_tell(b) - i);
+	if (!rz_buf_tell(b, &pos)) {
+		return 0;
+	}
+	return (size_t)(pos - i);
 }
 
 // Utils
@@ -357,13 +366,16 @@ static RzList /*<void *>*/ *get_entries_from_section(RzBinWasmObj *bin, RzBinWas
 		return NULL;
 	}
 	RzBuffer *b = bin->buf;
-	rz_buf_seek(b, sec->payload_data, RZ_BUF_SET);
+	ut64 pos = 0;
+	if (!rz_buf_seek(b, sec->payload_data, RZ_BUF_SET, &pos)) {
+		goto beach;
+	}
 	ut32 r = 0;
-	ut64 max = rz_buf_tell(b) + sec->payload_len - 1;
+	ut64 max = pos + sec->payload_len - 1;
 	if (!(max < rz_buf_size(b))) {
 		goto beach;
 	}
-	while (rz_buf_tell(b) <= max && r < sec->count) {
+	while (rz_buf_tell(b, &pos) && pos <= max && r < sec->count) {
 		void *entry = parse_entry(b, max);
 		if (!entry) {
 			goto beach;
@@ -394,7 +406,8 @@ static void *parse_type_entry(RzBuffer *b, ut64 max) {
 		goto beach;
 	}
 	ut32 count = ptr->param_count;
-	if (!(rz_buf_tell(b) + count <= max)) {
+	ut64 pos = 0;
+	if (!rz_buf_tell(b, &pos) || !(pos + count <= max)) {
 		goto beach;
 	}
 	if (count > 0) {
@@ -507,8 +520,12 @@ static void *parse_code_entry(RzBuffer *b, ut64 max) {
 	if (!(consume_u32_r(b, max, &ptr->body_size))) {
 		goto beach;
 	}
-	ut32 j = rz_buf_tell(b);
-	if (!(rz_buf_tell(b) + ptr->body_size - 1 <= max)) {
+	ut64 pos = 0;
+	if (!rz_buf_tell(b, &pos)) {
+		goto beach;
+	}
+	ut32 j = pos;
+	if (!(pos + ptr->body_size - 1 <= max)) {
 		goto beach;
 	}
 	if (!(consume_u32_r(b, max, &ptr->local_count))) {
@@ -517,9 +534,14 @@ static void *parse_code_entry(RzBuffer *b, ut64 max) {
 	if (consume_locals_r(b, max, ptr) < ptr->local_count) {
 		goto beach;
 	}
-	ptr->code = rz_buf_tell(b);
+	if (!rz_buf_tell(b, &pos)) {
+		goto beach;
+	}
+	ptr->code = pos;
 	ptr->len = ptr->body_size - ptr->code + j;
-	rz_buf_seek(b, ptr->len - 1, RZ_BUF_CUR); // consume bytecode
+	if (!rz_buf_seek(b, ptr->len - 1, RZ_BUF_CUR, NULL)) { // consume bytecode
+		goto beach;
+	}
 	rz_buf_read(b, &ptr->byte, 1);
 	if (ptr->byte != RZ_BIN_WASM_END_OF_CODE) {
 		goto beach;
@@ -545,8 +567,14 @@ static void *parse_data_entry(RzBuffer *b, ut64 max) {
 	if (!(consume_u32_r(b, max, &ptr->size))) {
 		goto beach;
 	}
-	ptr->data = rz_buf_tell(b);
-	rz_buf_seek(b, ptr->size, RZ_BUF_CUR);
+	ut64 pos = 0;
+	if (!rz_buf_tell(b, &pos)) {
+		goto beach;
+	}
+	ptr->data = pos;
+	if (!rz_buf_seek(b, ptr->size, RZ_BUF_CUR, NULL)) {
+		goto beach;
+	}
 	return ptr;
 
 beach:
@@ -741,7 +769,8 @@ static void *parse_element_entry(RzBuffer *b, ut64 max) {
 		goto beach;
 	}
 	ut32 j = 0;
-	while (rz_buf_tell(b) <= max && j < ptr->num_elem) {
+	ut64 pos = 0;
+	while (rz_buf_tell(b, &pos) && pos <= max && j < ptr->num_elem) {
 		// TODO: allocate space and fill entry
 		if (!(consume_u32_r(b, max, NULL))) {
 			goto beach;
@@ -782,8 +811,11 @@ static RzBinWasmStartEntry *rz_bin_wasm_get_start(RzBinWasmObj *bin, RzBinWasmSe
 	}
 
 	RzBuffer *b = bin->buf;
-	rz_buf_seek(b, sec->payload_data, RZ_BUF_SET);
-	ut64 max = rz_buf_tell(b) + sec->payload_len - 1;
+	ut64 pos = 0;
+	if (!rz_buf_seek(b, sec->payload_data, RZ_BUF_SET, &pos)) {
+		goto beach;
+	}
+	ut64 max = pos + sec->payload_len - 1;
 	if (!(max < rz_buf_size(b))) {
 		goto beach;
 	}
@@ -821,14 +853,17 @@ static RzList /*<RzBinWasmCustomNameEntry *>*/ *rz_bin_wasm_get_custom_name_entr
 
 	RzBuffer *buf = bin->buf;
 
-	rz_buf_seek(buf, sec->payload_data, RZ_BUF_SET);
+	if (!rz_buf_seek(buf, sec->payload_data, RZ_BUF_SET, NULL)) {
+		goto beach;
+	}
 	ut64 max = sec->payload_data + sec->payload_len - 1;
 
 	if (max > rz_buf_size(buf)) {
 		goto beach;
 	}
 
-	while (rz_buf_tell(buf) < max) {
+	ut64 pos = 0;
+	while (rz_buf_tell(buf, &pos) && pos < max) {
 		RzBinWasmCustomNameEntry *nam = parse_custom_name_entry(buf, max);
 
 		if (!nam) {
@@ -918,8 +953,11 @@ RzList /*<RzBinWasmSection *>*/ *rz_bin_wasm_get_sections(RzBinWasmObj *bin) {
 	}
 	RzBuffer *b = bin->buf;
 	ut64 max = rz_buf_size(b) - 1;
-	rz_buf_seek(b, 8, RZ_BUF_SET);
-	while (rz_buf_tell(b) <= max) {
+	ut64 pos = 0;
+	if (!rz_buf_seek(b, 8, RZ_BUF_SET, NULL)) {
+		return ret;
+	}
+	while (rz_buf_tell(b, &pos) && pos <= max) {
 		if (!(ptr = RZ_NEW0(RzBinWasmSection))) {
 			return ret;
 		}
@@ -935,11 +973,11 @@ RzList /*<RzBinWasmSection *>*/ *rz_bin_wasm_get_sections(RzBinWasmObj *bin) {
 			// free (ptr);
 			// continue;
 		}
-		if (!(rz_buf_tell(b) + (ut64)ptr->size - 1 <= max)) {
+		if (!rz_buf_tell(b, &pos) || !(pos + (ut64)ptr->size - 1 <= max)) {
 			goto beach;
 		}
 		ptr->count = 0;
-		ptr->offset = rz_buf_tell(b);
+		ptr->offset = pos;
 		switch (ptr->id) {
 		case RZ_BIN_WASM_SECTION_CUSTOM:
 			if (!parse_string(b, max, &ptr->name, &ptr->name_len)) {
@@ -992,7 +1030,9 @@ RzList /*<RzBinWasmSection *>*/ *rz_bin_wasm_get_sections(RzBinWasmObj *bin) {
 			break;
 		default:
 			RZ_LOG_ERROR("wasm: unkown section id: %d\n", ptr->id);
-			rz_buf_seek(b, ptr->size - 1, RZ_BUF_CUR);
+			if (!rz_buf_seek(b, ptr->size - 1, RZ_BUF_CUR, NULL)) {
+				goto beach;
+			}
 			continue;
 		}
 		if (ptr->id != RZ_BIN_WASM_SECTION_START && ptr->id != RZ_BIN_WASM_SECTION_CUSTOM) {
@@ -1000,12 +1040,17 @@ RzList /*<RzBinWasmSection *>*/ *rz_bin_wasm_get_sections(RzBinWasmObj *bin) {
 				goto beach;
 			}
 		}
-		ptr->payload_data = rz_buf_tell(b);
+		if (!rz_buf_tell(b, &pos)) {
+			goto beach;
+		}
+		ptr->payload_data = pos;
 		ptr->payload_len = ptr->size - (ptr->payload_data - ptr->offset);
 		if (ptr->payload_len > ptr->size) {
 			goto beach;
 		}
-		rz_buf_seek(b, ptr->payload_len, RZ_BUF_CUR);
+		if (!rz_buf_seek(b, ptr->payload_len, RZ_BUF_CUR, NULL)) {
+			goto beach;
+		}
 		if (!rz_list_append(ret, ptr)) {
 			bin_wasm_section_free(ptr);
 			// should it jump to beach?

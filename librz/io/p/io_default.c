@@ -7,6 +7,7 @@
 #include <stdio.h>
 
 #include "rz_io_plugins.h"
+#include "../io_private.h"
 
 typedef struct rz_io_mmo_t {
 	char *filename;
@@ -17,28 +18,14 @@ typedef struct rz_io_mmo_t {
 	RzBuffer *buf;
 } RzIOMMapFileObj;
 
-static int iowhence2buf(int whence) {
-	switch (whence) {
-	case RZ_IO_SEEK_CUR:
-		return RZ_BUF_CUR;
-	case RZ_IO_SEEK_SET:
-		return RZ_BUF_SET;
-	case RZ_IO_SEEK_END:
-		return RZ_BUF_END;
-	default:
-		rz_warn_if_reached();
-		return -1;
-	}
-}
-
 static ut64 rz_io_def_mmap_seek(RzIO *io, RzIOMMapFileObj *mmo, ut64 offset, int whence) {
 	rz_return_val_if_fail(io && mmo, UT64_MAX);
 	// NOTE: io->off should not be set here and code outside RzIO should not
 	// rely on it to get the current seek. They should use `rz_io_seek` instead.
 	// Keep it here until all use cases of io->off are converted.
-	st64 val = rz_buf_seek(mmo->buf, offset, iowhence2buf(whence));
-	if (val == -1) {
-		return -1;
+	ut64 val = io_buf_seek(mmo->buf, offset, whence);
+	if (val == UT64_MAX) {
+		return UT64_MAX;
 	}
 	return io->off = val;
 }

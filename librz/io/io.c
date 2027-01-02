@@ -675,6 +675,47 @@ RZ_API bool rz_io_shift(RzIO *io, ut64 start, ut64 end, st64 move) {
 	return true;
 }
 
+static int io_whence_to_buf(int whence) {
+	switch (whence) {
+	case RZ_IO_SEEK_CUR:
+		return RZ_BUF_CUR;
+	case RZ_IO_SEEK_SET:
+		return RZ_BUF_SET;
+	case RZ_IO_SEEK_END:
+		return RZ_BUF_END;
+	default:
+		rz_warn_if_reached();
+		return -1;
+	}
+}
+
+/**
+ * \brief Seek an RzIO-backed RzBuffer while preserving RzIO's UT64_MAX error sentinel.
+ *
+ * Rejects seeks that would move the buffer cursor to UT64_MAX (leaving the cursor
+ * unchanged) because RzIO reserves UT64_MAX to indicate seek failure.
+ */
+RZ_IPI ut64 io_buf_seek(RZ_NONNULL RzBuffer *buf, ut64 offset, int whence) {
+	rz_return_val_if_fail(buf, UT64_MAX);
+	int buf_whence = io_whence_to_buf(whence);
+	ut64 cur = 0;
+	if (buf_whence < 0 || !rz_buf_tell(buf, &cur)) {
+		return UT64_MAX;
+	}
+	ut64 size = buf_whence == RZ_BUF_END ? rz_buf_size(buf) : 0;
+	ut64 target = 0;
+	if (!rz_seek_offset(cur, size, offset, buf_whence, &target) || target == UT64_MAX) {
+		return UT64_MAX;
+	}
+	if (target == cur) {
+		return cur;
+	}
+	if (!rz_buf_seek(buf, target, RZ_BUF_SET, &target)) {
+		return UT64_MAX;
+	}
+	return target;
+}
+
 RZ_API ut64 rz_io_seek(RzIO *io, ut64 offset, int whence) {
 	if (!io) {
 		return 0LL;

@@ -165,7 +165,7 @@ static RzPVector /*<RzPdbMsfStream *>*/ *pdb7_extract_streams(RzPdb *pdb, RzPdbM
 				rz_pvector_free(streams);
 				return NULL;
 			}
-			rz_buf_seek(pdb->buf, (long long)block_idx * pdb->super_block->block_size, RZ_BUF_SET);
+			rz_buf_seek(pdb->buf, (long long)block_idx * pdb->super_block->block_size, RZ_BUF_SET, NULL);
 			rz_buf_read(pdb->buf, stream_data + j * pdb->super_block->block_size, pdb->super_block->block_size);
 		}
 		stream->stream_data = rz_buf_new_with_pointers(stream_data, stream->stream_size, true);
@@ -191,7 +191,7 @@ static RzPdbMsfStreamDirectory *pdb7_extract_msf_stream_directory(RzPdb *pdb) {
 		RZ_LOG_ERROR("Error block map size.\n");
 		goto error;
 	}
-	rz_buf_seek(pdb->buf, (long long)pdb->super_block->block_size * pdb->super_block->block_map_addr, RZ_BUF_SET);
+	rz_buf_seek(pdb->buf, (long long)pdb->super_block->block_size * pdb->super_block->block_map_addr, RZ_BUF_SET, NULL);
 	ut32 *block_map = (ut32 *)malloc(sizeof(ut32) * block_num);
 	if (!block_map) {
 		goto error_memory;
@@ -217,7 +217,7 @@ static RzPdbMsfStreamDirectory *pdb7_extract_msf_stream_directory(RzPdb *pdb) {
 		goto error_memory;
 	}
 	for (size_t i = 0; i < block_num; i++) {
-		rz_buf_seek(pdb->buf, (long long)block_map[i] * pdb->super_block->block_size, RZ_BUF_SET);
+		rz_buf_seek(pdb->buf, (long long)block_map[i] * pdb->super_block->block_size, RZ_BUF_SET, NULL);
 		rz_buf_read(pdb->buf, stream_directory + i * pdb->super_block->block_size, pdb->super_block->block_size);
 	}
 	RzBuffer *sd = rz_buf_new_with_pointers(stream_directory, stream_directory_len, true);

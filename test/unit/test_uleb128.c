@@ -91,16 +91,17 @@ bool test_leb128_correctness(void) {
 
 bool test_buf_uleb128_offset(void) {
 	RzBuffer *b = rz_buf_new_with_bytes((ut8 *)"\x00\xef\xfd\x02\xa3\xe0\xd4\xb9\xbf\x86\x02\x80", 12);
-	rz_buf_seek(b, 5, RZ_BUF_SET);
+	mu_assert_true(rz_buf_seek(b, 5, RZ_BUF_SET, NULL), "seek to 5");
 	ut64 offset = 1;
 	ut64 val = 0;
+	ut64 pos = 0;
 	mu_assert_true(rz_buf_read_uleb128_offset(b, &offset, &val), "uleb128 read");
 	mu_assert_eq(val, 0xbeef, "uleb128 value");
 	mu_assert_eq(offset, 4, "offset moved past the value");
 	mu_assert_true(rz_buf_read_uleb128_offset(b, &offset, &val), "uleb128 read");
 	mu_assert_eq(val, 9019283812387, "uleb128 value");
 	mu_assert_eq(offset, 11, "offset moved past the value");
-	mu_assert_eq(rz_buf_tell(b), 5, "buffer position unchanged");
+	mu_assert_true(rz_buf_tell(b, &pos) && pos == 5, "buffer position unchanged");
 
 	// the buffer ends inside the value
 	val = 42;
@@ -221,8 +222,9 @@ bool test_buf_uleb128_stream(void) {
 	// the stream readers move the position past the bytes read, also on failure
 	RzBuffer *b = rz_buf_new_with_bytes((ut8 *)"\x80\x80", 2);
 	ut64 val;
+	ut64 pos = 0;
 	mu_assert_eq(rz_buf_uleb128(b, &val), -1, "truncated uleb128");
-	mu_assert_eq(rz_buf_tell(b), 2, "position past the bytes read");
+	mu_assert_true(rz_buf_tell(b, &pos) && pos == 2, "position past the bytes read");
 	rz_buf_free(b);
 	mu_end;
 }

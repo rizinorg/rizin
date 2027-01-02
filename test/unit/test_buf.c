@@ -25,12 +25,12 @@ bool test_buf(RzBuffer *b) {
 	bool res = rz_buf_set_bytes(b, (ut8 *)s, sl);
 	mu_assert("New content should be written", res);
 
-	rz_buf_seek(b, 0, RZ_BUF_SET);
+	rz_buf_seek(b, 0, RZ_BUF_SET, NULL);
 	r = rz_buf_read(b, buffer, sl);
 	mu_assert_eq(r, sl, "rz_buf_read_at failed");
 	mu_assert_memeq(buffer, (ut8 *)s, sl, "rz_buf_read_at has corrupted content");
 
-	rz_buf_seek(b, 0, RZ_BUF_SET);
+	rz_buf_seek(b, 0, RZ_BUF_SET, NULL);
 	r = rz_buf_read(b, buffer, 3);
 	mu_assert_eq(r, 3, "rz_buf_read_at failed");
 	mu_assert_memeq(buffer, (ut8 *)"Thi", 3, "rz_buf_read_at has corrupted content");
@@ -75,8 +75,9 @@ bool test_buf(RzBuffer *b) {
 	mu_assert_streq(st2, "Hello, World", "comma inserted");
 	free(st2);
 
-	r = rz_buf_seek(b, 0x100, RZ_BUF_SET);
-	mu_assert_eq(r, 0x100, "moving seek out of current length");
+	ut64 seek_pos = 0;
+	mu_assert_true(rz_buf_seek(b, 0x100, RZ_BUF_SET, &seek_pos), "moving seek out of current length");
+	mu_assert_eq(seek_pos, 0x100, "moving seek out of current length");
 	r = rz_buf_write(b, (ut8 *)"mydata", 6);
 	mu_assert_eq(r, 6, "writes 6 bytes");
 	r = rz_buf_read_at(b, 0xf0, buffer, sizeof(buffer));
@@ -180,7 +181,7 @@ bool test_rz_buf_mmap(void) {
 
 	st64 r = rz_buf_write(b, (const ut8 *)content, length);
 	mu_assert_eq(r, length, "Initial content has been written correctly to created-mmapped file");
-	rz_buf_seek(b, 0, RZ_BUF_SET);
+	rz_buf_seek(b, 0, RZ_BUF_SET, NULL);
 
 	if (test_buf(b) != MU_PASSED) {
 		rz_buf_free(b);
@@ -218,7 +219,7 @@ bool test_rz_buf_io_fd(void) {
 
 	b = rz_buf_new_with_io_fd(&bnd, desc->fd);
 	mu_assert_notnull(b, "rz_buf_new_with_io_fd");
-	rz_buf_seek(b, 0, RZ_BUF_SET);
+	rz_buf_seek(b, 0, RZ_BUF_SET, NULL);
 
 	if (test_buf(b) != MU_PASSED) {
 		mu_fail("test failed");
@@ -244,7 +245,7 @@ bool test_rz_buf_io(void) {
 	RzBuffer *b = rz_buf_new_with_io(&bnd);
 	rz_buf_set_overflow_byte(b, 0x42); // we don't want to see this 0x42 anywhere because the IO 0xff should be used!
 	mu_assert_notnull(b, "rz_buf_new_with_io");
-	rz_buf_seek(b, 0, RZ_BUF_SET);
+	rz_buf_seek(b, 0, RZ_BUF_SET, NULL);
 
 	ut8 data[0x20] = { 0 };
 	st64 red = rz_buf_read_at(b, 0x4, data, sizeof(data));
@@ -287,7 +288,7 @@ bool test_rz_buf_sparse_common(void) {
 	mu_assert_notnull(b, "rz_buf_new_file failed");
 
 	rz_buf_write(b, (ut8 *)content, length);
-	rz_buf_seek(b, 0, RZ_BUF_SET);
+	rz_buf_seek(b, 0, RZ_BUF_SET, NULL);
 
 	if (test_buf(b) != MU_PASSED) {
 		mu_fail("test failed");
@@ -1128,7 +1129,7 @@ bool test_rz_buf_slice(void) {
 	mu_assert_eq(r, 23, "rz_buf_read_at failed");
 	mu_assert_memeq(buffer, (ut8 *)"Something To\nSay Here..", 23, "rz_buf_read_at has corrupted content");
 
-	rz_buf_seek(b, 3, RZ_BUF_SET);
+	rz_buf_seek(b, 3, RZ_BUF_SET, NULL);
 	r = rz_buf_read(b, buffer, 3);
 	mu_assert_eq(r, 3, "only 3 read");
 	mu_assert_memeq(buffer, (ut8 *)"eth", 3, "base should be considered");
@@ -1252,10 +1253,17 @@ static bool custom_fini(RzBuffer *b) {
 	return true;
 }
 
-static st64 custom_seek(RzBuffer *b, st64 addr, int whence) {
+static bool custom_seek(RzBuffer *b, ut64 addr, int whence, RZ_OUT RZ_NULLABLE ut64 *new_offset) {
 	CustomCtx *ctx = b->priv;
-	ctx->offset = rz_seek_offset(ctx->offset, 0x200, addr, whence);
-	return ctx->offset;
+	ut64 val = 0;
+	if (!rz_seek_offset(ctx->offset, 0x200, addr, whence, &val)) {
+		return false;
+	}
+	ctx->offset = val;
+	if (new_offset) {
+		*new_offset = val;
+	}
+	return true;
 }
 
 static st64 custom_read(RzBuffer *b, ut8 *buf, ut64 len) {
@@ -1416,17 +1424,17 @@ bool test_rz_buf_fwd_scan(void) {
 }
 
 bool test_rz_buf_negative(bool use_slice) {
-	// Tests for reading around the high boundary of a 64bit address space
-	// This is unfortunately currently not fully supported due to st64 being used
-	// in many places where negative values indicate failure.
-	// But at attempted read at such a high address should at least not break the
-	// buffer and further reads should continue to succeed.
+	// Tests for reading around the high boundary of a 64bit address space.
 	RzBuffer *orig = rz_buf_new_with_bytes((ut8 *)"ABCD", 4);
 	RzBuffer *b = use_slice ? rz_buf_new_slice(orig, 0, 100) : orig;
 
 	ut8 buf[8];
 	st64 r = rz_buf_read_at(b, 0xFFFFFFFFFFFF0000ULL, buf, sizeof(buf));
-	mu_assert_eq(r, -1, "high read failure");
+	if (use_slice) {
+		mu_assert_eq(r, -1, "slice high read past size fails");
+	} else {
+		mu_assert_eq(r, 0, "bytes high read past length returns EOF");
+	}
 
 	// Due to read_at temporarily having to set and reset the seek,
 	// a high read is prone to break the seek state.
@@ -1436,14 +1444,214 @@ bool test_rz_buf_negative(bool use_slice) {
 	mu_assert_eq(r, 3, "low read after high read succeeded");
 	mu_assert_eq(strncmp((const char *)buf, "BCD", 3), 0, "low read result");
 
-	// Add more tests here when full 64bit spaces are supported in RzBuffer
-
 	if (use_slice) {
 		rz_buf_free(b);
 	}
 	rz_buf_free(orig);
 	mu_end;
 }
+
+#define TEST_INVALID_WHENCE 99
+
+bool test_rz_buf_io_high_offset(void) {
+	// Kernel / high-VA offsets above ST64_MAX on RZ_BUFFER_IO.
+	const ut64 base = 0xffffffff81000010ULL;
+	RzIO *io = rz_io_new();
+	io->ff = true;
+	io->Oxff = 0xff;
+	io->va = true;
+	RzIODesc *desc = rz_io_open_at(io, "hex://0102030405060708", RZ_PERM_RW, 0644, base, NULL);
+	mu_assert_notnull(desc, "open high-VA hex desc");
+	RzIOBind bnd;
+	rz_io_bind(io, &bnd);
+
+	RzBuffer *b = rz_buf_new_with_io(&bnd);
+	mu_assert_notnull(b, "rz_buf_new_with_io");
+
+	ut64 pos = 0;
+	mu_assert_true(rz_buf_seek(b, base, RZ_BUF_SET, &pos), "seek SET > ST64_MAX");
+	mu_assert_eq(pos, base, "seek returned high offset");
+	ut64 told = 0;
+	mu_assert_true(rz_buf_tell(b, &told) && told == base, "rz_buf_tell preserves full ut64");
+
+	ut8 chunk[4] = { 0 };
+	mu_assert_eq(rz_buf_read(b, chunk, sizeof(chunk)), sizeof(chunk), "read 1 > ST64_MAX");
+	mu_assert_memeq(chunk, (const ut8 *)"\x01\x02\x03\x04", sizeof(chunk), "read 1 bytes");
+	mu_assert_true(rz_buf_seek(b, sizeof(chunk), RZ_BUF_CUR, &pos) && pos == base + 4, "relative seek +4");
+	mu_assert_eq(rz_buf_read(b, chunk, sizeof(chunk)), sizeof(chunk), "read 2 > ST64_MAX");
+	mu_assert_memeq(chunk, (const ut8 *)"\x05\x06\x07\x08", sizeof(chunk), "read 2 bytes");
+
+	mu_assert_true(rz_buf_seek(b, (ut64)(st64)-2, RZ_BUF_CUR, &pos) && pos == base + 2, "relative seek -2");
+	mu_assert_false(rz_buf_seek(b, (ut64)ST64_MAX, RZ_BUF_CUR, &pos), "overflow relative seek fails");
+
+	const ut8 wdata[2] = { 0xaa, 0xbb };
+	mu_assert_eq(rz_buf_write_at(b, base + 1, wdata, sizeof(wdata)), sizeof(wdata), "write_at > ST64_MAX");
+	mu_assert_true(rz_buf_tell(b, &told) && told == base + 2, "cursor preserved after write_at");
+
+	ut8 rdata[8] = { 0 };
+	mu_assert_eq(rz_buf_read_at(b, base, rdata, sizeof(rdata)), sizeof(rdata), "read_at > ST64_MAX");
+	mu_assert_true(rz_buf_tell(b, &told) && told == base + 2, "cursor preserved after read_at");
+	const ut8 expect[8] = { 0x01, 0xaa, 0xbb, 0x04, 0x05, 0x06, 0x07, 0x08 };
+	mu_assert_memeq(rdata, expect, sizeof(expect), "read_at after write_at > ST64_MAX");
+
+	rz_buf_free(b);
+	rz_io_close(io);
+	rz_io_free(io);
+	mu_end;
+}
+
+bool test_rz_buf_sparse_high_offset(void) {
+	const ut64 base = 0xfffff80000001000ULL;
+	RzBuffer *b = rz_buf_new_sparse(0x42);
+	mu_assert_notnull(b, "rz_buf_new_sparse");
+
+	// Reading across UT64_MAX on an empty sparse buffer terminates and fills overflow bytes
+	ut8 out[4] = { 0 };
+	mu_assert_eq(rz_buf_read_at(b, UT64_MAX - 2, out, sizeof(out)), 0, "empty sparse read at UT64_MAX - 2");
+	mu_assert_memeq(out, (const ut8 *)"\x42\x42\x42\x42", sizeof(out), "empty sparse read overflow fill");
+
+	// High offset (> ST64_MAX) write/read and END/underflow seeks
+	const ut8 payload[4] = { 0xde, 0xad, 0xbe, 0xef };
+	mu_assert_eq(rz_buf_write_at(b, base, payload, sizeof(payload)), sizeof(payload), "sparse write_at > ST64_MAX");
+	mu_assert_eq(rz_buf_read_at(b, base, out, sizeof(out)), sizeof(out), "sparse read_at > ST64_MAX");
+	mu_assert_memeq(out, payload, sizeof(payload), "sparse bytes > ST64_MAX");
+
+	ut64 pos = 0;
+	mu_assert_true(rz_buf_seek(b, (ut64)(st64)-2, RZ_BUF_END, &pos) && pos == base + 2, "sparse seek END -2");
+	mu_assert_true(rz_buf_seek(b, 0, RZ_BUF_SET, NULL), "sparse seek SET 0");
+	mu_assert_false(rz_buf_seek(b, (ut64)(st64)-1, RZ_BUF_CUR, &pos), "underflow seek fails");
+
+	// Chunk reaching UT64_MAX: saturation, boundary reads, and sequential read/write
+	const ut8 tail[2] = { 0xab, 0xcd };
+	mu_assert_eq(rz_buf_write_at(b, UT64_MAX - 1, tail, sizeof(tail)), sizeof(tail), "sparse write_at UT64_MAX - 1");
+	mu_assert_eq(rz_buf_size(b), UT64_MAX, "sparse_limits saturates at UT64_MAX");
+	mu_assert_true(rz_buf_seek(b, 0, RZ_BUF_END, &pos) && pos == UT64_MAX, "sparse seek END 0 at UT64_MAX");
+	mu_assert_false(rz_buf_seek(b, 1, RZ_BUF_END, &pos), "sparse seek END +1 overflows");
+
+	memset(out, 0, sizeof(out));
+	mu_assert_eq(rz_buf_read_at(b, UT64_MAX - 3, out, sizeof(out)), sizeof(out), "read before chunk to UT64_MAX");
+	mu_assert_memeq(out, (const ut8 *)"\x42\x42\xab\xcd", sizeof(out), "bytes before chunk to UT64_MAX");
+
+	memset(out, 0, sizeof(out));
+	mu_assert_eq(rz_buf_read_at(b, UT64_MAX - 1, out, sizeof(out)), sizeof(tail), "read clamped at UT64_MAX");
+	mu_assert_memeq(out, (const ut8 *)"\xab\xcd\x42\x42", sizeof(out), "clamped read bytes");
+
+	const ut8 last = 0xef;
+	mu_assert_true(rz_buf_seek(b, UT64_MAX, RZ_BUF_SET, &pos), "seek to UT64_MAX");
+	mu_assert_eq(rz_buf_write(b, &last, sizeof(last)), sizeof(last), "write 1 byte at UT64_MAX");
+	mu_assert_true(rz_buf_tell(b, &pos) && pos == UT64_MAX, "cursor saturates after write at UT64_MAX");
+	out[0] = 0;
+	mu_assert_eq(rz_buf_read(b, out, 1), 1, "read 1 byte at UT64_MAX");
+	mu_assert_eq(out[0], last, "read updated byte at UT64_MAX");
+	mu_assert_true(rz_buf_tell(b, &pos) && pos == UT64_MAX, "cursor saturates after read at UT64_MAX");
+	rz_buf_free(b);
+	mu_end;
+}
+
+bool test_rz_buf_file_and_io_fd_seek_bounds(void) {
+	char *filename = "r2-XXXXXX";
+	const char *content = "0123456789abcdef";
+	const size_t length = strlen(content);
+
+	int fd = rz_file_mkstemp("", &filename);
+	mu_assert_neq((ut64)fd, (ut64)-1, "mkstemp failed");
+	rz_xwrite(fd, content, length);
+	close(fd);
+
+	RzBuffer *b = rz_buf_new_file(filename, O_RDWR, 0);
+	mu_assert_notnull(b, "rz_buf_new_file failed");
+
+	ut64 pos = 0;
+	mu_assert_true(rz_buf_seek(b, 5, RZ_BUF_SET, &pos) && pos == 5, "file seek SET 5");
+	mu_assert_true(rz_buf_seek(b, 3, RZ_BUF_CUR, &pos) && pos == 8, "file seek CUR +3");
+	mu_assert_true(rz_buf_seek(b, (ut64)(st64)-4, RZ_BUF_CUR, &pos) && pos == 4, "file seek CUR -4");
+	mu_assert_true(rz_buf_seek(b, (ut64)(st64)-2, RZ_BUF_END, &pos) && pos == 14, "file seek END -2");
+
+	// Out-of-range and invalid seeks fail without moving cursor
+	mu_assert_false(rz_buf_seek(b, (ut64)(st64)-100, RZ_BUF_CUR, &pos), "file seek CUR underflow fails");
+	mu_assert_false(rz_buf_seek(b, (ut64)ST64_MAX + 1, RZ_BUF_SET, &pos), "file seek SET > ST64_MAX fails");
+	mu_assert_false(rz_buf_seek(b, UT64_MAX, RZ_BUF_SET, &pos), "file seek SET UT64_MAX fails");
+	mu_assert_false(rz_buf_seek(b, 0, TEST_INVALID_WHENCE, &pos), "file seek invalid whence fails");
+	mu_assert_true(rz_buf_tell(b, &pos) && pos == 14, "cursor unchanged after failed seeks");
+	rz_buf_free(b);
+
+	// Seeking an io_default descriptor to UT64_MAX must not poison RZ_BUFFER_IO_FD
+	RzIO *io = rz_io_new();
+	RzIODesc *desc = rz_io_open_nomap(io, filename, RZ_PERM_R, 0);
+	mu_assert_notnull(desc, "open temp file via io_default");
+	RzIOBind bnd;
+	rz_io_bind(io, &bnd);
+	RzBuffer *io_fd_buf = rz_buf_new_with_io_fd(&bnd, desc->fd);
+	mu_assert_notnull(io_fd_buf, "rz_buf_new_with_io_fd");
+
+	mu_assert_eq(rz_io_desc_seek(desc, UT64_MAX, RZ_IO_SEEK_SET), UT64_MAX, "io_default rejects UT64_MAX");
+	ut8 read_back[4] = { 0 };
+	mu_assert_eq(rz_buf_read_at(io_fd_buf, 0, read_back, sizeof(read_back)), sizeof(read_back), "io_fd read_at succeeds after UT64_MAX seek");
+	mu_assert_memeq(read_back, (const ut8 *)"0123", sizeof(read_back), "io_fd read_at bytes");
+
+	rz_buf_free(io_fd_buf);
+	rz_io_close(io);
+	rz_io_free(io);
+	unlink(filename);
+	free(filename);
+	mu_end;
+}
+
+bool test_rz_seek_offset_edge_cases(void) {
+	ut64 out = 0;
+	const ut64 st64_min_u64 = (ut64)ST64_MIN;
+
+	mu_assert_true(rz_seek_offset(0, 0, (ut64)ST64_MAX + 1, RZ_BUF_SET, &out) && out == (ut64)ST64_MAX + 1, "SET > ST64_MAX");
+	mu_assert_true(rz_seek_offset(0, 0, UT64_MAX, RZ_BUF_SET, &out) && out == UT64_MAX, "SET UT64_MAX");
+
+	// ST64_MIN relative delta without signed negation overflow
+	mu_assert_true(rz_seek_offset(st64_min_u64, 0, st64_min_u64, RZ_BUF_CUR, &out) && out == 0, "CUR ST64_MIN exact zero");
+	mu_assert_true(rz_seek_offset(UT64_MAX, 0, st64_min_u64, RZ_BUF_CUR, &out) && out == (ut64)ST64_MAX, "CUR ST64_MIN from UT64_MAX");
+	mu_assert_false(rz_seek_offset((ut64)ST64_MAX, 0, st64_min_u64, RZ_BUF_CUR, &out), "CUR ST64_MIN underflow fails");
+	mu_assert_true(rz_seek_offset(UT64_MAX - 5, 0, 5, RZ_BUF_CUR, &out) && out == UT64_MAX, "CUR exact UT64_MAX");
+	mu_assert_false(rz_seek_offset(UT64_MAX - 5, 0, 6, RZ_BUF_CUR, &out), "CUR overflow fails");
+
+	// RZ_BUF_END bounds and invalid whence
+	mu_assert_true(rz_seek_offset(0, st64_min_u64, st64_min_u64, RZ_BUF_END, &out) && out == 0, "END ST64_MIN exact zero");
+	mu_assert_false(rz_seek_offset(0, UT64_MAX, 1, RZ_BUF_END, &out), "END +1 overflow at UT64_MAX fails");
+	mu_assert_false(rz_seek_offset(0, 10, (ut64)(st64)-11, RZ_BUF_END, &out), "END underflow fails");
+	mu_assert_false(rz_seek_offset(0, 10, 0, TEST_INVALID_WHENCE, &out), "invalid whence fails");
+	mu_end;
+}
+
+bool test_rz_buf_ref_and_bytes_edge_cases(void) {
+	// buf_ref_seek bounds
+	RzBuffer *orig = rz_buf_new_with_bytes((const ut8 *)"0123456789", 10);
+	mu_assert_notnull(orig, "orig bytes buf");
+	RzBuffer *sl = rz_buf_new_slice(orig, 2, 5);
+	mu_assert_notnull(sl, "slice buf");
+
+	ut64 pos = 0;
+	mu_assert_true(rz_buf_seek(sl, (ut64)(st64)-2, RZ_BUF_END, &pos) && pos == 3, "ref seek END -2");
+	mu_assert_false(rz_buf_seek(sl, (ut64)(st64)-6, RZ_BUF_END, &pos), "ref seek END underflow fails");
+	mu_assert_true(rz_buf_seek(sl, UT64_MAX, RZ_BUF_SET, &pos) && pos == UT64_MAX, "ref seek SET UT64_MAX");
+	mu_assert_false(rz_buf_seek(sl, 1, RZ_BUF_CUR, &pos), "ref seek CUR overflow fails");
+	ut8 tmp[4] = { 0 };
+	mu_assert_eq(rz_buf_read(sl, tmp, 1), -1, "ref read at UT64_MAX fails");
+	mu_assert_true(rz_buf_seek(sl, 1, RZ_BUF_SET, &pos), "ref seek back to 1");
+	mu_assert_eq(rz_buf_read(sl, tmp, 2), 2, "ref read after seeking back");
+	mu_assert_memeq(tmp, (const ut8 *)"34", 2, "ref read bytes");
+	rz_buf_free(sl);
+	rz_buf_free(orig);
+
+	// buf_bytes_write zero-len and offset+len overflow bounds
+	RzBuffer *b = rz_buf_new_with_bytes((const ut8 *)"ABCD", 4);
+	mu_assert_notnull(b, "bytes buf");
+	mu_assert_true(rz_buf_seek(b, UT64_MAX, RZ_BUF_SET, &pos) && pos == UT64_MAX, "bytes seek UT64_MAX");
+	mu_assert_eq(rz_buf_write(b, (const ut8 *)"X", 0), 0, "bytes zero-len write at UT64_MAX");
+	mu_assert_eq(rz_buf_write(b, (const ut8 *)"X", 1), -1, "bytes write overflow at UT64_MAX fails");
+	mu_assert_eq(rz_buf_write_at(b, UT64_MAX - 1, (const ut8 *)"WXYZ", 4), -1, "bytes write_at overflow fails");
+	mu_assert_eq(rz_buf_size(b), 4, "size unchanged after failed writes");
+	rz_buf_free(b);
+	mu_end;
+}
+
+#undef TEST_INVALID_WHENCE
 
 int all_tests() {
 	time_t seed = time(0);
@@ -1485,6 +1693,11 @@ int all_tests() {
 	mu_run_test(test_rz_buf_fwd_scan);
 	mu_run_test(test_rz_buf_negative, false);
 	mu_run_test(test_rz_buf_negative, true);
+	mu_run_test(test_rz_buf_io_high_offset);
+	mu_run_test(test_rz_buf_sparse_high_offset);
+	mu_run_test(test_rz_buf_file_and_io_fd_seek_bounds);
+	mu_run_test(test_rz_seek_offset_edge_cases);
+	mu_run_test(test_rz_buf_ref_and_bytes_edge_cases);
 	return tests_passed != tests_run;
 }
 
