@@ -6,21 +6,26 @@
  * \brief Bounded RzIL abstract-evaluation CFG repair for obfuscated control flow
  */
 
-#include "analysis_private.h"
+#include "cfg_repair_private.h"
 #include <limits.h>
-#include <rz_il/rz_il_abstract.h>
-#include <rz_types_overflow.h>
 #include <rz_util/rz_structured_data.h>
 #include <string.h>
-
-#define CFG_REPAIR_MAX_INSN_BYTES 32
-#define CFG_REPAIR_DEFAULT_WINDOW 32
-#define CFG_REPAIR_MAX_WINDOW     256
 
 #define PE32_LOAD_CFG_GUARD_CF_CHECK_OFF    0x48
 #define PE32_LOAD_CFG_GUARD_CF_DISPATCH_OFF 0x4c
 #define PE64_LOAD_CFG_GUARD_CF_CHECK_OFF    0x70
 #define PE64_LOAD_CFG_GUARD_CF_DISPATCH_OFF 0x78
+
+RZ_IPI bool cfg_repair_is_pe_obj(RZ_NULLABLE const RzBinObject *obj) {
+	if (!obj) {
+		return false;
+	}
+	if (obj->plugin && obj->plugin->name &&
+		(RZ_STR_EQ(obj->plugin->name, "pe") || RZ_STR_EQ(obj->plugin->name, "pe64"))) {
+		return true;
+	}
+	return obj->info && obj->info->rclass && RZ_STR_EQ(obj->info->rclass, "pe");
+}
 
 static bool cfg_repair_is_dynamic_reloc_section(const char *name) {
 	if (!name) {
@@ -65,6 +70,26 @@ static bool cfg_repair_obj_has_segments(RZ_NONNULL RzBinObject *obj) {
 	rz_pvector_foreach (obj->sections, it) {
 		RzBinSection *sec = *it;
 		if (sec && sec->is_segment && sec->vsize > 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+RZ_IPI bool cfg_repair_has_writable_pe_rdata(RZ_NONNULL RzAnalysis *analysis) {
+	if (!analysis || !analysis->opt.deobf_ro_mem || !analysis->binb.bin || !analysis->binb.get_bin_object) {
+		return false;
+	}
+	RzBinObject *obj = analysis->binb.get_bin_object(analysis->binb.bin);
+	if (!obj || !cfg_repair_is_pe_obj(obj) || !obj->sections) {
+		return false;
+	}
+	void **it;
+	rz_pvector_foreach (obj->sections, it) {
+		RzBinSection *sec = *it;
+		if (sec && !sec->is_segment && sec->vsize > 0 && sec->name &&
+			RZ_STR_EQ(sec->name, ".rdata") &&
+			(sec->perm & RZ_PERM_R) && (sec->perm & RZ_PERM_W)) {
 			return true;
 		}
 	}
@@ -235,8 +260,7 @@ static bool cfg_repair_overlaps_dynamic_slot(RZ_NONNULL RzAnalysis *analysis, RZ
 	if (ptr_sz == 0) {
 		ptr_sz = 8;
 	}
-	bool is_pe = obj->plugin && obj->plugin->name &&
-		(RZ_STR_EQ(obj->plugin->name, "pe") || RZ_STR_EQ(obj->plugin->name, "pe64"));
+	bool is_pe = cfg_repair_is_pe_obj(obj);
 	ut64 pe_base = obj->opts.baseaddr != UT64_MAX ? obj->opts.baseaddr : obj->baddr_shift;
 
 	if (obj->relocs) {
@@ -316,8 +340,8 @@ static bool cfg_repair_overlaps_dynamic_slot(RZ_NONNULL RzAnalysis *analysis, RZ
 	return false;
 }
 
-static bool cfg_repair_read_ro(ut64 addr, RZ_OUT RZ_NONNULL ut8 *buf, size_t len, RZ_NULLABLE void *user) {
-	RzAnalysis *analysis = user;
+static bool cfg_repair_read_ro_impl(RzAnalysis *analysis, ut64 addr, RZ_OUT RZ_NONNULL ut8 *buf,
+	size_t len, bool allow_rw_rdata_tbl) {
 	if (!analysis || !analysis->iob.io || !analysis->iob.io->va || !analysis->iob.read_at ||
 		len == 0 || len > INT_MAX || UT64_ADD_OVFCHK(addr, len)) {
 		return false;
@@ -334,7 +358,9 @@ static bool cfg_repair_read_ro(ut64 addr, RZ_OUT RZ_NONNULL ut8 *buf, size_t len
 			RzBinSection *sec = analysis->binb.get_vsect_at
 				? analysis->binb.get_vsect_at(analysis->binb.bin, addr)
 				: rz_bin_get_section_at(obj, addr, true);
-			if (!sec || !(sec->perm & RZ_PERM_R) || (sec->perm & RZ_PERM_W) ||
+			bool allow_rw = allow_rw_rdata_tbl && cfg_repair_is_pe_obj(obj) &&
+				sec && sec->name && RZ_STR_EQ(sec->name, ".rdata");
+			if (!sec || !(sec->perm & RZ_PERM_R) || ((sec->perm & RZ_PERM_W) && !allow_rw) ||
 				cfg_repair_is_dynamic_reloc_section(sec->name)) {
 				return false;
 			}
@@ -382,6 +408,14 @@ static bool cfg_repair_read_ro(ut64 addr, RZ_OUT RZ_NONNULL ut8 *buf, size_t len
 		return analysis->iob.nread_at(analysis->iob.io, addr, buf, (int)len) == (int)len;
 	}
 	return analysis->iob.read_at(analysis->iob.io, addr, buf, (int)len);
+}
+
+static bool cfg_repair_read_ro(ut64 addr, RZ_OUT RZ_NONNULL ut8 *buf, size_t len, RZ_NULLABLE void *user) {
+	return cfg_repair_read_ro_impl(user, addr, buf, len, false);
+}
+
+static bool cfg_repair_read_ro_tbl(ut64 addr, RZ_OUT RZ_NONNULL ut8 *buf, size_t len, RZ_NULLABLE void *user) {
+	return cfg_repair_read_ro_impl(user, addr, buf, len, true);
 }
 
 /**
@@ -439,7 +473,8 @@ RZ_API bool rz_analysis_cfg_repair_is_getpc_call(RZ_NONNULL RzAnalysis *analysis
 	return call_op->jump == call_op->addr + (ut64)call_op->size;
 }
 
-static bool lift_insn_at(RzAnalysis *analysis, ut64 addr, RzAnalysisOp *op_out) {
+RZ_IPI bool cfg_repair_lift_op_at(RZ_NONNULL RzAnalysis *analysis, ut64 addr, RzAnalysisOpMask mask,
+	RZ_OUT RZ_NONNULL RzAnalysisOp *op_out) {
 	ut8 buf[CFG_REPAIR_MAX_INSN_BYTES] = { 0 };
 	int nread = 0;
 	if (analysis->iob.nread_at) {
@@ -451,7 +486,7 @@ static bool lift_insn_at(RzAnalysis *analysis, ut64 addr, RzAnalysisOp *op_out) 
 		return false;
 	}
 	rz_analysis_op_init(op_out);
-	int sz = rz_analysis_op(analysis, op_out, addr, buf, nread, RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_IL);
+	int sz = rz_analysis_op(analysis, op_out, addr, buf, nread, mask);
 	if (sz <= 0) {
 		rz_analysis_op_fini(op_out);
 		return false;
@@ -459,52 +494,37 @@ static bool lift_insn_at(RzAnalysis *analysis, ut64 addr, RzAnalysisOp *op_out) 
 	return true;
 }
 
-static bool try_eval_getpc_thunk(RzAnalysis *analysis, RzILAbsState *st, const RzAnalysisOp *call_op) {
-	if (!call_op->il_op || call_op->size <= 0 ||
-		UT64_ADD_OVFCHK(call_op->addr, (ut64)call_op->size) ||
-		!rz_analysis_cfg_repair_is_valid_target(analysis, call_op->jump)) {
-		return false;
-	}
-	RzAnalysisOp op1 = { 0 };
-	RzAnalysisOp op2 = { 0 };
-	bool ok = false;
-	if (!lift_insn_at(analysis, call_op->jump, &op1) || !op1.il_op) {
-		goto out;
-	}
-	ut32 t1 = op1.type & RZ_ANALYSIS_OP_TYPE_MASK;
-	if (t1 != RZ_ANALYSIS_OP_TYPE_MOV && t1 != RZ_ANALYSIS_OP_TYPE_POP && t1 != RZ_ANALYSIS_OP_TYPE_LOAD) {
-		goto out;
-	}
-	if (op1.size <= 0 || UT64_ADD_OVFCHK(op1.addr, (ut64)op1.size)) {
-		goto out;
-	}
-	if (!lift_insn_at(analysis, op1.addr + (ut64)op1.size, &op2) || !op2.il_op) {
-		goto out;
-	}
-	if ((op2.type & RZ_ANALYSIS_OP_TYPE_MASK) != RZ_ANALYSIS_OP_TYPE_RET) {
-		goto out;
-	}
-	/* Evaluate call push + thunk mov/pop + thunk ret on state */
-	RzILAbsStepResult step = { 0 };
-	if (!rz_il_abs_state_eval_effect(st, call_op->il_op, &step) || step.unmodeled) {
-		goto out;
-	}
-	if (!rz_il_abs_state_eval_effect(st, op1.il_op, &step) || step.unmodeled) {
-		goto out;
-	}
-	if (!rz_il_abs_state_eval_effect(st, op2.il_op, &step) || step.unmodeled) {
-		goto out;
-	}
-	if (step.has_jmp && step.jmp_is_const && step.jmp_target == call_op->addr + (ut64)call_op->size) {
-		ok = true;
-	}
-out:
-	rz_analysis_op_fini(&op1);
-	rz_analysis_op_fini(&op2);
-	return ok;
+RZ_IPI bool cfg_repair_lift_insn_at(RZ_NONNULL RzAnalysis *analysis, ut64 addr, RZ_OUT RZ_NONNULL RzAnalysisOp *op_out) {
+	return cfg_repair_lift_op_at(analysis, addr, RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_IL, op_out);
 }
 
-static RzILAbsState *new_seeded_state(RzAnalysis *analysis, ut32 pc_bits) {
+RZ_IPI bool cfg_repair_get_bb_term_op(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzAnalysisBlock *bb,
+	RZ_OUT RZ_NONNULL RzAnalysisOp *op_out) {
+	if (!bb || !bb->ninstr) {
+		return false;
+	}
+	if (analysis->opt.delay && bb->ninstr >= 2) {
+		ut64 prev_addr = rz_analysis_block_get_op_addr(bb, bb->ninstr - 2);
+		if (prev_addr != UT64_MAX && cfg_repair_lift_insn_at(analysis, prev_addr, op_out)) {
+			ut32 pt = op_out->type & RZ_ANALYSIS_OP_TYPE_MASK;
+			if (op_out->delay > 0 &&
+				(pt == RZ_ANALYSIS_OP_TYPE_CJMP || pt == RZ_ANALYSIS_OP_TYPE_UJMP ||
+					pt == RZ_ANALYSIS_OP_TYPE_JMP || pt == RZ_ANALYSIS_OP_TYPE_RET ||
+					op_out->type == RZ_ANALYSIS_OP_TYPE_MJMP)) {
+				return true;
+			}
+			rz_analysis_op_fini(op_out);
+		}
+	}
+	ut64 last_addr = rz_analysis_block_get_op_addr(bb, bb->ninstr - 1);
+	if (last_addr == UT64_MAX) {
+		return false;
+	}
+	return cfg_repair_lift_insn_at(analysis, last_addr, op_out);
+}
+
+RZ_IPI RZ_OWN RZ_NULLABLE RzILAbsState *cfg_repair_new_seeded_state(RZ_NONNULL RzAnalysis *analysis,
+	ut32 pc_bits, bool allow_rw_rdata_tbl) {
 	RzILAbsState *st = rz_il_abs_state_new(pc_bits, analysis->big_endian);
 	if (!st) {
 		return NULL;
@@ -525,9 +545,340 @@ static RzILAbsState *new_seeded_state(RzAnalysis *analysis, ut32 pc_bits) {
 		rz_il_abs_state_set_global(st, "cs", &seg0);
 	}
 	if (analysis->opt.deobf_ro_mem) {
-		rz_il_abs_state_set_ro_mem(st, cfg_repair_read_ro, analysis);
+		rz_il_abs_state_set_ro_mem(st, allow_rw_rdata_tbl ? cfg_repair_read_ro_tbl : cfg_repair_read_ro, analysis);
 	}
 	return st;
+}
+
+/**
+ * \brief Invalidate a written stack range (or all stack slots if unknown) in \p st while keeping GPRs intact.
+ */
+RZ_IPI bool cfg_repair_state_invalidate_stack(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzILAbsState *st,
+	ut32 pc_bits, bool known_stack, bool is_fp, st64 delta, ut32 nbytes) {
+	if (known_stack && nbytes > 0 && nbytes <= 64 && analysis->reg) {
+		const char *base_reg = rz_reg_get_name(analysis->reg, is_fp ? RZ_REG_NAME_BP : RZ_REG_NAME_SP);
+		const RzILAbsVal *base_v = base_reg ? rz_il_abs_state_get_global(st, base_reg) : NULL;
+		if (base_reg && base_v && base_v->kind == RZ_IL_ABS_STACK_OFF) {
+			RzILOpPure *var_base = rz_il_op_new_var(base_reg, RZ_IL_VAR_KIND_GLOBAL);
+			RzILOpPure *off_bv = rz_il_op_new_bitv_from_ut64(pc_bits, (ut64)delta);
+			RzILOpPure *b0 = rz_il_op_new_b0();
+			RzILOpPure *top_var = rz_il_op_new_var("__cfg_simd_top__", RZ_IL_VAR_KIND_LOCAL);
+			if (!var_base || !off_bv || !b0 || !top_var) {
+				rz_il_op_pure_free(var_base);
+				rz_il_op_pure_free(off_bv);
+				rz_il_op_pure_free(b0);
+				rz_il_op_pure_free(top_var);
+				return false;
+			}
+			RzILOpPure *addr = rz_il_op_new_add(var_base, off_bv);
+			if (!addr) {
+				rz_il_op_pure_free(b0);
+				rz_il_op_pure_free(top_var);
+				return false;
+			}
+			RzILOpPure *top_val = rz_il_op_new_cast(nbytes * 8, b0, top_var);
+			if (!top_val) {
+				rz_il_op_pure_free(addr);
+				return false;
+			}
+			RzILOpEffect *eff = rz_il_op_new_storew(0, addr, top_val);
+			if (!eff) {
+				return false;
+			}
+			RzILAbsStepResult dummy = { 0 };
+			bool ok = rz_il_abs_state_eval_effect(st, eff, &dummy);
+			rz_il_op_effect_free(eff);
+			return ok;
+		}
+	}
+	/* Conservative full stack invalidation: a store to a non-STACK_OFF address wipes all stack slots. */
+	RzILOpPure *addr = rz_il_op_new_bitv_from_ut64(pc_bits, 0);
+	RzILOpPure *val = rz_il_op_new_bitv_from_ut64(8, 0);
+	if (!addr || !val) {
+		rz_il_op_pure_free(addr);
+		rz_il_op_pure_free(val);
+		return false;
+	}
+	RzILOpEffect *eff = rz_il_op_new_store(0, addr, val);
+	if (!eff) {
+		return false;
+	}
+	RzILAbsStepResult dummy = { 0 };
+	bool ok = rz_il_abs_state_eval_effect(st, eff, &dummy);
+	rz_il_op_effect_free(eff);
+	return ok;
+}
+
+RZ_IPI bool cfg_repair_try_eval_getpc_thunk(RZ_NONNULL RzAnalysis *analysis,
+	RZ_INOUT RZ_NONNULL RzILAbsState **st_ptr, RZ_NONNULL const RzAnalysisOp *call_op) {
+	if (!st_ptr || !*st_ptr || !call_op->il_op || call_op->size <= 0 ||
+		UT64_ADD_OVFCHK(call_op->addr, (ut64)call_op->size) ||
+		!rz_analysis_cfg_repair_is_valid_target(analysis, call_op->jump)) {
+		return false;
+	}
+	RzAnalysisOp op1 = { 0 };
+	RzAnalysisOp op2 = { 0 };
+	RzILAbsState *tmp = NULL;
+	bool ok = false;
+	if (!cfg_repair_lift_insn_at(analysis, call_op->jump, &op1) || !op1.il_op) {
+		goto out;
+	}
+	ut32 t1 = op1.type & RZ_ANALYSIS_OP_TYPE_MASK;
+	if (t1 != RZ_ANALYSIS_OP_TYPE_MOV && t1 != RZ_ANALYSIS_OP_TYPE_POP && t1 != RZ_ANALYSIS_OP_TYPE_LOAD) {
+		goto out;
+	}
+	if (op1.size <= 0 || UT64_ADD_OVFCHK(op1.addr, (ut64)op1.size)) {
+		goto out;
+	}
+	if (!cfg_repair_lift_insn_at(analysis, op1.addr + (ut64)op1.size, &op2) || !op2.il_op) {
+		goto out;
+	}
+	if ((op2.type & RZ_ANALYSIS_OP_TYPE_MASK) != RZ_ANALYSIS_OP_TYPE_RET) {
+		goto out;
+	}
+	/* Clone state before tentative thunk evaluation so failed attempts never corrupt *st_ptr */
+	tmp = rz_il_abs_state_clone(*st_ptr);
+	if (!tmp) {
+		goto out;
+	}
+	RzILAbsStepResult step = { 0 };
+	if (!rz_il_abs_state_eval_effect(tmp, call_op->il_op, &step) || step.unmodeled) {
+		goto out;
+	}
+	if (!rz_il_abs_state_eval_effect(tmp, op1.il_op, &step) || step.unmodeled) {
+		goto out;
+	}
+	if (!rz_il_abs_state_eval_effect(tmp, op2.il_op, &step) || step.unmodeled) {
+		goto out;
+	}
+	if (step.has_jmp && step.jmp_is_const && step.jmp_target == call_op->addr + (ut64)call_op->size) {
+		rz_il_abs_state_free(*st_ptr);
+		*st_ptr = tmp;
+		tmp = NULL;
+		ok = true;
+	}
+out:
+	rz_il_abs_state_free(tmp);
+	rz_analysis_op_fini(&op1);
+	rz_analysis_op_fini(&op2);
+	return ok;
+}
+
+RZ_IPI void cfg_repair_lifted_insn_fini(void *e, void *user) {
+	(void)user;
+	CfgRepairLiftedInsn *item = e;
+	if (item->valid) {
+		rz_analysis_op_fini(&item->op);
+	}
+}
+
+static bool reset_state_after_call(RzAnalysis *analysis, RZ_NULLABLE const RzAnalysisFunction *fcn,
+	RZ_NULLABLE const CfgRepairFcnInvariants *inv, RzILAbsState **st_ptr, ut32 pc_bits,
+	bool preserve_callee_saved, bool allow_rw_rdata_tbl) {
+	CfgRepairFcnInvariants saved = { 0 };
+	bool has_sp_delta = false;
+	st64 saved_sp_delta = 0;
+	const char *sp_name = analysis->reg ? rz_reg_get_name(analysis->reg, RZ_REG_NAME_SP) : NULL;
+	if (preserve_callee_saved) {
+		cfg_repair_save_callee_saved_consts(analysis, fcn, *st_ptr, pc_bits, &saved);
+		if (sp_name) {
+			const RzILAbsVal *spv = rz_il_abs_state_get_global(*st_ptr, sp_name);
+			if (spv && spv->kind == RZ_IL_ABS_STACK_OFF) {
+				has_sp_delta = true;
+				saved_sp_delta = spv->data.stack_delta;
+			}
+		}
+		if (inv) {
+			saved.slot_count = inv->slot_count;
+			memcpy(saved.slots, inv->slots, inv->slot_count * sizeof(saved.slots[0]));
+			saved.has_fp = inv->has_fp;
+			rz_str_ncpy(saved.fp_name, inv->fp_name, sizeof(saved.fp_name));
+			saved.fp_rel_sp_delta = inv->fp_rel_sp_delta;
+		}
+	}
+	rz_il_abs_state_free(*st_ptr);
+	*st_ptr = cfg_repair_new_seeded_state(analysis, pc_bits, allow_rw_rdata_tbl);
+	if (!*st_ptr) {
+		return false;
+	}
+	if (preserve_callee_saved && has_sp_delta && sp_name) {
+		RzILAbsVal spv;
+		rz_il_abs_val_init_stack_off(&spv, pc_bits, saved_sp_delta);
+		if (!rz_il_abs_state_set_global(*st_ptr, sp_name, &spv)) {
+			return false;
+		}
+	}
+	if (preserve_callee_saved && !cfg_repair_seed_invariants_into_state(analysis, *st_ptr, pc_bits, &saved)) {
+		return false;
+	}
+	return true;
+}
+
+RZ_IPI bool cfg_repair_eval_lifted_op_into_state_ex(RZ_NONNULL RzAnalysis *analysis,
+	RZ_NULLABLE const RzAnalysisFunction *fcn, RZ_NULLABLE const CfgRepairFcnInvariants *inv,
+	RZ_INOUT RZ_NONNULL RzILAbsState **st_ptr, RZ_NONNULL const CfgRepairLiftedInsn *item,
+	ut32 pc_bits, bool preserve_callee_saved, bool allow_rw_rdata_tbl) {
+	if (!item->valid) {
+		rz_il_abs_state_free(*st_ptr);
+		*st_ptr = cfg_repair_new_seeded_state(analysis, pc_bits, allow_rw_rdata_tbl);
+		return *st_ptr != NULL;
+	}
+	const RzAnalysisOp *wop = &item->op;
+	ut32 wtype = wop->type & RZ_ANALYSIS_OP_TYPE_MASK;
+	if (wtype == RZ_ANALYSIS_OP_TYPE_CALL) {
+		if (rz_analysis_cfg_repair_is_getpc_call(analysis, wop)) {
+			RzILAbsStepResult wstep = { 0 };
+			if (!wop->il_op || !rz_il_abs_state_eval_effect(*st_ptr, wop->il_op, &wstep) || wstep.unmodeled) {
+				rz_il_abs_state_free(*st_ptr);
+				*st_ptr = cfg_repair_new_seeded_state(analysis, pc_bits, allow_rw_rdata_tbl);
+				return *st_ptr != NULL;
+			}
+		} else if (!cfg_repair_try_eval_getpc_thunk(analysis, st_ptr, wop)) {
+			return reset_state_after_call(analysis, fcn, inv, st_ptr, pc_bits,
+				preserve_callee_saved, allow_rw_rdata_tbl);
+		}
+		return true;
+	}
+	if (cfg_repair_is_indirect_call_type(wtype)) {
+		return reset_state_after_call(analysis, fcn, inv, st_ptr, pc_bits,
+			preserve_callee_saved, allow_rw_rdata_tbl);
+	}
+	if (cfg_repair_is_swi_or_trap_type(wtype) || !wop->il_op) {
+		rz_il_abs_state_free(*st_ptr);
+		*st_ptr = cfg_repair_new_seeded_state(analysis, pc_bits, allow_rw_rdata_tbl);
+		return *st_ptr != NULL;
+	}
+	if (wop->il_op->code == RZ_IL_OP_EMPTY && wtype != RZ_ANALYSIS_OP_TYPE_NOP) {
+		st64 simd_delta = 0;
+		ut32 simd_bytes = 0;
+		bool simd_is_fp = false;
+		CfgRepairEmptyOpKind ek = cfg_repair_classify_empty_il_op(analysis, wop->addr, pc_bits,
+			NULL, 0, &simd_delta, &simd_bytes, &simd_is_fp);
+		if (ek == CFG_EMPTY_OP_SIMD_REG) {
+			return true;
+		}
+		if (ek == CFG_EMPTY_OP_SIMD_STORE) {
+			/* SIMD register store leaves GPRs intact but MUST invalidate overwritten stack slots */
+			if (!cfg_repair_state_invalidate_stack(analysis, *st_ptr, pc_bits,
+				    simd_bytes > 0, simd_is_fp, simd_delta, simd_bytes)) {
+				rz_il_abs_state_free(*st_ptr);
+				*st_ptr = cfg_repair_new_seeded_state(analysis, pc_bits, allow_rw_rdata_tbl);
+				return *st_ptr != NULL;
+			}
+			return true;
+		}
+		/* Unlifted ops such as cpuid/setcc/rdtsc may clobber GPRs or flags. */
+		rz_il_abs_state_free(*st_ptr);
+		*st_ptr = cfg_repair_new_seeded_state(analysis, pc_bits, allow_rw_rdata_tbl);
+		return *st_ptr != NULL;
+	}
+	RzILAbsStepResult wstep = { 0 };
+	if (!rz_il_abs_state_eval_effect(*st_ptr, wop->il_op, &wstep) || wstep.unmodeled) {
+		rz_il_abs_state_free(*st_ptr);
+		*st_ptr = cfg_repair_new_seeded_state(analysis, pc_bits, allow_rw_rdata_tbl);
+		return *st_ptr != NULL;
+	}
+	return true;
+}
+
+RZ_IPI bool cfg_repair_lift_bb_prefix_ops(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const RzAnalysisBlock *bb,
+	ut64 stop_addr, ut32 max_win, RZ_INOUT RZ_NONNULL RzVector /*<CfgRepairLiftedInsn>*/ *ops_out) {
+	int end_idx = bb->ninstr;
+	if (stop_addr != UT64_MAX) {
+		for (int idx = bb->ninstr - 1; idx >= 0; idx--) {
+			if (rz_analysis_block_get_op_addr((RzAnalysisBlock *)bb, idx) == stop_addr) {
+				end_idx = idx;
+				break;
+			}
+		}
+	}
+	int start_idx = end_idx > (int)max_win ? (end_idx - (int)max_win) : 0;
+
+	for (int i = start_idx; i < end_idx; i++) {
+		if (rz_interrupt_is_breaked(analysis->intr)) {
+			return false;
+		}
+		ut64 iaddr = rz_analysis_block_get_op_addr((RzAnalysisBlock *)bb, i);
+		if (iaddr == UT64_MAX) {
+			break;
+		}
+		CfgRepairLiftedInsn item = { 0 };
+		item.valid = cfg_repair_lift_insn_at(analysis, iaddr, &item.op);
+		if (!rz_vector_push(ops_out, &item)) {
+			if (item.valid) {
+				rz_analysis_op_fini(&item.op);
+			}
+			return false;
+		}
+	}
+	return true;
+}
+
+RZ_IPI bool cfg_repair_eval_ops_range_into_state_ex(RZ_NONNULL RzAnalysis *analysis,
+	RZ_NULLABLE const RzAnalysisFunction *fcn, RZ_NULLABLE const CfgRepairFcnInvariants *inv,
+	RZ_INOUT RZ_NONNULL RzILAbsState **st_ptr, RZ_NONNULL const RzVector /*<CfgRepairLiftedInsn>*/ *ops,
+	size_t start_idx, size_t end_idx, ut32 pc_bits, bool preserve_callee_saved, bool allow_rw_rdata_tbl) {
+	for (size_t i = start_idx; i < end_idx; i++) {
+		if (rz_interrupt_is_breaked(analysis->intr)) {
+			return false;
+		}
+		const CfgRepairLiftedInsn *li = rz_vector_index_ptr((RzVector *)ops, i);
+		if (li && !cfg_repair_eval_lifted_op_into_state_ex(analysis, fcn, inv, st_ptr, li, pc_bits, preserve_callee_saved, allow_rw_rdata_tbl)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+RZ_IPI bool cfg_repair_eval_bb_prefix_into_state_ex(RZ_NONNULL RzAnalysis *analysis,
+	RZ_NULLABLE const RzAnalysisFunction *fcn, RZ_NULLABLE const CfgRepairFcnInvariants *inv,
+	RZ_INOUT RZ_NONNULL RzILAbsState **st_ptr, RZ_NONNULL const RzAnalysisBlock *bb, ut64 stop_addr,
+	ut32 pc_bits, ut32 max_win, bool preserve_callee_saved, bool allow_rw_rdata_tbl) {
+	int end_idx = bb->ninstr;
+	if (stop_addr != UT64_MAX) {
+		for (int idx = bb->ninstr - 1; idx >= 0; idx--) {
+			if (rz_analysis_block_get_op_addr((RzAnalysisBlock *)bb, idx) == stop_addr) {
+				end_idx = idx;
+				break;
+			}
+		}
+	}
+	int start_idx = end_idx > (int)max_win ? (end_idx - (int)max_win) : 0;
+
+	for (int i = start_idx; i < end_idx; i++) {
+		if (rz_interrupt_is_breaked(analysis->intr)) {
+			return false;
+		}
+		ut64 iaddr = rz_analysis_block_get_op_addr((RzAnalysisBlock *)bb, i);
+		if (iaddr == UT64_MAX) {
+			break;
+		}
+		CfgRepairLiftedInsn item = { 0 };
+		item.valid = cfg_repair_lift_insn_at(analysis, iaddr, &item.op);
+		bool ok = cfg_repair_eval_lifted_op_into_state_ex(analysis, fcn, inv, st_ptr, &item,
+			pc_bits, preserve_callee_saved, allow_rw_rdata_tbl);
+		if (item.valid) {
+			rz_analysis_op_fini(&item.op);
+		}
+		if (!ok) {
+			return false;
+		}
+	}
+	return true;
+}
+
+RZ_IPI bool cfg_repair_eval_term_op_in_state(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzILAbsState *st,
+	RZ_NONNULL const RzAnalysisOp *term_op, RZ_OUT RZ_NONNULL RzILAbsStepResult *res_out) {
+	if (term_op->il_op) {
+		return rz_il_abs_state_eval_effect(st, term_op->il_op, res_out);
+	}
+	RzAnalysisOp lifted = { 0 };
+	bool ok = false;
+	if (cfg_repair_lift_insn_at(analysis, term_op->addr, &lifted) && lifted.il_op) {
+		ok = rz_il_abs_state_eval_effect(st, lifted.il_op, res_out);
+	}
+	rz_analysis_op_fini(&lifted);
+	return ok;
 }
 
 /**
@@ -549,106 +900,15 @@ RZ_API bool rz_analysis_cfg_repair_eval_bb(RZ_NONNULL RzAnalysis *analysis,
 		max_win = CFG_REPAIR_MAX_WINDOW;
 	}
 
-	RzILAbsState *st = new_seeded_state(analysis, pc_bits);
+	RzILAbsState *st = cfg_repair_new_seeded_state(analysis, pc_bits, false);
 	if (!st) {
 		return false;
 	}
-
-	/* bb->ninstr includes term_op (and any trailing delay-slot insn).
-	 * Find term_op's index so we replay strictly preceding instructions [start_idx .. end_idx).
-	 */
-	int end_idx = bb->ninstr;
-	for (int idx = bb->ninstr - 1; idx >= 0; idx--) {
-		if (rz_analysis_block_get_op_addr((RzAnalysisBlock *)bb, idx) == term_op->addr) {
-			end_idx = idx;
-			break;
-		}
+	bool ok = cfg_repair_eval_bb_prefix_into_state_ex(analysis, NULL, NULL, &st, bb, term_op->addr,
+		pc_bits, max_win, false, false);
+	if (ok) {
+		ok = cfg_repair_eval_term_op_in_state(analysis, st, term_op, res_out);
 	}
-	int start_idx = end_idx > (int)max_win ? (end_idx - (int)max_win) : 0;
-
-	for (int i = start_idx; i < end_idx; i++) {
-		ut64 iaddr = rz_analysis_block_get_op_addr((RzAnalysisBlock *)bb, i);
-		if (iaddr == UT64_MAX) {
-			break;
-		}
-		RzAnalysisOp wop = { 0 };
-		if (!lift_insn_at(analysis, iaddr, &wop)) {
-			/* Unliftable instruction: conservatively reset state */
-			rz_il_abs_state_free(st);
-			st = new_seeded_state(analysis, pc_bits);
-			if (!st) {
-				return false;
-			}
-			continue;
-		}
-		ut32 wtype = wop.type & RZ_ANALYSIS_OP_TYPE_MASK;
-		if (wtype == RZ_ANALYSIS_OP_TYPE_CALL) {
-			if (rz_analysis_cfg_repair_is_getpc_call(analysis, &wop)) {
-				RzILAbsStepResult wstep = { 0 };
-				if (!wop.il_op || !rz_il_abs_state_eval_effect(st, wop.il_op, &wstep) || wstep.unmodeled) {
-					rz_il_abs_state_free(st);
-					st = new_seeded_state(analysis, pc_bits);
-					rz_analysis_op_fini(&wop);
-					if (!st) {
-						return false;
-					}
-					continue;
-				}
-			} else if (!try_eval_getpc_thunk(analysis, st, &wop)) {
-				/* Arbitrary callee clobbers registers and stack */
-				rz_il_abs_state_free(st);
-				st = new_seeded_state(analysis, pc_bits);
-				rz_analysis_op_fini(&wop);
-				if (!st) {
-					return false;
-				}
-				continue;
-			}
-			rz_analysis_op_fini(&wop);
-			continue;
-		}
-		if (wtype == RZ_ANALYSIS_OP_TYPE_UCALL || wtype == RZ_ANALYSIS_OP_TYPE_RCALL ||
-			wtype == RZ_ANALYSIS_OP_TYPE_ICALL || wtype == RZ_ANALYSIS_OP_TYPE_IRCALL ||
-			wtype == RZ_ANALYSIS_OP_TYPE_CCALL || wtype == RZ_ANALYSIS_OP_TYPE_UCCALL ||
-			wtype == RZ_ANALYSIS_OP_TYPE_SWI || wtype == RZ_ANALYSIS_OP_TYPE_TRAP ||
-			!wop.il_op ||
-			(wop.il_op->code == RZ_IL_OP_EMPTY && wtype != RZ_ANALYSIS_OP_TYPE_NOP)) {
-			/* Indirect calls, syscalls, and unlifted (empty-IL non-NOP) ops
-			 * such as cpuid/setcc/rdtsc may clobber registers or flags. */
-			rz_il_abs_state_free(st);
-			st = new_seeded_state(analysis, pc_bits);
-			rz_analysis_op_fini(&wop);
-			if (!st) {
-				return false;
-			}
-			continue;
-		}
-		if (wop.il_op) {
-			RzILAbsStepResult wstep = { 0 };
-			if (!rz_il_abs_state_eval_effect(st, wop.il_op, &wstep) || wstep.unmodeled) {
-				rz_il_abs_state_free(st);
-				st = new_seeded_state(analysis, pc_bits);
-				rz_analysis_op_fini(&wop);
-				if (!st) {
-					return false;
-				}
-				continue;
-			}
-		}
-		rz_analysis_op_fini(&wop);
-	}
-
-	bool ok = false;
-	if (term_op->il_op) {
-		ok = rz_il_abs_state_eval_effect(st, term_op->il_op, res_out);
-	} else {
-		RzAnalysisOp lifted = { 0 };
-		if (lift_insn_at(analysis, term_op->addr, &lifted) && lifted.il_op) {
-			ok = rz_il_abs_state_eval_effect(st, lifted.il_op, res_out);
-		}
-		rz_analysis_op_fini(&lifted);
-	}
-
 	rz_il_abs_state_free(st);
 	return ok;
 }
