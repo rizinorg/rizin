@@ -138,6 +138,7 @@ typedef struct rz_reg_set_t {
 	RzList /*<RzRegArena *>*/ *pool; ///< RzRegArena
 	RzList /*<RzRegItem *>*/ *regs; ///< RzRegItem
 	HtSP *ht_regs; ///< name:RzRegItem
+	HtSP *ht_regs_icase; ///< lowercase name:RzRegItem
 	RzListIter /*<RzRegArena *>*/ *cur;
 	ut32 maskregstype; ///< which type of regs has this register set (logic mask with 1 << RZ_REG_TYPE_XXX)
 } RzRegSet;
