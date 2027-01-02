@@ -1494,3 +1494,40 @@ rax = 0x0000000000003042
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=x87 frndint under all four control-word rounding modes
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+# fld dword [rax]; frndint; fld dword [rax+4]; frndint
+wx d900d9fcd94004d9fc @ 0
+# +1.75 and -1.75
+wx 0000e03f0000e0bf @ 0x40
+s 0; aezi; aezv rax 0x40; aezv cwd 0x037f; aezs 4; aezv st1; aezv st0
+s 0; aezi; aezv rax 0x40; aezv cwd 0x077f; aezs 4; aezv st1; aezv st0
+s 0; aezi; aezv rax 0x40; aezv cwd 0x0b7f; aezs 4; aezv st1; aezv st0
+s 0; aezi; aezv rax 0x40; aezv cwd 0x0f7f; aezs 4; aezv st1; aezv st0
+EOF
+EXPECT=<<EOF
+rax = 0x40
+cwd = 0x37f
+ st1: 0x40008000000000000000
+ st0: 0xc0008000000000000000
+rax = 0x40
+cwd = 0x77f
+ st1: 0x3fff8000000000000000
+ st0: 0xc0008000000000000000
+rax = 0x40
+cwd = 0xb7f
+ st1: 0x40008000000000000000
+ st0: 0xbfff8000000000000000
+rax = 0x40
+cwd = 0xf7f
+ st1: 0x3fff8000000000000000
+ st0: 0xbfff8000000000000000
+EOF
+EXPECT_ERR=
+RUN

@@ -1066,13 +1066,14 @@ RZ_IPI bool x86_il_is_st_reg(X86Reg reg) {
 }
 
 /**
- * \brief Get the 11th and 12th bit which stores the rounding mode from the FPU
- * control word
- *
- * \return RzILOpPure* 2 bit rounding mode
+ * \brief Decode the x87 control word's RC field (bits 11:10) into an RzIL rounding mode.
  */
 RZ_IPI RzILOpPure *x86_il_fpu_get_rmode() {
-	return UNSIGNED(2, SHIFTR0(VARG(X86_REG_FPU_CW), UN(8, 10)));
+	return LET("rc", UNSIGNED(2, SHIFTR0(VARG(X86_REG_FPU_CW), U8(10))),
+		ITE(EQ(VARLP("rc"), UN(2, 0)), U32(RZ_FLOAT_RMODE_RNE),
+			ITE(EQ(VARLP("rc"), UN(2, 1)), U32(RZ_FLOAT_RMODE_RTN),
+				ITE(EQ(VARLP("rc"), UN(2, 2)), U32(RZ_FLOAT_RMODE_RTP),
+					U32(RZ_FLOAT_RMODE_RTZ)))));
 }
 
 /**
@@ -1097,33 +1098,11 @@ RZ_IPI RzILOpEffect *init_rmode() {
 }
 
 /**
- * \brief Execute the function \p f with the correct op mode argument
- *
- * \param f function which takes in the rounding mode as the first argument
- *
- * 0 -> RNE
- * 1 -> RTN
- * 2 -> RTP
- * 3 -> RTZ
- *
- * I hate this, but this is the only way to conditionally use the correct rmode.
- */
-#define EXEC_WITH_RMODE(f, ...) \
-	ITE(EQ(VARL("_rmode"), UN(2, 0)), f(RZ_FLOAT_RMODE_RNE, __VA_ARGS__), \
-		ITE(EQ(VARL("_rmode"), UN(2, 1)), f(RZ_FLOAT_RMODE_RTN, __VA_ARGS__), \
-			ITE(EQ(VARL("_rmode"), UN(2, 2)), f(RZ_FLOAT_RMODE_RTP, __VA_ARGS__), \
-				f(RZ_FLOAT_RMODE_RTZ, __VA_ARGS__))))
-
-RzILOpFloat *resize_floating_helper(RzFloatRMode rmode, RzFloatFormat format, RzILOpFloat *val) {
-	return FCONVERT(format, rmode, val);
-}
-
-/**
  * \brief Resize the float \p val to \p width
  * You need to have initialized a local variable "_rmode" set with the rounding
  * mode before you call this function.
  *
- * \param val Desirable that it is a small expression since it will be duped
+ * \param val Floating-point operand
  * \param format Output float format
  * \param ctx use_rmode gets set to true
  * \return RzILOpFloat*
@@ -1134,13 +1113,9 @@ RZ_IPI ILPureEffectPair x86_il_resize_floating_ctx(RZ_OWN RZ_NONNULL RzILOpFloat
 
 	ctx->use_rmode = true;
 	ret.eff = SETL("f_val_rm", val);
-	ret.val = EXEC_WITH_RMODE(resize_floating_helper, format, VARL("f_val_rm"));
+	ret.val = FCONVERT_DYN_RMODE(format, VARL("_rmode"), VARL("f_val_rm"));
 
 	return ret;
-}
-
-RzILOpFloat *sint2f_floating_helper(RzFloatRMode rmode, RzFloatFormat format, RzILOpBitVector *val) {
-	return SINT2F(format, rmode, val);
 }
 
 /**
@@ -1148,7 +1123,7 @@ RzILOpFloat *sint2f_floating_helper(RzFloatRMode rmode, RzFloatFormat format, Rz
  * You need to have initialized a local variable "_rmode" set with the rounding
  * mode before you call this function.
  *
- * \param int_val Desirable that it is a small expression since it will be duped
+ * \param int_val Signed integer operand
  * \param format Output float format
  * \param ctx use_rmode gets set to true
  * \return RzILOpFloat*
@@ -1159,7 +1134,7 @@ RZ_IPI ILPureEffectPair x86_il_floating_from_int_ctx(RZ_OWN RZ_NONNULL RzILOpBit
 
 	ctx->use_rmode = true;
 	ret.eff = SETL("i_val_rm", int_val);
-	ret.val = EXEC_WITH_RMODE(sint2f_floating_helper, format, VARL("i_val_rm"));
+	ret.val = SINT2F_DYN_RMODE(format, VARL("_rmode"), VARL("i_val_rm"));
 
 	return ret;
 }
@@ -1235,7 +1210,7 @@ RZ_IPI ILPureEffectPair x86_il_round_floating_ctx(
 
 	ctx->use_rmode = true;
 	ret.eff = SETL("f_val_rm", val);
-	ret.val = EXEC_WITH_RMODE(FROUND, VARL("f_val_rm"));
+	ret.val = FROUND_DYN_RMODE(VARL("_rmode"), VARL("f_val_rm"));
 
 	return ret;
 }
@@ -1318,8 +1293,8 @@ RZ_IPI ILPureEffectPair x86_il_int_from_floating_rmode(
  * \brief Add \p x and \p y with the correct rounding mode as determined from
  * the FPU control word
  *
- * \param x Desirable that it is a small expression since it will be duped
- * \param y Desirable that it is a small expression since it will be duped
+ * \param x Floating-point operand
+ * \param y Floating-point operand
  * \param ctx use_rmode gets set to true
  * \return RzILOpFloat* sum
  */
@@ -1329,7 +1304,7 @@ RZ_IPI ILPureEffectPair x86_il_fadd_with_rmode_ctx(RZ_OWN RZ_NONNULL RzILOpFloat
 
 	ctx->use_rmode = true;
 	ret.eff = SEQ2(SETL("x_rm", x), SETL("y_rm", y));
-	ret.val = EXEC_WITH_RMODE(FADD, VARL("x_rm"), VARL("y_rm"));
+	ret.val = FADD_DYN_RMODE(VARL("_rmode"), VARL("x_rm"), VARL("y_rm"));
 
 	return ret;
 }
@@ -1338,8 +1313,8 @@ RZ_IPI ILPureEffectPair x86_il_fadd_with_rmode_ctx(RZ_OWN RZ_NONNULL RzILOpFloat
  * \brief Multiply \p x and \p y with the correct rounding mode as determined
  * from the FPU control word
  *
- * \param x Desirable that it is a small expression since it will be duped
- * \param y Desirable that it is a small expression since it will be duped
+ * \param x Floating-point operand
+ * \param y Floating-point operand
  * \param ctx use_rmode gets set to true
  * \return RzILOpFloat* product
  */
@@ -1349,7 +1324,7 @@ RZ_IPI ILPureEffectPair x86_il_fmul_with_rmode_ctx(RZ_OWN RZ_NONNULL RzILOpFloat
 
 	ctx->use_rmode = true;
 	ret.eff = SEQ2(SETL("x_rm", x), SETL("y_rm", y));
-	ret.val = EXEC_WITH_RMODE(FMUL, VARL("x_rm"), VARL("y_rm"));
+	ret.val = FMUL_DYN_RMODE(VARL("_rmode"), VARL("x_rm"), VARL("y_rm"));
 
 	return ret;
 }
@@ -1358,8 +1333,8 @@ RZ_IPI ILPureEffectPair x86_il_fmul_with_rmode_ctx(RZ_OWN RZ_NONNULL RzILOpFloat
  * \brief Subtract \p x from \p y with the correct rounding mode as determined
  * from the FPU control word
  *
- * \param x Desirable that it is a small expression since it will be duped
- * \param y Desirable that it is a small expression since it will be duped
+ * \param x Floating-point operand
+ * \param y Floating-point operand
  * \param ctx use_rmode gets set to true
  * \return RzILOpFloat* difference
  */
@@ -1370,7 +1345,7 @@ RZ_IPI ILPureEffectPair x86_il_fsub_with_rmode_ctx(RZ_OWN RZ_NONNULL RzILOpFloat
 	ctx->use_rmode = true;
 	ret.eff = SEQ2(SETL("x_rm", x), SETL("y_rm", y));
 	// y - x, hence y is the first argument
-	ret.val = EXEC_WITH_RMODE(FSUB, VARL("y_rm"), VARL("x_rm"));
+	ret.val = FSUB_DYN_RMODE(VARL("_rmode"), VARL("y_rm"), VARL("x_rm"));
 
 	return ret;
 }
@@ -1387,8 +1362,8 @@ RZ_IPI ILPureEffectPair x86_il_fsubr_with_rmode_ctx(RZ_OWN RZ_NONNULL RzILOpFloa
  * \brief Divide \p x from \p y with the correct rounding mode as determined
  * from the FPU control word
  *
- * \param x Desirable that it is a small expression since it will be duped
- * \param y Desirable that it is a small expression since it will be duped
+ * \param x Floating-point operand
+ * \param y Floating-point operand
  * \param ctx use_rmode gets set to true
  * \return RzILOpFloat* division
  */
@@ -1398,7 +1373,7 @@ RZ_IPI ILPureEffectPair x86_il_fdiv_with_rmode_ctx(RZ_OWN RZ_NONNULL RzILOpFloat
 
 	ctx->use_rmode = true;
 	ret.eff = SEQ2(SETL("x_rm", x), SETL("y_rm", y));
-	ret.val = EXEC_WITH_RMODE(FDIV, VARL("x_rm"), VARL("y_rm"));
+	ret.val = FDIV_DYN_RMODE(VARL("_rmode"), VARL("x_rm"), VARL("y_rm"));
 
 	return ret;
 }
@@ -1415,7 +1390,7 @@ RZ_IPI ILPureEffectPair x86_il_fdivr_with_rmode_ctx(RZ_OWN RZ_NONNULL RzILOpFloa
  * \brief Calculate the square root of \p x with the correct rounding mode as determined
  * from the FPU control word
  *
- * \param x Desirable that it is a small expression since it will be duped
+ * \param x Floating-point operand
  * \param ctx  use_rmode gets set to true
  * \return RzILOpFloat* square root
  */
@@ -1425,7 +1400,7 @@ RZ_IPI ILPureEffectPair x86_il_fsqrt_with_rmode_ctx(RZ_OWN RZ_NONNULL RzILOpFloa
 
 	ctx->use_rmode = true;
 	ret.eff = SETL("x_rm", x);
-	ret.val = EXEC_WITH_RMODE(FSQRT, VARL("x_rm"));
+	ret.val = FSQRT_DYN_RMODE(VARL("_rmode"), VARL("x_rm"));
 
 	return ret;
 }
