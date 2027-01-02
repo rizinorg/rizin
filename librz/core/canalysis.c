@@ -2367,6 +2367,112 @@ static bool isSkippable(RzBinSymbol *s) {
 	return false;
 }
 
+typedef struct section_exec_index_t {
+	RzVector /*<RzInterval>*/ exec;
+	RzVector /*<RzInterval>*/ non_exec;
+	bool initialized;
+} SectionExecIndex;
+
+static int section_itv_cmp(const void *a, const void *b) {
+	const RzInterval *ia = (const RzInterval *)a;
+	const RzInterval *ib = (const RzInterval *)b;
+	if (ia->addr != ib->addr) {
+		return ia->addr < ib->addr ? -1 : 1;
+	}
+	return ia->size < ib->size ? -1 : (ia->size > ib->size ? 1 : 0);
+}
+
+static void section_itv_sort_and_merge(RzVector /*<RzInterval>*/ *vec) {
+	size_t n = rz_vector_len(vec);
+	if (n <= 1) {
+		return;
+	}
+	qsort(vec->a, n, sizeof(RzInterval), section_itv_cmp);
+	RzInterval *arr = (RzInterval *)vec->a;
+	size_t out = 0;
+	for (size_t i = 1; i < n; ++i) {
+		ut64 cur_end = arr[out].addr + arr[out].size;
+		ut64 next_end = arr[i].addr + arr[i].size;
+		if (arr[i].addr <= cur_end) {
+			if (next_end > cur_end) {
+				arr[out].size = next_end - arr[out].addr;
+			}
+		} else {
+			arr[++out] = arr[i];
+		}
+	}
+	vec->len = out + 1;
+}
+
+static bool section_itv_contains(const RzVector /*<RzInterval>*/ *vec, ut64 addr) {
+	size_t lo = 0;
+	size_t hi = rz_vector_len(vec);
+	const RzInterval *arr = (const RzInterval *)vec->a;
+	while (lo < hi) {
+		size_t mid = lo + (hi - lo) / 2;
+		if (addr < arr[mid].addr) {
+			hi = mid;
+		} else if (addr >= arr[mid].addr + arr[mid].size) {
+			lo = mid + 1;
+		} else {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void section_exec_index_init(SectionExecIndex *idx, RZ_NONNULL RzBinObject *o) {
+	rz_vector_init(&idx->exec, sizeof(RzInterval), NULL, NULL);
+	rz_vector_init(&idx->non_exec, sizeof(RzInterval), NULL, NULL);
+	idx->initialized = true;
+	if (!o->sections) {
+		return;
+	}
+	bool va = o->info && o->info->has_va;
+	void **it;
+	RzBinSection *sec;
+	rz_pvector_foreach (o->sections, it) {
+		sec = *it;
+		if (sec->is_segment) {
+			continue;
+		}
+		if (va && sec->vaddr == UT64_MAX) {
+			continue;
+		}
+		ut64 from = va ? rz_bin_object_addr_with_base(o, sec->vaddr) : sec->paddr;
+		ut64 size = va ? sec->vsize : sec->size;
+		if (size == 0 || UT64_ADD_OVFCHK(from, size)) {
+			continue;
+		}
+		RzInterval itv = { from, size };
+		rz_vector_push((sec->perm & RZ_PERM_X) ? &idx->exec : &idx->non_exec, &itv);
+	}
+	section_itv_sort_and_merge(&idx->exec);
+	section_itv_sort_and_merge(&idx->non_exec);
+}
+
+static void section_exec_index_fini(SectionExecIndex *idx) {
+	if (!idx->initialized) {
+		return;
+	}
+	rz_vector_fini(&idx->exec);
+	rz_vector_fini(&idx->non_exec);
+	idx->initialized = false;
+}
+
+static bool is_non_exec_import(SectionExecIndex *idx, RZ_NONNULL RzBinObject *o, RZ_NONNULL const RzBinSymbol *symbol, ut64 addr) {
+	if (!symbol->is_imported || !o->sections) {
+		return false;
+	}
+	if (!idx->initialized) {
+		section_exec_index_init(idx, o);
+	}
+	if (section_itv_contains(&idx->exec, addr)) {
+		return false;
+	}
+	return section_itv_contains(&idx->non_exec, addr);
+}
+
 static bool arch_is(RzCore *core, const char *x) {
 	if (!core || !core->rasm || rz_asm_get_bits(core->rasm) > 32) {
 		return false;
@@ -2428,6 +2534,7 @@ RZ_API int rz_core_analysis_all(RzCore *core) {
 			rz_analysis_set_gnu_thumb1_case_uqi_addr(core->analysis, gnu_thumb1_case_uqi_addr);
 		}
 
+		SectionExecIndex sec_idx = { 0 };
 		rz_pvector_foreach (vector, it) {
 			symbol = *it;
 			if (rz_interrupt_is_breaked(core->intr)) {
@@ -2439,9 +2546,13 @@ RZ_API int rz_core_analysis_all(RzCore *core) {
 			}
 			if (isValidSymbol(symbol)) {
 				ut64 addr = rz_bin_object_get_vaddr(o, symbol->paddr, symbol->vaddr);
+				if (!aopt->noncode && is_non_exec_import(&sec_idx, o, symbol, addr)) {
+					continue;
+				}
 				rz_core_analysis_fcn(core, addr, -1, RZ_ANALYSIS_XREF_TYPE_NULL, depth - 1);
 			}
 		}
+		section_exec_index_fini(&sec_idx);
 	}
 	rz_core_task_yield(&core->tasks);
 	/* Main */

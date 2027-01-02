@@ -230,41 +230,41 @@ nx       false
   ;-- section.class.methods._init_.attr.0.code:
   ;-- sym.radare_test_cases.challenge.void__init:
   ;-- method.public.radare_test_cases.challenge.void__init:
-  0x0000012d      aload_0
+  0x0000012d      aload_0                                              ; challenge.java:3
   0x0000012e      invokespecial Ljava/lang/Object;.<init>()V
   0x00000131      return
   ;-- entry2:
   ;-- section.class.methods.simple_for_loop_multi_return.attr.0.code:
   ;-- sym.radare_test_cases.loops.byte_simple_for_loop_multi_return:
 / method.static.radare_test_cases.loops.byte_simple_for_loop_multi_return();
-| 0x000001f1      iconst_0
+| 0x000001f1      iconst_0                                             ; loops.java:14
 | 0x000001f2      istore_2
-| 0x000001f3      iconst_0
+| 0x000001f3      iconst_0                                             ; loops.java:16
 | 0x000001f4      istore_0
 | 0x000001f5      iconst_1
 | 0x000001f6      istore_2
 | 0x000001f7      bipush 100
 | 0x000001f9      istore_1
 | 0x000001fa      goto  0x214
-| 0x000001fd      iload_2
+| 0x000001fd      iload_2                                              ; loops.java:17
 | 0x000001fe      iload_0
 | 0x000001ff      ixor
 | 0x00000200      istore_2
-| 0x00000201      iload_2
+| 0x00000201      iload_2                                              ; loops.java:19
 | 0x00000202      sipush 255
 | 0x00000205      if_icmpne 0x20b
-| 0x00000208      iload_2
+| 0x00000208      iload_2                                              ; loops.java:20
 | 0x00000209      i2b
 | 0x0000020a      ireturn
-| 0x0000020b      iload_2
+| 0x0000020b      iload_2                                              ; loops.java:21
 | 0x0000020c      sipush 255
 | 0x0000020f      irem
 | 0x00000210      istore_2
-| 0x00000211      iinc  0 1
+| 0x00000211      iinc  0 1                                            ; loops.java:16
 | 0x00000214      iload_0
 | 0x00000215      iload_1
 | 0x00000216      if_icmplt 0x1fd
-| 0x00000219      iload_2
+| 0x00000219      iload_2                                              ; loops.java:24
 | 0x0000021a      i2b
 \ 0x0000021b      ireturn
 EOF
@@ -497,8 +497,9 @@ EXPECT=<<EOF
             ;-- section.class.methods.main.attr.0.code:
             ;-- sym.Test.void_main_String:
 / method.public.static.Test.void_main_String();
-|           0x00000120      getstatic Ljava/lang/System;.out.Ljava/io/PrintStream; ; [03] -r-x section size 17 named class.methods.main.attr.0.code
-|           0x00000123      ldc   "See if you can decompile/disassemble me!"
+|           0x00000120      getstatic Ljava/lang/System;.out.Ljava/io/PrintStream; ; [03] -r-x section size 9 named class.methods.main.attr.0.code
+|           0x00000123      ldc   "See if you can decompile/disassemble me!" ; str.See_if_you_can_decompile_disassemble_me
+|                                                                      ; 0xd7
 |           0x00000125      invokevirtual Ljava/io/PrintStream;.println(Ljava/lang/String;)V
 \           0x00000128      return
 EOF
@@ -1539,7 +1540,7 @@ EXPECT=<<EOF
             ;-- section.class.methods._init_.attr.0.code:
             ;-- sym.Main.void__init:
 / method.public.Main.void__init();
-|           0x00000383      aload_0                                    ; [03] -r-x section size 29 named class.methods._init_.attr.0.code
+|           0x00000383      aload_0                                    ; Main.java:4 ; [03] -r-x section size 5 named class.methods._init_.attr.0.code
 |           0x00000384      invokespecial Ljava/lang/Object;.<init>()V
 \           0x00000387      return
 EOF
@@ -1554,7 +1555,7 @@ EXPECT=<<EOF
             ;-- section.class.methods._init_.attr.0.code:
             ;-- sym.Main.void__init:
 / method.public.Main.void__init();
-|           0x00000383      aload_0                                    ; [03] -r-x section size 29 named class.methods._init_.attr.0.code
+|           0x00000383      aload_0                                    ; Main.java:4 ; [03] -r-x section size 5 named class.methods._init_.attr.0.code
 |           0x00000384      invokespecial Ljava/lang/Object;.<init>()V
 \           0x00000387      return
 EOF
@@ -1569,7 +1570,7 @@ EXPECT=<<EOF
             ;-- section.class.methods._init_.attr.0.code:
             ;-- sym.Main.void__init:
 / method.public.Main.void__init();
-|           0x000004a4      aload_0                                    ; [03] -r-x section size 29 named class.methods._init_.attr.0.code
+|           0x000004a4      aload_0                                    ; Main.java:4 ; [03] -r-x section size 5 named class.methods._init_.attr.0.code
 |           0x000004a5      invokespecial Ljava/lang/Object;.<init>()V
 \           0x000004a8      return
 EOF
@@ -1584,7 +1585,7 @@ EXPECT=<<EOF
             ;-- section.class.methods._init_.attr.0.code:
             ;-- sym.Main.void__init:
 / method.public.Main.void__init();
-|           0x000004a4      aload_0                                    ; [03] -r-x section size 29 named class.methods._init_.attr.0.code
+|           0x000004a4      aload_0                                    ; Main.java:4 ; [03] -r-x section size 5 named class.methods._init_.attr.0.code
 |           0x000004a5      invokespecial Ljava/lang/Object;.<init>()V
 \           0x000004a8      return
 EOF
@@ -1599,7 +1600,7 @@ EXPECT=<<EOF
             ;-- section.class.methods._init_.attr.0.code:
             ;-- sym.Main.void__init:
 / method.public.Main.void__init();
-|           0x000004a4      aload_0                                    ; [03] -r-x section size 29 named class.methods._init_.attr.0.code
+|           0x000004a4      aload_0                                    ; Main.java:4 ; [03] -r-x section size 5 named class.methods._init_.attr.0.code
 |           0x000004a5      invokespecial Ljava/lang/Object;.<init>()V
 \           0x000004a8      return
 EOF
@@ -1614,7 +1615,7 @@ EXPECT=<<EOF
             ;-- section.class.methods._init_.attr.0.code:
             ;-- sym.Main.void__init:
 / method.public.Main.void__init();
-|           0x000004a4      aload_0                                    ; [03] -r-x section size 29 named class.methods._init_.attr.0.code
+|           0x000004a4      aload_0                                    ; Main.java:4 ; [03] -r-x section size 5 named class.methods._init_.attr.0.code
 |           0x000004a5      invokespecial Ljava/lang/Object;.<init>()V
 \           0x000004a8      return
 EOF
@@ -1629,7 +1630,7 @@ EXPECT=<<EOF
             ;-- section.class.methods._init_.attr.0.code:
             ;-- sym.Main.void__init:
 / method.public.Main.void__init();
-|           0x000004a4      aload_0                                    ; [03] -r-x section size 29 named class.methods._init_.attr.0.code
+|           0x000004a4      aload_0                                    ; Main.java:4 ; [03] -r-x section size 5 named class.methods._init_.attr.0.code
 |           0x000004a5      invokespecial Ljava/lang/Object;.<init>()V
 \           0x000004a8      return
 EOF
@@ -1644,7 +1645,7 @@ EXPECT=<<EOF
             ;-- section.class.methods._init_.attr.0.code:
             ;-- sym.Main.void__init:
 / method.public.Main.void__init();
-|           0x000004a4      aload_0                                    ; [03] -r-x section size 29 named class.methods._init_.attr.0.code
+|           0x000004a4      aload_0                                    ; Main.java:4 ; [03] -r-x section size 5 named class.methods._init_.attr.0.code
 |           0x000004a5      invokespecial Ljava/lang/Object;.<init>()V
 \           0x000004a8      return
 EOF
@@ -1659,7 +1660,7 @@ EXPECT=<<EOF
             ;-- section.class.methods._init_.attr.0.code:
             ;-- sym.Main.void__init:
 / method.public.Main.void__init();
-|           0x000004a4      aload_0                                    ; [03] -r-x section size 29 named class.methods._init_.attr.0.code
+|           0x000004a4      aload_0                                    ; Main.java:4 ; [03] -r-x section size 5 named class.methods._init_.attr.0.code
 |           0x000004a5      invokespecial Ljava/lang/Object;.<init>()V
 \           0x000004a8      return
 EOF
@@ -1689,6 +1690,96 @@ ar~!garbage
 EOF
 EXPECT=<<EOF
 pc = 0x00000000
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=Java aaa skips non-executable constant pool imports
+FILE=bins/java/Hello.class
+CMDS=<<EOF
+aaa
+afl
+EOF
+EXPECT=<<EOF
+0x0000022b    1 10           entry0
+0x00000263    1 29           method.public.Hello.void_say
+0x000002aa    1 13           method.public.static.Hello.void_main_String
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=Java aaa ExCaseTableSwitch without switch state corruption
+FILE=bins/java/ExCaseTableSwitch.class
+CMDS=<<EOF
+aaa
+afl
+EOF
+EXPECT=<<EOF
+0x00000464    1 5            entry0
+0x000004a1    3 188          method.public.CaseTableSwitch.String_a_int
+0x000005df    1 2            method.public.CaseTableSwitch.int_a_String
+0x00000623    1 2            method.public.CaseTableSwitch.int_a
+0x0000065d    8 265  -> 85   method.public.CaseTableSwitch.void_hopskip_line_switch
+0x00000816    8 287  -> 85   sym.CaseTableSwitch.void_straight_line_switch
+0x000009ea    8 283  -> 81   method.public.CaseTableSwitch.void_straight_line_switch
+0x00000bb6    8 283  -> 81   method.public.static.CaseTableSwitch.void_main_String
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=Java trycatch table (iw)
+FILE=bins/java/TryWithResources.class
+CMDS=<<EOF
+iw~0x00000553
+EOF
+EXPECT=<<EOF
+0x0000054c 0x00000553 0x00000559 0x00000567 0x00000000
+0x0000054c 0x00000553 0x00000559 0x0000057f 0x00000000
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=Java source lines (ix) and BootstrapMethods invokedynamic recipe
+FILE=bins/java/Main.java.11.class
+CMDS=<<EOF
+ix
+echo ---
+pd 1 @ 0x000004f7
+EOF
+EXPECT=<<EOF
+0x000004a4	Main.java	4	0
+0x000004a9	-	0	0
+0x000004cf	Main.java	6	0
+0x000004d7	Main.java	7	0
+0x000004da	Main.java	9	0
+0x000004ea	Main.java	11	0
+0x000004f3	Main.java	12	0
+0x00000502	Main.java	14	0
+0x00000506	Main.java	18	0
+0x00000509	Main.java	15	0
+0x0000050a	Main.java	16	0
+0x0000051b	Main.java	17	0
+0x0000051f	Main.java	19	0
+0x00000520	-	0	0
+---
+            0x000004f7      invokedynamic makeConcatWithConstants(Ljava/lang/String;)Ljava/lang/String; ["Line: \u0001"] 0
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=Java intra-class call, string, and field xrefs
+FILE=bins/java/Hello.class
+CMDS=<<EOF
+aaa
+axl~DATA,CALL
+EOF
+EXPECT=<<EOF
+                                entry0+6 0x231 ->      DATA -> 0x20b section.class.fields.who.attr
+section.class.methods.say.attr.0.code+10 0x26d ->      DATA -> 0x10d str.Hello
+section.class.methods.say.attr.0.code+16 0x273 ->      DATA -> 0x20b section.class.fields.who.attr
+                                  main+4 0x2ae ->      DATA -> 0x130 str.World
+                                  main+6 0x2b0 ->      CALL -> 0x22b entry0
+                                  main+9 0x2b3 ->      CALL -> 0x263 section.class.methods.say.attr.0.code
 EOF
 EXPECT_ERR=
 RUN

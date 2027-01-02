@@ -78,6 +78,16 @@ RZ_API RZ_OWN char *rz_bin_java_class_access_flags_readable(RZ_NONNULL RzBinJava
 RZ_API void rz_bin_java_class_as_json(RZ_NONNULL RzBinJavaClass *bin, RZ_NONNULL PJ *j);
 RZ_API void rz_bin_java_class_as_text(RZ_NONNULL RzBinJavaClass *bin, RZ_NONNULL RzStrBuf *sb);
 RZ_API RZ_OWN char *rz_bin_java_class_const_pool_resolve_index(RZ_NONNULL RzBinJavaClass *bin, st32 index);
+RZ_API RZ_OWN char *rz_bin_java_class_const_pool_resolve_asm(RZ_NONNULL RzBinJavaClass *bin, st32 index);
+RZ_API RZ_OWN char *rz_bin_java_class_enrich_asm(RZ_NONNULL RzBinJavaClass *bin, RZ_NONNULL const char *asm_str, int asm_len);
+RZ_API ut64 rz_bin_java_class_const_pool_resolve_offset(RZ_NONNULL RzBinJavaClass *bin, int type, st32 index);
+RZ_API bool rz_bin_java_class_resolve_member_ref(RZ_NONNULL RzBinJavaClass *bin, int type, st32 index, RZ_NULLABLE RZ_OUT char **out_class, RZ_NULLABLE RZ_OUT char **out_name, RZ_NULLABLE RZ_OUT char **out_desc);
+RZ_API RZ_OWN char *rz_bin_java_class_internal_name(RZ_NONNULL RzBinJavaClass *bin);
+RZ_API ut64 rz_bin_java_class_method_code_offset(RZ_NONNULL RzBinJavaClass *bin, RZ_NONNULL const char *name, RZ_NONNULL const char *desc);
+RZ_API ut64 rz_bin_java_class_field_offset(RZ_NONNULL RzBinJavaClass *bin, RZ_NONNULL const char *name, RZ_NONNULL const char *desc);
+RZ_API RZ_OWN RzPVector /*<RzBinTrycatch *>*/ *rz_bin_java_class_trycatch(RZ_NONNULL RzBinJavaClass *bin);
+RZ_API bool rz_bin_java_class_lines_append(RZ_NONNULL RzBinJavaClass *bin, RZ_NONNULL RzBinSourceLineInfoBuilder *builder, st64 shift);
+RZ_API RZ_OWN RzBinSourceLineInfo *rz_bin_java_class_lines(RZ_NONNULL RzBinJavaClass *bin);
 
 /* used in bin_java.c and core_java.c */
 RZ_API void rz_bin_java_class_as_source_code(RZ_NONNULL RzBinJavaClass *bin, RZ_NONNULL RzStrBuf *sb);

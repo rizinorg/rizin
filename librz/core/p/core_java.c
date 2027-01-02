@@ -11,6 +11,7 @@
 #include <rz_analysis.h>
 
 #include "../format/java/class_bin.h"
+#include "../format/java/jar.h"
 
 #define name_args(name)    (cmd_##name##_args)
 #define name_help(name)    (cmd_##name##_help)
@@ -42,7 +43,22 @@ static RzBinJavaClass *core_java_get_class(RzCore *core) {
 		return NULL;
 	}
 	RzBinPlugin *plugin = bin->cur->o->plugin;
-	return plugin && !strcmp(plugin->name, "java") ? (RzBinJavaClass *)bin->cur->o->bin_obj : NULL;
+	if (!plugin) {
+		return NULL;
+	}
+	if (!strcmp(plugin->name, "java")) {
+		return (RzBinJavaClass *)bin->cur->o->bin_obj;
+	}
+	if (!strcmp(plugin->name, "jar")) {
+		const RzBinJar *jar = (const RzBinJar *)bin->cur->o->bin_obj;
+		if (!jar) {
+			return NULL;
+		}
+		ut64 shift = (ut64)bin->cur->o->baddr_shift;
+		RzBinJavaClass *jc = rz_bin_jar_class_at(jar, core->offset - shift);
+		return jc ? jc : rz_bin_jar_main_class(jar);
+	}
+	return NULL;
 }
 
 RZ_IPI RzCmdStatus rz_cmd_javac_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {

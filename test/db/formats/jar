@@ -1,0 +1,24 @@
+NAME=Open JAR archive directly via bin_jar
+FILE=bins/java/example.zip
+CMDS=<<EOF
+iI~arch,bintype,machine,lang
+echo ---
+ic
+echo ---
+aaa
+afl~?
+EOF
+EXPECT=<<EOF
+arch     java
+bintype  jar
+lang     java
+machine  jvm
+---
+   address        min        max name super  
+---------------------------------------------
+0x00010000 0x000102af 0x0001042a c    Object
+---
+4
+EOF
+EXPECT_ERR=
+RUN

@@ -70,7 +70,7 @@ typedef struct java_attribute_code_t {
 	ut16 max_stack;
 	ut16 max_locals;
 	ut32 code_length;
-	ut32 code_offset;
+	ut64 code_offset;
 	ut16 exceptions_count;
 	ExceptionTable *exceptions;
 	ut16 attributes_count;
@@ -125,6 +125,17 @@ typedef struct java_attribute_module_packages_t {
 typedef struct java_attribute_module_main_class_t {
 	ut16 main_class_index;
 } AttributeModuleMainClass;
+
+typedef struct java_bootstrap_method_t {
+	ut16 method_ref;
+	ut16 args_count;
+	ut16 *args;
+} BootstrapMethod;
+
+typedef struct java_attribute_bootstrap_methods_t {
+	ut16 count;
+	BootstrapMethod *methods;
+} AttributeBootstrapMethods;
 
 Attribute *java_attribute_new(RzBuffer *buf, ut64 offset);
 void java_attribute_free(Attribute *attr);

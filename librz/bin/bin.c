@@ -986,6 +986,18 @@ static RzPVector /*<RzBinTrycatch *>*/ *bin_bind_get_trycatch(RzBin *bin) {
 	return bf ? rz_bin_file_get_trycatch(bf) : NULL;
 }
 
+static ut64 bin_bind_get_offset_at(RzBin *bin, ut64 addr, int type, int idx) {
+	RzBinFile *bf = rz_bin_cur(bin);
+	RzBinPlugin *plugin = rz_bin_file_cur_plugin(bf);
+	if (plugin && plugin->get_offset_at) {
+		return plugin->get_offset_at(bf, addr, type, idx);
+	}
+	if (plugin && plugin->get_offset) {
+		return plugin->get_offset(bf, type, idx);
+	}
+	return UT64_MAX;
+}
+
 RZ_API void rz_bin_bind(RzBin *bin, RzBinBind *b) {
 	if (!b) {
 		return;
@@ -993,6 +1005,7 @@ RZ_API void rz_bin_bind(RzBin *bin, RzBinBind *b) {
 
 	b->bin = bin;
 	b->get_offset = bin_bind_get_offset;
+	b->get_offset_at = bin_bind_get_offset_at;
 	b->get_name = bin_bind_get_name;
 	b->get_sections = rz_bin_object_get_sections_all;
 	b->get_vsect_at = bin_bind_get_vsection_at;
