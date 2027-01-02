@@ -12,6 +12,7 @@ egg_plugins = {
 rz_egg_sources = [
   'egg.c',
   'egg_c_compile.c',
+  'egg_export.c',
   'egg_lang.c',
   'emit/arm.c',
   'emit/trace.c',
