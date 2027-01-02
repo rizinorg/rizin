@@ -2162,8 +2162,6 @@ bool test_rz_num_math_value_builtins() {
 // floor/ceil/round (float -> ut64 bridge), gcd, clz, ctz. These are
 // the domain-relevant additions on top of min/max/abs/popcount/len.
 bool test_rz_num_math_value_math_functions() {
-	num = NULL;
-
 	// Exact-valued transcendentals come back as exact floats.
 	ASSERT_F64("log(1)", 0.0);
 	ASSERT_F64("ln(1)", 0.0);
@@ -2317,8 +2315,6 @@ bool test_rz_num_math_value_torture() {
 // ASCII-clean; the comment on each line gives the script and the
 // readable form.
 bool test_rz_num_math_value_unicode_names() {
-	num = NULL;
-
 	// Variable names
 	// A name is bound with (name = v) and then read back, so the
 	// round-trip proves the same byte sequence lexes identically in
@@ -3395,5 +3391,8 @@ bool all_tests() {
 int main(int argc, char **argv) {
 	num = rz_num_new(NULL, NULL, NULL);
 	num_with_cb = rz_num_new(test_var_cb, NULL, NULL);
-	return all_tests();
+	int ret = all_tests();
+	rz_num_free(num);
+	rz_num_free(num_with_cb);
+	return ret;
 }

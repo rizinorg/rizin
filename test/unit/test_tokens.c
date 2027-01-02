@@ -17,9 +17,7 @@
 static RzPrint *setup_print() {
 	RzPrint *p = rz_print_new();
 	p->cons = rz_cons_new();
-	p->cons->context = RZ_NEW0(RzConsContext);
 	p->cons->context->color_mode = COLOR_MODE_16;
-	rz_cons_pal_init(p->cons->context);
 	rz_cons_pal_update_event(p->cons);
 	return p;
 }
@@ -374,6 +372,7 @@ static bool test_rz_tokenize_custom_hexagon_issues_tilde(void) {
 	mu_assert_eq(tok->val.number, 0, "Token value");
 
 	rz_asm_op_fini(op);
+	free(op);
 	rz_asm_free(a);
 	mu_end;
 }
@@ -399,6 +398,7 @@ static bool test_rz_tokenize_custom_hexagon_issues_long_reg(void) {
 	mu_assert_eq(tok->val.number, 0, "Token value");
 
 	rz_asm_op_fini(op);
+	free(op);
 	rz_asm_free(a);
 	mu_end;
 }
@@ -713,6 +713,7 @@ static bool test_rz_colorize_custom_hexagon_2(void) {
 		mu_assert_true(rz_strbuf_equals(colored_asm, expected), err_msg);
 		rz_strbuf_free(colored_asm);
 		rz_strbuf_free(expected);
+		rz_asm_op_fini(&asmop);
 	}
 
 	rz_asm_op_fini(&asmop);
@@ -759,6 +760,7 @@ static bool test_rz_colorize_custom_hexagon_3(void) {
 		mu_assert_true(rz_strbuf_equals(colored_asm, expected), err_msg);
 		rz_strbuf_free(colored_asm);
 		rz_strbuf_free(expected);
+		rz_asm_op_fini(&asmop);
 	}
 
 	rz_asm_op_fini(&asmop);
@@ -808,6 +810,7 @@ static bool test_rz_tokenize_custom_bf_0(void) {
 		mu_assert_true(rz_strbuf_equals(colored_asm, expected), err_msg);
 		rz_strbuf_free(expected);
 		rz_strbuf_free(colored_asm);
+		rz_asm_op_fini(&asmop);
 	}
 
 	rz_asm_op_fini(&asmop);
