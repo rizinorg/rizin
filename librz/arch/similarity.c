@@ -766,7 +766,7 @@ static bool semantic_profile_extract(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL
 			out->n_edges++;
 		}
 		if (bb->switch_op && bb->switch_op->cases) {
-			out->n_edges += (ut32)rz_list_length(bb->switch_op->cases);
+			out->n_edges += (ut32)rz_pvector_len(bb->switch_op->cases);
 		}
 
 		ut8 *data = malloc(bb->size);
