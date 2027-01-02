@@ -6,7 +6,8 @@
 #define RZ_PROJECT_KEY_TYPE    "type"
 #define RZ_PROJECT_KEY_VERSION "version"
 
-#define RZ_PROJECT_TYPE "rizin rz-db project"
+#define RZ_PROJECT_TYPE               "rizin rz-db project"
+#define RZ_PROJECT_DEFLATE_BLOCK_SIZE (1 << 18)
 
 RZ_API RZ_NONNULL const char *rz_project_err_message(RzProjectErr err) {
 	switch (err) {
@@ -72,9 +73,22 @@ RZ_API RzProjectErr rz_project_save_file(RzCore *core, const char *file, bool co
 		goto tmp_file_err;
 	}
 
-	if (compress && !rz_file_deflate(tmp_file, file)) {
-		err = RZ_PROJECT_ERR_COMPRESSION_FAILED;
-		goto tmp_file_err;
+	if (compress) {
+		RzBuffer *src_buf = rz_buf_new_file(tmp_file, O_RDONLY, 0);
+		RzBuffer *dst_buf = src_buf ? rz_buf_new_file(file, O_WRONLY | O_CREAT | O_TRUNC, 0644) : NULL;
+		if (!src_buf || !dst_buf) {
+			rz_buf_free(src_buf);
+			rz_buf_free(dst_buf);
+			err = RZ_PROJECT_ERR_FILE;
+			goto tmp_file_err;
+		}
+		bool deflated = rz_deflate_buf(src_buf, dst_buf, RZ_PROJECT_DEFLATE_BLOCK_SIZE, NULL);
+		rz_buf_free(src_buf);
+		rz_buf_free(dst_buf);
+		if (!deflated) {
+			err = RZ_PROJECT_ERR_COMPRESSION_FAILED;
+			goto tmp_file_err;
+		}
 	}
 
 	rz_config_set(core->config, "prj.file", file);

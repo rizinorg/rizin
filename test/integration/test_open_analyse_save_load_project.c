@@ -74,8 +74,24 @@ bool test_open_analyse_save() {
 	mu_end;
 }
 
+bool test_save_compressed_missing_parent_dir() {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "new RzCore instance");
+	char *tmpdir = rz_file_tmpdir();
+	char *missing_dir = rz_file_path_join(tmpdir, "rz_nonexistent_project_subdir_test");
+	char *bad_path = rz_file_path_join(missing_dir, "out.rzdb");
+	RzProjectErr err = rz_project_save_file(core, bad_path, true);
+	mu_assert_eq(err, RZ_PROJECT_ERR_FILE, "missing parent dir should return RZ_PROJECT_ERR_FILE");
+	free(bad_path);
+	free(missing_dir);
+	free(tmpdir);
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_open_analyse_save);
+	mu_run_test(test_save_compressed_missing_parent_dir);
 	return tests_passed != tests_run;
 }
 
