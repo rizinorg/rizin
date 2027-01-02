@@ -1,0 +1,38 @@
+NAME=PE32 imphash with ws2_32 ordinal imports
+FILE=bins/pe/Lab05-01.dll
+CMDS=iT~imphash
+EXPECT=<<EOF
+imphash b24a23067c1966f0842b1f450772172c
+EOF
+RUN
+
+NAME=PE32 imphash with non-table ordinal fallback (comctl32)
+FILE=bins/pe/single_import.exe
+CMDS=iT~imphash
+EXPECT=<<EOF
+imphash 85414280a4f1569e9344e38614037d1b
+EOF
+RUN
+
+NAME=PE32 imphash excludes delay imports
+FILE=bins/pe/delayimports_multilib32.exe
+CMDS=iT~imphash
+EXPECT=<<EOF
+imphash 110c6f9a6b82392121379cae42f93a84
+EOF
+RUN
+
+NAME=PE64 imphash excludes delay imports
+FILE=bins/pe/delayimports_multilib64.exe
+CMDS=iT~imphash
+EXPECT=<<EOF
+imphash 1f3f6dd272afd02b92dacd886a8d63bf
+EOF
+RUN
+
+NAME=PE without imports omits imphash
+FILE=bins/pe/aslr.dll
+CMDS=iT~imphash
+EXPECT=<<EOF
+EOF
+RUN
