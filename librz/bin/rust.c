@@ -3,16 +3,90 @@
 
 #include <rz_bin.h>
 #include <rz_util/rz_json.h>
+#if HAVE_ZLIB
+#include <zlib.h>
+#endif
 #include "i/private.h"
 
 #define RUST_SCAN_CHUNK_SZ           65536
 #define RUST_SCAN_OVERLAP            64
 #define RUST_MAX_COMMENT_SIZE        (256 * 1024)
-#define RUST_MAX_RODATA_SCAN_SIZE    (16 * 1024 * 1024)
+#define RUST_MAX_RODATA_SCAN_SIZE    (4 * 1024 * 1024)
 #define RUST_COMMIT_HASH_LEN         40
 #define RUST_MAX_VERSION_LEN         128
 #define RUST_AUDITABLE_MAX_RAW_SIZE  (4 * 1024 * 1024)
 #define RUST_AUDITABLE_MAX_JSON_SIZE (16 * 1024 * 1024)
+
+#if HAVE_ZLIB
+static RZ_OWN char *rust_inflate_bounded_str(const ut8 *src, size_t src_len, size_t max_out) {
+	if (!src || src_len == 0 || src_len > INT_MAX || max_out == 0) {
+		return NULL;
+	}
+	z_stream stream;
+	memset(&stream, 0, sizeof(stream));
+	stream.next_in = (Bytef *)src;
+	stream.avail_in = (uInt)src_len;
+	if (inflateInit2(&stream, MAX_WBITS + 32) != Z_OK) {
+		return NULL;
+	}
+
+	size_t cap = RZ_MIN(RZ_MAX(src_len * 2, (size_t)4096), max_out);
+	ut8 *dst = malloc(cap + 1);
+	if (!dst) {
+		inflateEnd(&stream);
+		return NULL;
+	}
+
+	size_t total = 0;
+	int err = Z_OK;
+	while (err != Z_STREAM_END) {
+		if (total == cap) {
+			if (cap >= max_out) {
+				ut8 probe = 0;
+				stream.next_out = &probe;
+				stream.avail_out = 1;
+				err = inflate(&stream, Z_NO_FLUSH);
+				if (err == Z_STREAM_END && stream.avail_out == 1) {
+					break;
+				}
+				goto fail;
+			}
+			size_t new_cap = cap > max_out / 2 ? max_out : cap * 2;
+			ut8 *grown = realloc(dst, new_cap + 1);
+			if (!grown) {
+				goto fail;
+			}
+			dst = grown;
+			cap = new_cap;
+		}
+		stream.next_out = dst + total;
+		stream.avail_out = (uInt)(cap - total);
+		uInt avail_before = stream.avail_out;
+		uInt in_before = stream.avail_in;
+		err = inflate(&stream, Z_NO_FLUSH);
+		total += (size_t)(avail_before - stream.avail_out);
+		if (err != Z_OK && err != Z_STREAM_END) {
+			goto fail;
+		}
+		if (err == Z_OK && stream.avail_in == in_before && stream.avail_out == avail_before) {
+			goto fail;
+		}
+	}
+
+	inflateEnd(&stream);
+	if (total == 0) {
+		free(dst);
+		return NULL;
+	}
+	dst[total] = '\0';
+	return (char *)dst;
+
+fail:
+	inflateEnd(&stream);
+	free(dst);
+	return NULL;
+}
+#endif
 
 /**
  * \brief Frees an \ref RzBinRustCrate entry.
@@ -101,13 +175,20 @@ static bool rust_section_buf_range(RZ_NONNULL const RzBinFile *bf, RZ_NONNULL co
 	return true;
 }
 
-static RZ_OWN char *scan_section_for_rustc_commit(RzBinFile *bf, const RzBinSection *sec, ut64 buf_size) {
+static RZ_OWN char *scan_section_for_rustc_commit(RzBinFile *bf, const RzBinSection *sec, ut64 buf_size, ut64 max_scan, ut64 *scanned_out) {
 	ut64 cur = 0;
 	ut64 avail_sec = 0;
-	if (!sec || sec->size > RUST_MAX_RODATA_SCAN_SIZE ||
+	if (!sec || max_scan == 0 || sec->size > RUST_MAX_RODATA_SCAN_SIZE ||
 		!rust_section_buf_range(bf, sec, buf_size, &cur, &avail_sec) ||
 		avail_sec < 7 + RUST_COMMIT_HASH_LEN + 1) {
 		return NULL;
+	}
+	avail_sec = RZ_MIN(avail_sec, max_scan);
+	if (avail_sec < 7 + RUST_COMMIT_HASH_LEN + 1) {
+		return NULL;
+	}
+	if (scanned_out) {
+		*scanned_out = avail_sec;
 	}
 	ut8 *buf = malloc(RUST_SCAN_CHUNK_SZ);
 	if (!buf) {
@@ -200,12 +281,19 @@ RZ_IPI RZ_OWN char *rz_bin_file_rust_compiler(RZ_NONNULL RzBinFile *bf) {
 
 	// 2. Fallback to `/rustc/<40-hex-commit>/` embedded in read-only data sections.
 	if (!compiler) {
+		ut64 total_scanned = 0;
 		rz_pvector_foreach (sections, it) {
+			if (total_scanned >= RUST_MAX_RODATA_SCAN_SIZE) {
+				break;
+			}
 			const RzBinSection *sec = *it;
 			if (!sec || sec->is_segment || !is_rust_rodata_section_name(sec->name)) {
 				continue;
 			}
-			compiler = scan_section_for_rustc_commit(bf, sec, buf_size);
+			ut64 sec_scanned = 0;
+			compiler = scan_section_for_rustc_commit(bf, sec, buf_size,
+				RUST_MAX_RODATA_SCAN_SIZE - total_scanned, &sec_scanned);
+			total_scanned += sec_scanned;
 			if (compiler) {
 				break;
 			}
@@ -213,7 +301,11 @@ RZ_IPI RZ_OWN char *rz_bin_file_rust_compiler(RZ_NONNULL RzBinFile *bf) {
 	}
 
 	if (!compiler && has_auditable) {
-		compiler = rz_str_dup("rustc (cargo-auditable)");
+		RzPVector *crates = rz_bin_file_rust_auditable_deps(bf);
+		if (crates && !rz_pvector_empty(crates)) {
+			compiler = rz_str_dup("rustc (cargo-auditable)");
+		}
+		rz_pvector_free(crates);
 	}
 
 	return compiler;
@@ -259,29 +351,51 @@ RZ_API RZ_OWN RzPVector /*<RzBinRustCrate *>*/ *rz_bin_rust_parse_auditable_json
 		}
 		RzBinRustCrate *crate = RZ_NEW0(RzBinRustCrate);
 		if (!crate) {
-			break;
+			goto fail;
 		}
 		crate->name = rz_str_dup(jname->str_value);
+		if (!crate->name) {
+			rz_bin_rust_crate_free(crate);
+			goto fail;
+		}
 		if (jver && jver->type == RZ_JSON_STRING && RZ_STR_ISNOTEMPTY(jver->str_value)) {
 			crate->version = rz_str_dup(jver->str_value);
+			if (!crate->version) {
+				rz_bin_rust_crate_free(crate);
+				goto fail;
+			}
 		}
 		const RzJson *jsrc = rz_json_get(pkg, "source");
 		if (jsrc && jsrc->type == RZ_JSON_STRING && RZ_STR_ISNOTEMPTY(jsrc->str_value)) {
 			crate->source = rz_str_dup(jsrc->str_value);
+			if (!crate->source) {
+				rz_bin_rust_crate_free(crate);
+				goto fail;
+			}
 		}
 		const RzJson *jkind = rz_json_get(pkg, "kind");
 		if (jkind && jkind->type == RZ_JSON_STRING && RZ_STR_ISNOTEMPTY(jkind->str_value)) {
 			crate->kind = rz_str_dup(jkind->str_value);
+			if (!crate->kind) {
+				rz_bin_rust_crate_free(crate);
+				goto fail;
+			}
 		}
-		if (!crate->name || !rz_pvector_push(crates, crate)) {
+		if (!rz_pvector_push(crates, crate)) {
 			rz_bin_rust_crate_free(crate);
-			break;
+			goto fail;
 		}
 	}
 	rz_json_free(root);
 	free(mut);
 	rz_pvector_sort(crates, (RzPVectorComparator)compare_rust_crate, NULL);
 	return crates;
+
+fail:
+	rz_pvector_free(crates);
+	rz_json_free(root);
+	free(mut);
+	return NULL;
 }
 
 /**
@@ -330,25 +444,19 @@ RZ_API RZ_OWN RzPVector /*<RzBinRustCrate *>*/ *rz_bin_file_rust_auditable_deps(
 		free(compressed);
 		return NULL;
 	}
-	int dst_len = 0;
-	ut8 *decompressed = rz_inflate(compressed, (int)nr, NULL, &dst_len);
+#if HAVE_ZLIB
+	char *json_str = rust_inflate_bounded_str(compressed, (size_t)nr, RUST_AUDITABLE_MAX_JSON_SIZE);
 	free(compressed);
-	if (!decompressed || dst_len <= 0 || dst_len > RUST_AUDITABLE_MAX_JSON_SIZE) {
-		free(decompressed);
-		return NULL;
-	}
-	char *json_str = malloc((size_t)dst_len + 1);
 	if (!json_str) {
-		free(decompressed);
 		return NULL;
 	}
-	memcpy(json_str, decompressed, (size_t)dst_len);
-	json_str[dst_len] = '\0';
-	free(decompressed);
-
 	RzPVector *crates = rz_bin_rust_parse_auditable_json(json_str);
 	free(json_str);
 	return crates;
+#else
+	free(compressed);
+	return NULL;
+#endif
 }
 
 /**

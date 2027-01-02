@@ -26,6 +26,7 @@ struct.rust_panic_location.file_len=size_t,8,0
 struct.rust_panic_location.line=uint32_t,16,0
 struct.rust_panic_location.col=uint32_t,20,0
 
+# Note: Vec<T> / String use #[repr(Rust)], so field order (cap, ptr, len) reflects current rustc layout and is not ABI-guaranteed.
 rust_vec=struct
 struct.rust_vec=cap,ptr,len
 struct.rust_vec.cap=size_t,0,0

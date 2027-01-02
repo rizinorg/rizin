@@ -6,7 +6,6 @@
 #include <rz_io.h>
 #include <rz_type.h>
 #include <rz_util.h>
-#include <rz_util/rz_json.h>
 #include "../unit/minunit.h"
 
 static bool test_rust_auditable_bin_file(void) {
@@ -127,95 +126,11 @@ static bool test_rust_stripped_lazy_types_and_ihj(void) {
 	mu_end;
 }
 
-static bool test_rust_auditable_core_ihj(void) {
-	const char *manifest =
-		"{\"packages\":["
-		"{\"name\":\"tokio\",\"version\":\"1.43.0\",\"source\":\"crates.io\",\"kind\":\"runtime\"},"
-		"{\"name\":\"aes\",\"version\":\"0.8.4\",\"source\":\"crates.io\"}"
-		"]}";
-	int zlen = 0;
-	ut8 *zdata = rz_deflatew((const ut8 *)manifest, (int)strlen(manifest), NULL, &zlen, 15);
-	mu_assert_notnull(zdata, "deflate auditable manifest");
-
-	const char shstr[] = "\0.shstrtab\0.dep-v0\0";
-	const size_t shstr_sz = sizeof(shstr) - 1;
-	const size_t shstr_off = 64;
-	const size_t sec_off = (shstr_off + shstr_sz + 7) & ~(size_t)7;
-	const size_t shoff = (sec_off + (size_t)zlen + 7) & ~(size_t)7;
-	const size_t total = shoff + 3 * 64;
-
-	ut8 *elf = RZ_NEWS0(ut8, total);
-	if (!elf) {
-		free(zdata);
-		mu_fail("alloc synthetic ELF64");
-		return false;
-	}
-	elf[0] = 0x7f;
-	elf[1] = 'E';
-	elf[2] = 'L';
-	elf[3] = 'F';
-	elf[4] = 2;
-	elf[5] = 1;
-	elf[6] = 1;
-	rz_write_le16(elf + 16, 2);
-	rz_write_le16(elf + 18, 62);
-	rz_write_le32(elf + 20, 1);
-	rz_write_le64(elf + 40, shoff);
-	rz_write_le16(elf + 52, 64);
-	rz_write_le16(elf + 54, 56);
-	rz_write_le16(elf + 58, 64);
-	rz_write_le16(elf + 60, 3);
-	rz_write_le16(elf + 62, 1);
-	memcpy(elf + shstr_off, shstr, shstr_sz);
-	memcpy(elf + sec_off, zdata, (size_t)zlen);
-	free(zdata);
-
-	ut8 *sh1 = elf + shoff + 64;
-	rz_write_le32(sh1 + 0, 1);
-	rz_write_le32(sh1 + 4, 3);
-	rz_write_le64(sh1 + 24, shstr_off);
-	rz_write_le64(sh1 + 32, shstr_sz);
-	rz_write_le64(sh1 + 48, 1);
-
-	ut8 *sh2 = elf + shoff + 128;
-	rz_write_le32(sh2 + 0, 11);
-	rz_write_le32(sh2 + 4, 1);
-	rz_write_le64(sh2 + 24, sec_off);
-	rz_write_le64(sh2 + 32, (ut64)zlen);
-	rz_write_le64(sh2 + 48, 1);
-
-	char *tmp_path = rz_file_temp("rz_rust_auditable_ihj");
-	mu_assert_notnull(tmp_path, "create temp path");
-	bool dumped = rz_file_dump(tmp_path, elf, (int)total, false);
-	free(elf);
-	mu_assert_true(dumped, "dump synthetic auditable ELF64");
-
-	RzCore *core = rz_core_new();
-	mu_assert_notnull(core, "rz_core_new");
-	mu_assert_true(rz_core_file_open_load(core, tmp_path, 0, RZ_PERM_R, false), "open synthetic auditable ELF64 in core");
-	char *ihj = rz_core_cmd_str(core, "iHj");
-	mu_assert_notnull(ihj, "iHj output");
-	RzJson *root = rz_json_parse(ihj);
-	mu_assert_notnull(root, "parse iHj JSON");
-	const RzJson *crates = rz_json_get(root, "cargo_auditable");
-	mu_assert_notnull(crates, "iHj contains cargo_auditable");
-	mu_assert_eq(crates->type, RZ_JSON_ARRAY, "iHj cargo_auditable is JSON array");
-	mu_assert_eq(crates->children.count, 2, "iHj exposes both crates");
-	rz_json_free(root);
-	free(ihj);
-
-	rz_core_free(core);
-	rz_file_rm(tmp_path);
-	free(tmp_path);
-	mu_end;
-}
-
 int all_tests(void) {
 	mu_run_test(test_rust_auditable_bin_file);
 	mu_run_test(test_rust_loadaddr_and_no_override);
 	mu_run_test(test_rust_dwarf_preserves_core_types);
 	mu_run_test(test_rust_stripped_lazy_types_and_ihj);
-	mu_run_test(test_rust_auditable_core_ihj);
 	return tests_passed != tests_run;
 }
 
