@@ -68,7 +68,8 @@
  */
 
 #define GOLANG_MAX_UVARIANT   10
-#define GOLANG_MAX_STRING_BUF 0x1000
+#define GOLANG_MAX_STRING_BUF 0x10000
+#define GOLANG_MAX_SCAN_TOTAL (16U * 1024U * 1024U)
 
 #define GOLANG_MOD_START "\x30\x77\xaf\x0c\x92\x74\x08\x02\x41\xe1\xc1\x07\xe6\xd6\x18\xe6"
 
@@ -217,6 +218,9 @@ static void parse_go_build_info(RzBinFile *bf, GoBuildInfo *go_info, ut64 bi_pad
 			setting_offset = rz_read_ble64(tmp32 + 16 + ptr_size, big_endian);
 		}
 		go_info->version = go_string_from_table(bf, ptr_size, version_offset, big_endian, NULL);
+		if (!go_info->version) {
+			return;
+		}
 		go_info->settings = go_string_from_table(bf, ptr_size, setting_offset, big_endian, &setting_sz);
 	}
 
@@ -264,9 +268,16 @@ static ut64 scan_go_build_info(const ut8 *buf, ut64 len, void *user) {
 	return len;
 }
 
-static void find_go_build_info(RzBinFile *bf, GoBuildInfo *go_info, RzBinSection *section) {
-	struct scan_go_info_s ctx = { bf, go_info, section->paddr };
-	rz_buf_fwd_scan(bf->buf, section->paddr, section->size, scan_go_build_info, &ctx);
+static void find_go_build_info(RzBinFile *bf, GoBuildInfo *go_info, ut64 offset, ut64 size) {
+	const ut64 align = 16;
+	const ut64 skew = (align - (offset % align)) % align;
+	if (size < skew || size - skew < 32) {
+		return;
+	}
+	offset += skew;
+	size -= skew;
+	struct scan_go_info_s ctx = { bf, go_info, offset };
+	rz_buf_fwd_scan(bf->buf, offset, size, scan_go_build_info, &ctx);
 }
 
 /**
@@ -299,20 +310,58 @@ RZ_IPI RZ_OWN char *rz_bin_file_golang_compiler(RZ_NONNULL RzBinFile *bf) {
 		return NULL;
 	}
 
+	ut64 scanned = 0;
 	rz_pvector_foreach (sections, it) {
 		section = *it;
-		if (is_pe && strstr(section->name, "data") && section->size > 16) {
-			find_go_build_info(bf, &go_info, section);
+		if (!section || !section->name || section->size < 32) {
+			continue;
+		}
+		if (is_pe && strstr(section->name, "data")) {
+			ut64 scan_sz = RZ_MIN(section->size, GOLANG_MAX_SCAN_TOTAL - scanned);
+			if (scan_sz >= 32) {
+				find_go_build_info(bf, &go_info, section->paddr, scan_sz);
+				scanned += scan_sz;
+			}
 		} else if (!is_pe && (strstr(section->name, "go_buildinfo") || strstr(section->name, "go.buildinfo"))) {
 			parse_go_build_info(bf, &go_info, section->paddr);
 		}
-		if (go_info.version) {
+		if (go_info.version || scanned >= GOLANG_MAX_SCAN_TOTAL) {
 			break;
+		}
+	}
+	if (!is_pe && !go_info.version) {
+		// Fallback for stripped/merged ELF or Mach-O binaries lacking a dedicated go.buildinfo section.
+		// Go places buildinfo in writable data sections, so skip read-only sections such as .rodata.
+		scanned = 0;
+		rz_pvector_foreach (sections, it) {
+			section = *it;
+			if (!section || !section->name || section->is_segment || section->size < 32) {
+				continue;
+			}
+			if (!(section->perm & RZ_PERM_W)) {
+				continue;
+			}
+			if (strstr(section->name, "go_buildinfo") || strstr(section->name, "go.buildinfo")) {
+				continue;
+			}
+			if (!strstr(section->name, "data")) {
+				continue;
+			}
+			ut64 scan_sz = RZ_MIN(section->size, GOLANG_MAX_SCAN_TOTAL - scanned);
+			if (scan_sz < 32) {
+				break;
+			}
+			find_go_build_info(bf, &go_info, section->paddr, scan_sz);
+			scanned += scan_sz;
+			if (go_info.version || scanned >= GOLANG_MAX_SCAN_TOTAL) {
+				break;
+			}
 		}
 	}
 	rz_pvector_free(sections);
 
 	if (!go_info.version) {
+		RZ_FREE(go_info.settings);
 		return NULL;
 	} else if (go_info.settings) {
 		char *res = rz_str_newf("%s (%s)", go_info.version, go_info.settings);

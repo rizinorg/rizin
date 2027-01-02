@@ -1162,6 +1162,131 @@ bool test_rz_bin_pe_malformed_exports_relocs(void) {
 	mu_end;
 }
 
+static size_t encode_uvarint(ut64 val, ut8 *out) {
+	size_t n = 0;
+	while (val >= 0x80) {
+		out[n++] = (ut8)((val & 0x7f) | 0x80);
+		val >>= 7;
+	}
+	out[n++] = (ut8)val;
+	return n;
+}
+
+bool test_rz_bin_golang_buildinfo_large_and_elf_fallback(void) {
+	// Part 1: ELF fallback when .go.buildinfo is renamed to a generic *data* section.
+	size_t elf_sz = 0;
+	ut8 *elf = (ut8 *)rz_file_slurp("bins/golang/go-re-sample-linux-amd64-go121", &elf_sz);
+	if (!elf) {
+		mu_fail("slurp go-re-sample-linux-amd64-go121");
+		return false;
+	}
+	const char *orig_sec = ".go.buildinfo";
+	const char *renamed_sec = ".data.customx";
+	const size_t orig_len = strlen(orig_sec);
+	bool renamed = false;
+	for (size_t i = 0; i + orig_len + 1 <= elf_sz; i++) {
+		if (!memcmp(elf + i, orig_sec, orig_len + 1)) {
+			memcpy(elf + i, renamed_sec, strlen(renamed_sec));
+			renamed = true;
+		}
+	}
+	mu_assert_true(renamed, "renamed .go.buildinfo section name in shstrtab");
+
+	RzBin *bin = rz_bin_new();
+	RzBuffer *buf = rz_buf_new_with_bytes(elf, elf_sz);
+	free(elf);
+	RzBinOptions opt = { 0 };
+	rz_bin_options_init(&opt, 0, 0, 0, false);
+	opt.filename = "go-elf-renamed-buildinfo";
+	RzBinFile *bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open patched ELF");
+	mu_assert_true(bf->o && bf->o->info && bf->o->info->compiler, "ELF fallback recovered compiler");
+	mu_assert_notnull(strstr(bf->o->info->compiler, "go1.21"), "ELF fallback recovered go1.21");
+	mu_assert_streq(bf->o->info->lang, "go", "ELF fallback set lang=go");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(buf);
+
+	// Part 2: Go 1.18+ buildinfo settings exceeding legacy 4 KiB (0x1000) buffer.
+	size_t pe_sz = 0;
+	ut8 *pe = (ut8 *)rz_file_slurp("bins/golang/go-re-sample-windows-amd64-go121.exe", &pe_sz);
+	if (!pe) {
+		rz_bin_free(bin);
+		mu_fail("slurp go-re-sample-windows-amd64-go121.exe");
+		return false;
+	}
+	const size_t bi_off = 0x13ce00;
+	mu_assert_true(pe_sz > bi_off + 0x2000, "PE size sufficient for >4 KiB buildinfo");
+
+	static const ut8 mod_start[16] = {
+		0x30, 0x77, 0xaf, 0x0c, 0x92, 0x74, 0x08, 0x02,
+		0x41, 0xe1, 0xc1, 0x07, 0xe6, 0xd6, 0x18, 0xe6
+	};
+	static const ut8 mod_end[16] = {
+		0xf9, 0x32, 0x43, 0x31, 0x86, 0x18, 0x20, 0x72,
+		0x00, 0x82, 0x42, 0x10, 0x41, 0x16, 0xd8, 0xf2
+	};
+	const char *ver = "go1.27.5";
+	RzStrBuf sb;
+	rz_strbuf_init(&sb);
+	rz_strbuf_append(&sb, "path\tmod/large\n");
+	for (int i = 0; i < 160; i++) {
+		rz_strbuf_appendf(&sb, "dep\texample.com/dep%03d\tv1.0.0\n", i);
+	}
+	rz_strbuf_append(&sb, "build\t-tags=tail_marker_5k\n");
+	const char *body = rz_strbuf_get(&sb);
+	size_t body_len = rz_strbuf_length(&sb);
+	mu_assert_true(body_len > 0x1000, "settings payload exceeds 4 KiB");
+
+	size_t p = bi_off;
+	memset(pe + p, 0, 32);
+	memcpy(pe + p, "\xff Go buildinf:", 14);
+	pe[p + 14] = 8;
+	pe[p + 15] = 2; // inline Go 1.18+ format
+	p += 32;
+	p += encode_uvarint(strlen(ver), pe + p);
+	memcpy(pe + p, ver, strlen(ver));
+	p += strlen(ver);
+	p += encode_uvarint(16 + body_len + 16, pe + p);
+	memcpy(pe + p, mod_start, 16);
+	p += 16;
+	memcpy(pe + p, body, body_len);
+	p += body_len;
+	memcpy(pe + p, mod_end, 16);
+	rz_strbuf_fini(&sb);
+
+	buf = rz_buf_new_with_bytes(pe, pe_sz);
+	free(pe);
+	opt.filename = "go-pe-large-buildinfo";
+	bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open PE with >4 KiB buildinfo");
+	mu_assert_true(bf->o && bf->o->info && bf->o->info->compiler, "large buildinfo recovered");
+	mu_assert_notnull(strstr(bf->o->info->compiler, "go1.27.5"), "large buildinfo version");
+	mu_assert_notnull(strstr(bf->o->info->compiler, "mod/large"), "large buildinfo head preserved");
+	mu_assert_notnull(strstr(bf->o->info->compiler, "tail_marker_5k"), "large buildinfo tail past 4 KiB preserved");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(buf);
+
+	// Part 3: Negative test — non-Go ELF must not be misclassified as Go.
+	size_t c_sz = 0;
+	ut8 *c_elf = (ut8 *)rz_file_slurp("bins/elf/analysis/pie", &c_sz);
+	if (!c_elf) {
+		rz_bin_free(bin);
+		mu_fail("slurp non-Go ELF");
+		return false;
+	}
+	buf = rz_buf_new_with_bytes(c_elf, c_sz);
+	free(c_elf);
+	opt.filename = "non-go-pie";
+	bf = rz_bin_open_buf(bin, buf, &opt);
+	mu_assert_notnull(bf, "open non-Go ELF");
+	mu_assert_true(!bf->o->info->lang || strcmp(bf->o->info->lang, "go") != 0, "non-Go ELF not misclassified");
+	rz_bin_file_delete(bin, bf);
+	rz_buf_free(buf);
+
+	rz_bin_free(bin);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -1179,6 +1304,7 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_golang_buildinfo_truncated);
 	mu_run_test(test_rz_bin_pe_security_guards);
 	mu_run_test(test_rz_bin_pe_malformed_exports_relocs);
+	mu_run_test(test_rz_bin_golang_buildinfo_large_and_elf_fallback);
 	return tests_passed != tests_run;
 }
 
