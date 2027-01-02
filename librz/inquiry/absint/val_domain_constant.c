@@ -64,6 +64,11 @@ bool static val_may_be_bool(RZ_NONNULL const RzAbsIntVal *val, bool value) {
 	return value != rz_bv_is_zero_vector(AD(val)->bv);
 }
 
+static ut32 val_bit_width(RZ_NONNULL const RzAbsIntVal *val) {
+	const ValueData *ad = AD(val);
+	return ad->is_const ? rz_bv_len(ad->bv) : 0;
+}
+
 static void val_set_top(RZ_NONNULL RzAbsIntVal *val) {
 	AD(val)->is_const = false;
 }
@@ -202,6 +207,21 @@ static void eval_binop(RzILOpPureCode code, RZ_NONNULL RZ_INOUT RzAbsIntVal *x, 
 	case RZ_IL_OP_MOD:
 		rz_bv_mod_inplace(xv, yv);
 		break;
+	case RZ_IL_OP_SMOD:
+	case RZ_IL_OP_SDIV: {
+		if (rz_bv_len(xv) == 0 || rz_bv_len(xv) != rz_bv_len(yv)) {
+			val_set_top(x);
+			break;
+		}
+		RzBitVector *res = code == RZ_IL_OP_SDIV ? rz_bv_sdiv(xv, yv) : rz_bv_smod(xv, yv);
+		if (!res) {
+			val_set_top(x);
+			break;
+		}
+		val_set_const_bv(x, res);
+		rz_bv_free(res);
+		break;
+	}
 	case RZ_IL_OP_DIV:
 		rz_bv_div_inplace(xv, yv);
 		break;
@@ -252,6 +272,7 @@ RZ_IPI RzAbsIntValueDomain rz_absint_value_domain_const = {
 	.set_const_bv = val_set_const_bv,
 	.is_top = val_is_top,
 	.may_be_bool = val_may_be_bool,
+	.val_bit_width = val_bit_width,
 	.to_concrete_const = to_concrete_const,
 	.copy = val_copy,
 	.join = join_val,

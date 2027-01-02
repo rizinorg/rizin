@@ -75,6 +75,10 @@ typedef struct interp_driver_t {
 	 * \brief Flags for what is logged.
 	 */
 	RzAbsIntTraceOptions trace_opts;
+	/**
+	 * \brief Value domain used by interpreter threads.
+	 */
+	const RzAbsIntValueDomain *val_domain;
 } InterpDriver;
 
 /**
@@ -188,7 +192,7 @@ static InterpThread *interp_thread_new(RzAnalysis *analysis, InterpDriver *drive
 		goto err_ctx;
 	}
 	RzAbsIntConfig interp_config = {
-		.val_domain = rz_absint_builtin_value_domain(RZ_ABSINT_VALUE_DOMAIN_CONST),
+		.val_domain = driver->val_domain,
 		.trace_opts = driver->trace_opts,
 		.cb_user = ctx,
 		.io_read = send_io_read,
@@ -270,9 +274,14 @@ RZ_API bool rz_absint_driver_run(RZ_NONNULL RZ_BORROW RzAbsIntDriverConfig *conf
 		goto err_none;
 	}
 
+	const RzAbsIntValueDomain *vdom = rz_absint_builtin_value_domain(config->val_domain);
+	if (!vdom) {
+		goto err_il_cache;
+	}
 	InterpDriver driver = {
 		.dimens = config->dimens,
-		.trace_opts = config->trace_opts
+		.trace_opts = config->trace_opts,
+		.val_domain = vdom
 	};
 	driver.entry_points_ch = rz_th_queue_new(RZ_THREAD_QUEUE_UNLIMITED, free);
 	if (!driver.entry_points_ch) {
