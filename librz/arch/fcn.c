@@ -1035,10 +1035,15 @@ static int analyze_function_locally(RzAnalysis *analysis, RzAnalysisFunction *fc
 	rz_return_val_if_fail(analysis && fcn, RZ_ANALYSIS_RET_ERROR);
 	RzVector tasks;
 	rz_vector_init(&tasks, sizeof(RzAnalysisTaskItem), NULL, NULL);
+	RzVector deferred_deltas;
+	rz_vector_init(&deferred_deltas, sizeof(CfgRepairDeferredDelta), NULL, NULL);
+	RzVector *deferred_ptr = analysis->opt.deobf_cfg ? &deferred_deltas : NULL;
 	RzAnalysisTaskItem item = { fcn, NULL, fcn->stack, address };
 	rz_vector_push(&tasks, &item);
 	int saved_stack = fcn->stack; // TODO: DO NOT use fcn->stack to keep track of stack during analysis
-	int ret = rz_analysis_run_tasks(&tasks);
+	int ret = rz_analysis_run_tasks_ex(&tasks, false, deferred_ptr);
+	ret = rz_analysis_cfg_repair_fcn_run(analysis, fcn, &tasks, deferred_ptr, ret);
+	rz_vector_fini(&deferred_deltas);
 	rz_vector_fini(&tasks);
 	fcn->stack = saved_stack;
 	return ret;
@@ -1140,7 +1145,8 @@ static inline bool is_x86_seh(RzAnalysis *analysis, bool is_x86, RzAnalysisOp *o
  * \return RzAnalysisBBEndCause Cause a basic block ended.
  */
 static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
-	RzVector /*<RzAnalysisTaskItem>*/ *tasks, bool keep_entry_nop) {
+	RzVector /*<RzAnalysisTaskItem>*/ *tasks, bool keep_entry_nop,
+	RZ_NULLABLE RzVector /*<CfgRepairDeferredDelta>*/ *deferred_deltas) {
 	rz_return_val_if_fail(item && tasks, RZ_ANALYSIS_RET_ERROR);
 	RzAnalysis *analysis = item->fcn->analysis;
 	RzAnalysisFunction *fcn = item->fcn;
@@ -1580,27 +1586,52 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 				ut64 jmptbl_addr = op.ptr;
 				ut64 casetbl_addr = op.ptr;
 				if (is_delta_pointer_table(&read_ahead_cache, analysis, op.addr, op.ptr, &jmptbl_addr, &casetbl_addr, &jmp_aop)) {
-					// we require both checks here since rz_analysis_get_jmptbl_info uses
-					// BB info of the final jmptbl jump, which is no present with
-					// is_delta_pointer_table just scanning ahead
-					// rz_analysis_get_delta_jmptbl_info doesn't work at times where the
-					// lea comes after the cmp/default case cjmp, which can be
-					// handled with rz_analysis_get_jmptbl_info
-					RzAnalysisJmpTableParams params = {
-						.jmp_address = jmp_aop.addr,
-						.jmptbl_loc = jmptbl_addr,
-						.casetbl_loc = casetbl_addr,
-						.entry_size = 4,
-						.jmptbl_off = op.ptr,
-						.sp = sp,
-						.tasks = tasks
-					};
-					if (rz_analysis_get_jmptbl_info(analysis, fcn, bb, jmp_aop.addr, &params) || rz_analysis_get_delta_jmptbl_info(analysis, fcn, jmp_aop.addr, op.addr, &params)) {
-						ret = casetbl_addr == op.ptr
-							? rz_analysis_walkthrough_jmptbl(analysis, fcn, bb, &params)
-							: rz_analysis_walkthrough_casetbl(analysis, fcn, bb, &params);
-						if (ret) {
-							analysis->lea_jmptbl_ip = jmp_aop.addr;
+					if (analysis->opt.deobf_cfg && deferred_deltas) {
+						/* Defer speculative delta-table walkthrough until post-split cfg_repair_fcn_run
+						 * so exact RzIL CFG repair runs first without queuing false switch targets. */
+						bool seen = false;
+						CfgRepairDeferredDelta *dit;
+						rz_vector_foreach (deferred_deltas, dit) {
+							if (dit->jmp_addr == jmp_aop.addr) {
+								seen = true;
+								break;
+							}
+						}
+						if (!seen) {
+							CfgRepairDeferredDelta entry = {
+								.jmp_addr = jmp_aop.addr,
+								.lea_addr = op.addr,
+								.jmptbl_loc = jmptbl_addr,
+								.casetbl_loc = casetbl_addr,
+								.jmptbl_off = op.ptr,
+								.sp = sp
+							};
+							rz_vector_push(deferred_deltas, &entry);
+						}
+						analysis->lea_jmptbl_ip = jmp_aop.addr;
+					} else {
+						// we require both checks here since rz_analysis_get_jmptbl_info uses
+						// BB info of the final jmptbl jump, which is no present with
+						// is_delta_pointer_table just scanning ahead
+						// rz_analysis_get_delta_jmptbl_info doesn't work at times where the
+						// lea comes after the cmp/default case cjmp, which can be
+						// handled with rz_analysis_get_jmptbl_info
+						RzAnalysisJmpTableParams params = {
+							.jmp_address = jmp_aop.addr,
+							.jmptbl_loc = jmptbl_addr,
+							.casetbl_loc = casetbl_addr,
+							.entry_size = 4,
+							.jmptbl_off = op.ptr,
+							.sp = sp,
+							.tasks = tasks
+						};
+						if (rz_analysis_get_jmptbl_info(analysis, fcn, bb, jmp_aop.addr, &params) || rz_analysis_get_delta_jmptbl_info(analysis, fcn, jmp_aop.addr, op.addr, &params)) {
+							ret = casetbl_addr == op.ptr
+								? rz_analysis_walkthrough_jmptbl(analysis, fcn, bb, &params)
+								: rz_analysis_walkthrough_casetbl(analysis, fcn, bb, &params);
+							if (ret) {
+								analysis->lea_jmptbl_ip = jmp_aop.addr;
+							}
 						}
 					}
 				}
@@ -1871,6 +1902,9 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 		case RZ_ANALYSIS_OP_TYPE_CCALL:
 		case RZ_ANALYSIS_OP_TYPE_CALL:
 			last_push_addr = UT64_MAX;
+			if (analysis->opt.deobf_cfg && rz_analysis_cfg_repair_is_getpc_call(analysis, &op)) {
+				break;
+			}
 			/* call dst */
 			(void)rz_analysis_xrefs_set(analysis, op.addr, op.jump, RZ_ANALYSIS_XREF_TYPE_CALL);
 
@@ -2152,13 +2186,14 @@ RZ_API bool rz_analysis_task_item_new(RZ_NONNULL RzAnalysis *analysis, RZ_NONNUL
 	return rz_vector_push(tasks, &item);
 }
 
-static int run_analysis_tasks(RzVector /*<RzAnalysisTaskItem>*/ *tasks, bool keep_entry_nop) {
+static int run_analysis_tasks(RzVector /*<RzAnalysisTaskItem>*/ *tasks, bool keep_entry_nop,
+	RZ_NULLABLE RzVector /*<CfgRepairDeferredDelta>*/ *deferred_deltas) {
 	int ret = RZ_ANALYSIS_RET_ERROR;
 	while (!rz_vector_empty(tasks)) {
 		RzAnalysisTaskItem item;
 		rz_vector_pop(tasks, &item);
 		RzAnalysis *analysis = item.fcn->analysis;
-		int r = run_basic_block_analysis(&item, tasks, keep_entry_nop);
+		int r = run_basic_block_analysis(&item, tasks, keep_entry_nop, deferred_deltas);
 		switch (r) {
 		case RZ_ANALYSIS_RET_BRANCH:
 		case RZ_ANALYSIS_RET_COND:
@@ -2181,6 +2216,12 @@ static int run_analysis_tasks(RzVector /*<RzAnalysisTaskItem>*/ *tasks, bool kee
 	return ret;
 }
 
+RZ_IPI int rz_analysis_run_tasks_ex(RZ_NONNULL RzVector /*<RzAnalysisTaskItem>*/ *tasks, bool keep_entry_nop,
+	RZ_NULLABLE RzVector /*<CfgRepairDeferredDelta>*/ *deferred_deltas) {
+	rz_return_val_if_fail(tasks, RZ_ANALYSIS_RET_ERROR);
+	return run_analysis_tasks(tasks, keep_entry_nop, deferred_deltas);
+}
+
 /**
  * \brief Resume control-flow and variable analysis until all pending blocks have been visited.
  *
@@ -2188,7 +2229,7 @@ static int run_analysis_tasks(RzVector /*<RzAnalysisTaskItem>*/ *tasks, bool kee
  */
 RZ_API int rz_analysis_run_tasks(RZ_NONNULL RzVector /*<RzAnalysisTaskItem>*/ *tasks) {
 	rz_return_val_if_fail(tasks, RZ_ANALYSIS_RET_ERROR);
-	return run_analysis_tasks(tasks, false);
+	return run_analysis_tasks(tasks, false, NULL);
 }
 
 RZ_API bool rz_analysis_check_fcn(RzAnalysis *analysis, ut8 *buf, ut16 bufsz, ut64 addr, ut64 low, ut64 high) {
@@ -2300,8 +2341,13 @@ RZ_API int rz_analysis_fcn(RzAnalysis *analysis, RzAnalysisFunction *fcn, ut64 a
 	fcn->maxstack = 0;
 	RzVector tasks;
 	rz_vector_init(&tasks, sizeof(RzAnalysisTaskItem), NULL, NULL);
+	RzVector deferred_deltas;
+	rz_vector_init(&deferred_deltas, sizeof(CfgRepairDeferredDelta), NULL, NULL);
+	RzVector *deferred_ptr = analysis->opt.deobf_cfg ? &deferred_deltas : NULL;
 	rz_analysis_task_item_new(analysis, &tasks, fcn, NULL, addr, 0);
-	int ret = run_analysis_tasks(&tasks, reftype == RZ_ANALYSIS_XREF_TYPE_CALL);
+	int ret = run_analysis_tasks(&tasks, reftype == RZ_ANALYSIS_XREF_TYPE_CALL, deferred_ptr);
+	ret = rz_analysis_cfg_repair_fcn_run(analysis, fcn, &tasks, deferred_ptr, ret);
+	rz_vector_fini(&deferred_deltas);
 	rz_vector_fini(&tasks);
 	return ret;
 }
