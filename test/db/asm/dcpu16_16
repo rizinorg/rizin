@@ -1,0 +1,14 @@
+ad "set a, 0x30" 017c3000 0x0 (set a (bv 16 0x30))
+ad "set [0x1000], 0x20" e17d00102000
+ad "set a, o" 0174
+ad "set o, a" d101
+ad "set push, pc" a171 0x1fffe (seq (set sp (- (var sp) (bv 16 0x1))) (set dst (append (var sp) (bv 1 0x0))) (storew 0 (var dst) (bv 16 0x0)))
+ad "jsr 0x8000" 107c0080 0x1fffc (seq (set rhs (bv 16 0x8000)) (set sp (- (var sp) (bv 16 0x1))) (storew 0 (append (var sp) (bv 1 0x0)) (bv 16 0x0)) (jmp (append (var rhs) (bv 1 0x0))))
+ad "set pc, pop" c161 0x0 (seq (set rhs (loadw 0 16 (append (var sp) (bv 1 0x0)))) (set sp (+ (var sp) (bv 16 0x1))) (jmp (append (var rhs) (bv 1 0x0))))
+ad "set [x + 0x100], [j + 0x200]" 315d00010002
+ad "ife peek, 0x1f" 9cfd
+ad "set b, [z]" 1134 0x0 (set b (loadw 0 16 (append (var z) (bv 1 0x0))))
+a "SET [0x100+X], [0x200+J]" 315d00010002
+ad "set sp, 0" b181
+ad "bor a, 0x1" 0a84
+ad "xor i, j" 6b1c

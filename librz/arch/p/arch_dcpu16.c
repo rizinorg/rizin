@@ -4,6 +4,7 @@
 
 #include <deprecated_arch_helper.h>
 
+#include "analysis/analysis_dcpu16.c"
 #include "asm/asm_dcpu16.c"
 
-RZ_ARCH_ASM_ONLY_PLUGIN_DEFINE_DEPRECATED(dcpu16);
+RZ_ARCH_PLUGIN_DEFINE_DEPRECATED(dcpu16);

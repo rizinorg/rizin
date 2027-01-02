@@ -285,6 +285,26 @@ ba0e000000b91d000000bb01000000b804000000cd80b801000000cd8048656c6c6f2c20776f726c
 EOF
 RUN
 
+NAME=rz-asm DCPU-16 assemble a subroutine from a file
+TOOL=rz-asm
+ARGS=-a dcpu16 -b 16 -f fixtures/dcpu16.S
+EXPECT=<<EOF
+61fc617d0010e0ff627d0010200061750110c161
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=rz-asm DCPU-16 reject a literal larger than one word
+TOOL=rz-asm
+ARGS=-a dcpu16 -b 16
+FILE=set a, 0x10000
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: assembler: line 1: cannot assemble 'set a, 0x10000': invalid instruction
+EOF
+RUN
+
 NAME=rz-asm bswap x64 #8095
 TOOL=rz-asm
 FILE=bswap rax;bswap rbx;bswap rcx;bswap rdx

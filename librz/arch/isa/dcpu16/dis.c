@@ -1,142 +1,131 @@
 // SPDX-FileCopyrightText: 2012 pancake <pancake@nopcode.org>
+// SPDX-FileCopyrightText: 2026 RizinOrg <info@rizin.re>
 // SPDX-License-Identifier: LGPL-3.0-only
 
-/* copypasted from http://pastie.org/3732465 */
-/* adapted by pancake // public license */
-/* known bugs: some (%s, NULL) happen */
-
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include <rz_endian.h>
 #include "dcpu16.h"
 
-struct op_code {
-	ut8 opcode;
-};
-
-struct op_basic {
-	ut8 opcode;
-	ut8 a_type;
-	ut8 b_type;
-
-	ut16 a;
-	ut16 b;
-};
-
-struct op_nbasic {
-	ut8 __empty;
-	ut8 a_type;
-	ut8 opcode;
-	ut16 a;
-};
-
-typedef union {
-	struct op_code code;
-	struct op_basic b;
-	struct op_nbasic n;
-} op;
-
-static const int opCycle[] = {
-	0, 1, 2, 2, 2, 3, 3, 2, 2, 1, 1, 1, 2, 2, 2, 2
-};
-static const int opCycleB[] = { 0, 2 };
-
-static const char *opName[] = {
-	"", "set",
-	"add", "sub", "mul", "div", "mod",
-	"shl", "shr", "and", "bor", "xor",
-	"ife", "ifn", "ifg", "ifb"
-};
-
-static const char *opNameB[] = { "reserved", "jsr" };
-
-static const char *regs[] = {
-	"a", "b", "c", "x", "y", "z", "i", "j",
-	"pop", "peek", "push", "sp", "pc", "o"
-};
-
-static inline int needWord(ut8 type) {
-	return ((type <= 0x17) && (type > 0x0f)) || (type == 0x1e) || (type == 0x1f);
+static ut8 first_operand(ut16 word) {
+	return (word >> 4) & 0x3f;
 }
 
-static int valPrint(char *out, size_t size_out, ut8 type, ut16 value) {
-	if (type <= 0x07)
-		return snprintf(out, size_out, "%s", regs[type]);
-	if (type <= 0x0f)
-		return snprintf(out, size_out, "[%s]", regs[type - 0x08]);
-	if (type <= 0x17)
-		return snprintf(out, size_out, "[%s + %#hx]", regs[type - 0x10], value);
-	if (type <= 0x1d)
-		return snprintf(out, size_out, "%s", regs[type - 0x18 + 0x08]);
-	if (type == 0x1e)
-		return snprintf(out, size_out, "[%#hx]", value);
-	if (type == 0x1f)
-		return snprintf(out, size_out, "%#hx", value);
-	return snprintf(out, size_out, "%#hx", (short)(type - 0x20));
+static ut8 source_operand(ut16 word) {
+	return word >> 10;
 }
 
-static int instrPrint(char *out, size_t size_out, const op *o) {
-	char arg[32], arg2[32];
-	if (o->code.opcode == 0) {
-		valPrint(arg, sizeof(arg), o->n.a_type, o->n.a);
-		if (o->n.opcode > 1) {
-			strncpy(out, "invalid", size_out);
-			out[size_out - 1] = 0;
-			return strlen(out);
-		}
-		return snprintf(out, size_out, "%s %s",
-			opNameB[o->n.opcode], arg);
+/**
+ * \brief Return the length in bytes, even when only the first word of a skipped
+ * instruction is available. Non-basic instructions have just one operand.
+ */
+RZ_IPI int dcpu16_instruction_size(ut16 word) {
+	bool extra_a = (word & 0xf) && dcpu16_needs_word(first_operand(word));
+	return DCPU16_WORD_BYTES * (1 + extra_a + dcpu16_needs_word(source_operand(word)));
+}
+
+static Dcpu16Operand decode_operand(ut8 code, const ut8 *extra) {
+	static const char *const regs[] = { "a", "b", "c", "x", "y", "z", "i", "j" };
+	Dcpu16Operand arg = { 0 };
+	if (dcpu16_needs_word(code)) {
+		arg.value = rz_read_le16(extra);
 	}
-	valPrint(arg, sizeof(arg), o->b.a_type, o->b.a);
-	valPrint(arg2, sizeof(arg2), o->b.b_type, o->b.b);
-	return snprintf(out, size_out, "%s %s, %s", opName[o->b.opcode], arg, arg2);
-}
-
-static int instrGet(ut16 in, op *o, ut16 a, ut16 b) {
-	int ret = 1;
-	o->code.opcode = in & 0xF;
-	if (!(o->code.opcode = in & 0xF)) {
-		/* Non basic op code */
-		o->n.opcode = (in >> 4) & 0x3F;
-		o->n.a_type = (in >> 10) & 0x3F;
-
-		if (needWord(o->n.a_type)) {
-			o->n.a = a;
-			ret++;
-		}
+	if (code < DCPU16_POP) {
+		arg.type = (Dcpu16OperandType)(code & ~7);
+		arg.reg = regs[code & 7];
+	} else if (code >= DCPU16_SHORT) {
+		arg.type = DCPU16_LITERAL;
+		arg.value = code - DCPU16_SHORT;
 	} else {
-		o->b.a_type = (in >> 4) & 0x3F;
-		o->b.b_type = (in >> 10) & 0x3F;
-		if (needWord(o->b.a_type)) {
-			o->b.a = a;
-			ret++;
-			if (needWord(o->b.b_type)) {
-				o->b.b = b;
-				ret++;
-			}
-		} else if (needWord(o->b.b_type)) {
-			o->b.b = a;
-			ret++;
+		arg.type = (Dcpu16OperandType)code;
+		if (code <= DCPU16_SP) {
+			arg.reg = "sp";
+		} else if (code == DCPU16_PC) {
+			arg.reg = "pc";
+		} else if (code == DCPU16_O) {
+			arg.reg = "o";
 		}
 	}
-	return ret;
+	return arg;
 }
 
-static int instrGetCycles(const op *o) {
-	if (o->code.opcode == 0)
-		return opCycleB[o->n.opcode] + needWord(o->n.a_type);
-	return opCycle[o->b.opcode] + needWord(o->b.a_type) + needWord(o->b.b_type);
-}
-
-int dcpu16_disasm(char *out, size_t size_out, const ut16 *inp, int len, int *cost) {
-	op o;
-	memset(&o, 0, sizeof(o));
-
-	int delta = instrGet(inp[0], &o, inp[1], inp[2]);
-	if (cost) {
-		*cost = instrGetCycles(&o) + ((o.b.opcode >= 0xc) ? 1 : 0);
+/**
+ * \brief Decode a little-endian instruction. Return its byte count, -1 for a
+ * reserved opcode, or the negated number of bytes needed for a short buffer.
+ */
+RZ_IPI int dcpu16_decode(RZ_OUT RZ_NONNULL Dcpu16Instruction *insn, RZ_NONNULL const ut8 *buf, int len) {
+	if (len < DCPU16_WORD_BYTES) {
+		return -DCPU16_WORD_BYTES;
 	}
-	instrPrint(out, size_out, &o);
-	// ind = (o.b.opcode >= 0xC);
-	return delta << 1;
+	ut16 word = rz_read_le16(buf);
+	Dcpu16Opcode opcode = (Dcpu16Opcode)(word & 0xf);
+	if (!opcode) {
+		if ((word & 0x3ff) != DCPU16_JSR) {
+			return -1;
+		}
+		opcode = DCPU16_JSR;
+	}
+	int size = dcpu16_instruction_size(word);
+	if (len < size) {
+		return -size;
+	}
+	insn->opcode = opcode;
+	insn->a = (Dcpu16Operand){ 0 };
+	const ut8 *extra = buf + DCPU16_WORD_BYTES;
+	if (opcode != DCPU16_JSR) {
+		ut8 code = first_operand(word);
+		insn->a = decode_operand(code, extra);
+		if (dcpu16_needs_word(code)) {
+			extra += DCPU16_WORD_BYTES;
+		}
+	}
+	insn->b = decode_operand(source_operand(word), extra);
+	return size;
+}
+
+static void format_operand(RzStrBuf *out, const Dcpu16Operand *arg) {
+	switch (arg->type) {
+	case DCPU16_INDIRECT:
+		rz_strbuf_appendf(out, "[%s]", arg->reg);
+		break;
+	case DCPU16_INDEXED:
+		rz_strbuf_appendf(out, "[%s + %#x]", arg->reg, arg->value);
+		break;
+	case DCPU16_MEMORY:
+		rz_strbuf_appendf(out, "[%#x]", arg->value);
+		break;
+	case DCPU16_LITERAL:
+		rz_strbuf_appendf(out, "%#x", arg->value);
+		break;
+	case DCPU16_POP:
+		rz_strbuf_append(out, "pop");
+		break;
+	case DCPU16_PEEK:
+		rz_strbuf_append(out, "peek");
+		break;
+	case DCPU16_PUSH:
+		rz_strbuf_append(out, "push");
+		break;
+	default:
+		rz_strbuf_append(out, arg->reg);
+		break;
+	}
+}
+
+/** \brief Return the mnemonic for a decoded v1.1 opcode. */
+RZ_IPI const char *dcpu16_mnemonic(Dcpu16Opcode opcode) {
+	static const char *const names[] = {
+		"invalid", "set", "add", "sub", "mul", "div", "mod", "shl", "shr",
+		"and", "bor", "xor", "ife", "ifn", "ifg", "ifb", "jsr"
+	};
+	return names[opcode];
+}
+
+/** \brief Use the same operand spelling for disassembly and analysis. */
+RZ_IPI void dcpu16_format(RZ_NONNULL RzStrBuf *out, RZ_NONNULL const Dcpu16Instruction *insn) {
+	rz_strbuf_set(out, dcpu16_mnemonic(insn->opcode));
+	rz_strbuf_append(out, " ");
+	if (insn->opcode != DCPU16_JSR) {
+		format_operand(out, &insn->a);
+		rz_strbuf_append(out, ", ");
+	}
+	format_operand(out, &insn->b);
 }
