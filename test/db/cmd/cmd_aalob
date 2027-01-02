@@ -1,0 +1,14 @@
+NAME=aalob Objective-C block literal recovery
+FILE=bins/mach0/mach0-blocks-ext
+CMDS=<<EOF
+aalob
+aalobj
+fl~objc.block
+EOF
+EXPECT=<<EOF
+0x100001090 global invoke=0x100000d40 desc=0x100001070 size=0x20 flags=0x50000000 sig=i8@?0
+[{"addr":4294971536,"invoke":4294970688,"descriptor":4294971504,"copy_helper":0,"dispose_helper":0,"size":32,"flags":1342177280,"is_global":true,"signature":"i8@?0"}]
+0x100000d40 1 objc.block.invoke.100000d40
+0x100001090 32 objc.block.100001090
+EOF
+RUN
