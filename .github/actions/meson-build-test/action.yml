@@ -1,0 +1,236 @@
+name: "Build and test Rizin"
+description: "Build Rizin with Meson and optionally run unit, integration, regression, fuzz, and coverage steps"
+
+inputs:
+  name:
+    description: "Job or matrix entry name"
+    required: true
+  os:
+    description: "Runner OS label"
+    required: true
+  build_system:
+    description: "Build system"
+    required: false
+    default: "meson"
+  compiler:
+    description: "C compiler (gcc or clang)"
+    required: true
+  meson_options:
+    description: "Extra options passed to meson setup"
+    required: true
+  cflags:
+    description: "Extra CFLAGS"
+    required: false
+    default: ""
+  asan:
+    description: "Whether ASAN is enabled ('true' or 'false')"
+    required: false
+    default: "false"
+  asan_options:
+    description: "ASAN_OPTIONS value"
+    required: false
+    default: ""
+  run_tests:
+    description: "Whether to run integration and regression tests ('true' or 'false')"
+    required: false
+    default: "false"
+  coverage:
+    description: "Whether to collect and upload coverage ('true' or 'false')"
+    required: false
+    default: "false"
+  allow_failure:
+    description: "Whether test steps continue on error ('true' or 'false')"
+    required: false
+    default: "false"
+  codecov_token:
+    description: "Codecov upload token"
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: Show available memory on Linux
+      if: contains(inputs.os, 'macos') != true
+      shell: bash
+      run: free -h
+    - name: Install python and other dependencies
+      if: (inputs.run_tests == 'true' || inputs.build_system == 'meson') && contains(inputs.os, 'macos') != true
+      shell: bash
+      run: sudo apt-get --assume-yes install python3-wheel python3-setuptools libcapstone4 libcapstone-dev
+    - name: Install meson and ninja
+      if: inputs.build_system == 'meson'
+      shell: bash
+      run: pip3 install --user meson ninja PyYAML
+      env:
+        PIP_BREAK_SYSTEM_PACKAGES: 1
+    - name: Install gcovr
+      if: inputs.coverage == 'true'
+      shell: bash
+      run: pip3 install --user gcovr
+      env:
+        PIP_BREAK_SYSTEM_PACKAGES: 1
+    - name: Checkout rzpipe
+      uses: actions/checkout@v7
+      with:
+        repository: rizinorg/rz-pipe
+        path: test/rz-pipe
+    - name: Install test dependencies
+      if: inputs.run_tests == 'true'
+      shell: bash
+      run: pip3 install --user "file://$GITHUB_WORKSPACE/test/rz-pipe#egg=rzpipe&subdirectory=python" psutil requests
+      env:
+        PIP_BREAK_SYSTEM_PACKAGES: 1
+    - name: Install Linux test dependencies
+      if: inputs.run_tests == 'true' && contains(inputs.os, 'macos') != true
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get --assume-yes install libc6 libc6-i386 libc6-dev debuginfod
+    - name: Install gdbserver dependency
+      if: inputs.run_tests == 'true' && inputs.os == 'ubuntu-24.04'
+      shell: bash
+      run: sudo apt-get --assume-yes install gdbserver
+    - name: Install clang
+      if: inputs.compiler == 'clang' && inputs.os == 'ubuntu-24.04'
+      shell: bash
+      run: sudo apt-get --assume-yes install clang
+    - name: Build with Meson
+      if: inputs.build_system == 'meson'
+      shell: bash
+      run: |
+        export PATH=$(python3 -m site --user-base)/bin:${HOME}/.local/bin:${PATH}
+        if [ "$ASAN" == "true" ]; then
+          # Work around ASAN bug https://github.com/google/sanitizers/issues/1716
+          sudo sysctl vm.mmap_rnd_bits=28
+          if [ "$CC" == "clang" ]; then
+            export LD_LIBRARY_PATH=$(dirname $(clang -print-file-name=libclang_rt.asan-x86_64.so)):${LD_LIBRARY_PATH}
+          fi
+        fi
+        meson setup --prefix=${HOME} ${{ inputs.meson_options }} build && ninja -C build
+      env:
+        ASAN: ${{ inputs.asan }}
+        CC: ${{ inputs.compiler }}
+        CFLAGS: ${{ inputs.cflags }}
+    - name: Install with meson
+      if: inputs.build_system == 'meson'
+      shell: bash
+      run: |
+        # Install the rizin
+        export PATH=${HOME}/bin:$(python3 -m site --user-base)/bin:${HOME}/.local/bin:${PATH}
+        export LD_LIBRARY_PATH=${HOME}/lib/$(uname -m)-linux-gnu:${HOME}/lib:${HOME}/lib64:${LD_LIBRARY_PATH}
+        export PKG_CONFIG_PATH=${HOME}/lib/pkgconfig:${HOME}/lib/$(uname -m)-linux-gnu/pkgconfig:${PKG_CONFIG_PATH}
+        ninja -C build install
+    - name: Disable user authentication for debugging (macOS)
+      if: contains(inputs.os, 'macos')
+      shell: bash
+      run: |
+        sudo security authorizationdb write system.privilege.taskport allow
+    - name: Run unit tests (meson)
+      continue-on-error: ${{ inputs.allow_failure == 'true' }}
+      if: inputs.build_system == 'meson'
+      shell: bash
+      run: |
+        export PATH=${HOME}/bin:$(python3 -m site --user-base)/bin:${HOME}/.local/bin:${PATH}
+        export LD_LIBRARY_PATH=${HOME}/lib/$(uname -m)-linux-gnu:${HOME}/lib:${HOME}/lib64:${LD_LIBRARY_PATH}
+        export PKG_CONFIG_PATH=${HOME}/lib/pkgconfig:${HOME}/lib/$(uname -m)-linux-gnu/pkgconfig:${PKG_CONFIG_PATH}
+        if [ "$ASAN" == "true" ]; then
+          # Work around ASAN bug https://github.com/google/sanitizers/issues/1716
+          sudo sysctl vm.mmap_rnd_bits=28
+          if [ "$CC" == "clang" ]; then
+            export ASAN_LD_PRELOAD=$(clang -print-file-name=libclang_rt.asan-x86_64.so)
+            export LD_LIBRARY_PATH=$(dirname $(clang -print-file-name=libclang_rt.asan-x86_64.so)):${LD_LIBRARY_PATH}
+          else
+            export ASAN_LD_PRELOAD=$(${CC} -print-file-name=libasan.so)
+          fi
+        fi
+        meson test -C build --suite unit --print-errorlogs
+      env:
+        ASAN: ${{ inputs.asan }}
+        ASAN_OPTIONS: ${{ inputs.asan_options }}
+        CC: ${{ inputs.compiler }}
+    - name: Checkout our Testsuite Binaries
+      uses: actions/checkout@v7
+      with:
+        repository: rizinorg/rizin-testbins
+        path: test/bins
+    - name: Checkout fuzz targets # TODO: this can be removed as soon as the fuzztargets repo is public
+      if: inputs.run_tests == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.head.ref, 'fuzz'))
+      uses: actions/checkout@v7
+      with:
+        # Required for comparing the current branch to dev.
+        fetch-depth: 2
+        repository: rizinorg/rizin-fuzztargets
+        path: test/fuzz/targets
+    - name: Run integration tests and rz-test
+      if: inputs.run_tests == 'true'
+      continue-on-error: ${{ inputs.allow_failure == 'true' }}
+      shell: bash
+      run: |
+        # Running the test suite
+        export PATH=${HOME}/bin:$(python3 -m site --user-base)/bin:${HOME}/.local/bin:${PATH}
+        export LD_LIBRARY_PATH=${HOME}/lib/$(uname -m)-linux-gnu:${HOME}/lib:${HOME}/lib64:${LD_LIBRARY_PATH}
+        export PKG_CONFIG_PATH=${HOME}/lib/pkgconfig:${HOME}/lib/$(uname -m)-linux-gnu/pkgconfig:${PKG_CONFIG_PATH}
+        if [ "$ASAN" == "true" ]; then
+          # Work around ASAN bug https://github.com/google/sanitizers/issues/1716
+          sudo sysctl vm.mmap_rnd_bits=28
+          if [ "$CC" == "clang" ]; then
+            export ASAN_LD_PRELOAD=$(clang -print-file-name=libclang_rt.asan-x86_64.so)
+            export LD_LIBRARY_PATH=$(dirname $(clang -print-file-name=libclang_rt.asan-x86_64.so)):${LD_LIBRARY_PATH}
+          else
+            export ASAN_LD_PRELOAD=$(${CC} -print-file-name=libasan.so)
+          fi
+        fi
+        meson test -C build --suite integration --print-errorlogs
+        cd test
+        if [ "$RUNNER_OS" == "macOS" ]; then
+          rz-test -j `sysctl -n hw.activecpu` -L -o results.json
+        else
+          rz-test -j `nproc` -L -o results.json
+        fi
+      env:
+        ASAN: ${{ inputs.asan }}
+        ASAN_OPTIONS: ${{ inputs.asan_options }}
+        CC: ${{ inputs.compiler }}
+    - name: Run fuzz tests
+      if: inputs.run_tests == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.head.ref, 'fuzz') || inputs.coverage == 'true')
+      continue-on-error: ${{ inputs.allow_failure == 'true' }}
+      shell: bash
+      run: |
+        export PATH=${HOME}/bin:${HOME}/.local/bin:${PATH}
+        export LD_LIBRARY_PATH=${HOME}/lib/$(uname -m)-linux-gnu:${HOME}/lib:${HOME}/lib64:${LD_LIBRARY_PATH}
+        export PKG_CONFIG_PATH=${HOME}/lib/pkgconfig:${HOME}/lib/$(uname -m)-linux-gnu/pkgconfig:${PKG_CONFIG_PATH}
+        if [ "$ASAN" == "true" ] && [ "$CC" == "clang" ]; then
+          # Work around ASAN bug https://github.com/google/sanitizers/issues/1716
+          sudo sysctl vm.mmap_rnd_bits=28
+          export LD_LIBRARY_PATH=$(dirname $(clang -print-file-name=libclang_rt.asan-x86_64.so)):${LD_LIBRARY_PATH}
+        fi
+        cd test
+        rz-test -LF bins/fuzzed @fuzz
+        # some fuzzed bins are mem hungry and are killed by the runner.
+        # running them one threaded allows to be check them
+        rz-test -j1 -LF bins/fuzzed-memhungry @fuzz
+      env:
+        ASAN: ${{ inputs.asan }}
+        ASAN_OPTIONS: ${{ inputs.asan_options }}
+        CC: ${{ inputs.compiler }}
+    - name: Generate coverage data
+      if: inputs.coverage == 'true'
+      shell: bash
+      run: |
+        gcovr --version
+        gcovr --gcov-ignore-parse-errors=all --txt build/coverage.txt --cobertura build/coverage.xml --merge-mode-functions=separate build
+    - name: Upload coverage to Codecov
+      if: inputs.coverage == 'true'
+      uses: codecov/codecov-action@v7
+      with:
+        token: ${{ inputs.codecov_token }}
+        directory: build/
+        fail_ci_if_error: true
+        verbose: true
+    - name: Upload test results
+      if: always() && inputs.run_tests == 'true'
+      uses: actions/upload-artifact@v7
+      with:
+        name: test-results-${{ inputs.name }}
+        path: test/results.json
