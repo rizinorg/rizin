@@ -221,7 +221,8 @@ RZ_IPI void luajit_destroy(RzBinFile *bf);
 
 /* Common */
 RZ_IPI bool luajit_read_uleb128(RZ_NONNULL RzBuffer *buf, RZ_NONNULL RZ_INOUT ut64 *offset, RZ_NONNULL RZ_OUT ut64 *value, RZ_NULLABLE RZ_OUT ut64 *len);
-RZ_IPI ut64 luajit_parse_string(RzBuffer *buf, ut64 offset, ut32 type, char **dest);
+RZ_IPI bool luajit_parse_string(RZ_NONNULL RzBuffer *buf, RZ_NONNULL ut64 *offset, ut64 type, RZ_NONNULL RZ_OUT char **dest);
+RZ_IPI void luajit_build_info_free(RZ_NULLABLE LuaJITBinInfo *bin_info);
 
 RZ_IPI RZ_OWN LuaJITKgcObj *luajit_kgc_obj_new();
 RZ_IPI RZ_OWN LuaJITValue *luajit_new_val();
