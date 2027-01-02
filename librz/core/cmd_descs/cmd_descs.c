@@ -122,6 +122,20 @@ static const RzCmdDescDetail print_function_rzil_enriched_details[6];
 static const RzCmdDescDetail print_string_details[2];
 static const RzCmdDescDetail print_hexdump_format_details[4];
 static const RzCmdDescDetail print_rising_and_falling_entropy_details[2];
+static const RzCmdDescDetail seek_details[2];
+static const RzCmdDescDetail seek_padded_details[2];
+static const RzCmdDescDetail seek_base_details[2];
+static const RzCmdDescDetail seek_delta_details[2];
+static const RzCmdDescDetail seek_blocksize_backward_details[2];
+static const RzCmdDescDetail seek_blocksize_forward_details[2];
+static const RzCmdDescDetail seek_history_list_details[2];
+static const RzCmdDescDetail seek_redo_details[2];
+static const RzCmdDescDetail seek_undo_details[2];
+static const RzCmdDescDetail seek_undo_reset_details[2];
+static const RzCmdDescDetail seek_asz_details[2];
+static const RzCmdDescDetail seek_next_details[2];
+static const RzCmdDescDetail seek_prev_details[2];
+static const RzCmdDescDetail seek_opcode_details[2];
 static const RzCmdDescDetail type_define_from_format_details[2];
 static const RzCmdDescDetail type_rename_details[2];
 static const RzCmdDescDetail type_typeclass_set_details[2];
@@ -19826,6 +19840,15 @@ static const RzCmdDescHelp resize_human_help = {
 static const RzCmdDescHelp s_help = {
 	.summary = "Seek commands",
 };
+static const RzCmdDescDetailEntry seek_Examples_detail_entries[] = {
+	{ .text = "s", .arg_str = NULL, .comment = "Print the current seek offset" },
+	{ .text = "s", .arg_str = " 0x1000", .comment = "Seek to address 0x1000" },
+	{ 0 },
+};
+static const RzCmdDescDetail seek_details[] = {
+	{ .name = "Examples", .entries = seek_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg seek_args[] = {
 	{
 		.name = "addr",
@@ -19838,9 +19861,19 @@ static const RzCmdDescArg seek_args[] = {
 };
 static const RzCmdDescHelp seek_help = {
 	.summary = "Print current address / Seek to address",
+	.details = seek_details,
 	.args = seek_args,
 };
 
+static const RzCmdDescDetailEntry seek_padded_Examples_detail_entries[] = {
+	{ .text = "spad", .arg_str = NULL, .comment = "Print the current address zero-padded to 8 hexadecimal digits" },
+	{ .text = "spad", .arg_str = " 12", .comment = "Print the current address zero-padded to 12 hexadecimal digits" },
+	{ 0 },
+};
+static const RzCmdDescDetail seek_padded_details[] = {
+	{ .name = "Examples", .entries = seek_padded_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg seek_padded_args[] = {
 	{
 		.name = "n",
@@ -19852,9 +19885,18 @@ static const RzCmdDescArg seek_padded_args[] = {
 };
 static const RzCmdDescHelp seek_padded_help = {
 	.summary = "Print current address with <n> padded zeros (defaults to 8)",
+	.details = seek_padded_details,
 	.args = seek_padded_args,
 };
 
+static const RzCmdDescDetailEntry seek_base_Examples_detail_entries[] = {
+	{ .text = "s.", .arg_str = " 200", .comment = "Replace the trailing hexadecimal digits of the current offset with 0x200" },
+	{ 0 },
+};
+static const RzCmdDescDetail seek_base_details[] = {
+	{ .name = "Examples", .entries = seek_base_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg seek_base_args[] = {
 	{
 		.name = "hex_offset",
@@ -19865,9 +19907,19 @@ static const RzCmdDescArg seek_base_args[] = {
 };
 static const RzCmdDescHelp seek_base_help = {
 	.summary = "Seek honoring a base from core->offset",
+	.details = seek_base_details,
 	.args = seek_base_args,
 };
 
+static const RzCmdDescDetailEntry seek_delta_Examples_detail_entries[] = {
+	{ .text = "sd", .arg_str = " 0x20", .comment = "Seek 0x20 bytes forward from the current offset" },
+	{ .text = "sd", .arg_str = " -0x20", .comment = "Seek 0x20 bytes backward from the current offset" },
+	{ 0 },
+};
+static const RzCmdDescDetail seek_delta_details[] = {
+	{ .name = "Examples", .entries = seek_delta_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg seek_delta_args[] = {
 	{
 		.name = "delta",
@@ -19878,9 +19930,19 @@ static const RzCmdDescArg seek_delta_args[] = {
 };
 static const RzCmdDescHelp seek_delta_help = {
 	.summary = "Seek to a delta relative to current offset",
+	.details = seek_delta_details,
 	.args = seek_delta_args,
 };
 
+static const RzCmdDescDetailEntry seek_blocksize_backward_Examples_detail_entries[] = {
+	{ .text = "s--", .arg_str = NULL, .comment = "Seek backward by one block size" },
+	{ .text = "s--", .arg_str = " 2", .comment = "Seek backward by half the block size" },
+	{ 0 },
+};
+static const RzCmdDescDetail seek_blocksize_backward_details[] = {
+	{ .name = "Examples", .entries = seek_blocksize_backward_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg seek_blocksize_backward_args[] = {
 	{
 		.name = "n",
@@ -19892,9 +19954,19 @@ static const RzCmdDescArg seek_blocksize_backward_args[] = {
 };
 static const RzCmdDescHelp seek_blocksize_backward_help = {
 	.summary = "Seek blocksize bytes backward (/=n)",
+	.details = seek_blocksize_backward_details,
 	.args = seek_blocksize_backward_args,
 };
 
+static const RzCmdDescDetailEntry seek_blocksize_forward_Examples_detail_entries[] = {
+	{ .text = "s++", .arg_str = NULL, .comment = "Seek forward by one block size" },
+	{ .text = "s++", .arg_str = " 2", .comment = "Seek forward by half the block size" },
+	{ 0 },
+};
+static const RzCmdDescDetail seek_blocksize_forward_details[] = {
+	{ .name = "Examples", .entries = seek_blocksize_forward_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg seek_blocksize_forward_args[] = {
 	{
 		.name = "n",
@@ -19906,44 +19978,90 @@ static const RzCmdDescArg seek_blocksize_forward_args[] = {
 };
 static const RzCmdDescHelp seek_blocksize_forward_help = {
 	.summary = "Seek blocksize bytes forward (/=n)",
+	.details = seek_blocksize_forward_details,
 	.args = seek_blocksize_forward_args,
 };
 
 static const RzCmdDescHelp sh_help = {
 	.summary = "Seek history commands",
 };
+static const RzCmdDescDetailEntry seek_history_list_Examples_detail_entries[] = {
+	{ .text = "sh", .arg_str = NULL, .comment = "Display the seek history" },
+	{ 0 },
+};
+static const RzCmdDescDetail seek_history_list_details[] = {
+	{ .name = "Examples", .entries = seek_history_list_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg seek_history_list_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp seek_history_list_help = {
 	.summary = "List undo seek history",
+	.details = seek_history_list_details,
 	.args = seek_history_list_args,
 };
 
+static const RzCmdDescDetailEntry seek_redo_Examples_detail_entries[] = {
+	{ .text = "shr", .arg_str = NULL, .comment = "Redo the last undone seek" },
+	{ 0 },
+};
+static const RzCmdDescDetail seek_redo_details[] = {
+	{ .name = "Examples", .entries = seek_redo_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg seek_redo_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp seek_redo_help = {
 	.summary = "Go to position before the last undo (forward in history)",
+	.details = seek_redo_details,
 	.args = seek_redo_args,
 };
 
+static const RzCmdDescDetailEntry seek_undo_Examples_detail_entries[] = {
+	{ .text = "shu", .arg_str = NULL, .comment = "Undo the most recent seek" },
+	{ 0 },
+};
+static const RzCmdDescDetail seek_undo_details[] = {
+	{ .name = "Examples", .entries = seek_undo_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg seek_undo_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp seek_undo_help = {
 	.summary = "Go to last seek in seek history (back in history)",
+	.details = seek_undo_details,
 	.args = seek_undo_args,
 };
 
+static const RzCmdDescDetailEntry seek_undo_reset_Examples_detail_entries[] = {
+	{ .text = "sh-", .arg_str = NULL, .comment = "Clear the seek history" },
+	{ 0 },
+};
+static const RzCmdDescDetail seek_undo_reset_details[] = {
+	{ .name = "Examples", .entries = seek_undo_reset_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg seek_undo_reset_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp seek_undo_reset_help = {
 	.summary = "Clear seek history",
+	.details = seek_undo_reset_details,
 	.args = seek_undo_reset_args,
 };
 
+static const RzCmdDescDetailEntry seek_asz_Examples_detail_entries[] = {
+	{ .text = "sa", .arg_str = " 0x20", .comment = "Align the current offset down to a multiple of 0x20" },
+	{ .text = "sa", .arg_str = " 0x20 0x1234", .comment = "Seek to 0x1234 and align down to a multiple of 0x20" },
+	{ 0 },
+};
+static const RzCmdDescDetail seek_asz_details[] = {
+	{ .name = "Examples", .entries = seek_asz_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg seek_asz_args[] = {
 	{
 		.name = "align",
@@ -19961,6 +20079,7 @@ static const RzCmdDescArg seek_asz_args[] = {
 };
 static const RzCmdDescHelp seek_asz_help = {
 	.summary = "Seek to current offset (or <addr>) aligned to <align>",
+	.details = seek_asz_details,
 	.args = seek_asz_args,
 };
 
@@ -20010,6 +20129,15 @@ static const RzCmdDescHelp seek_end_help = {
 	.args = seek_end_args,
 };
 
+static const RzCmdDescDetailEntry seek_next_Examples_detail_entries[] = {
+	{ .text = "sn", .arg_str = NULL, .comment = "Seek to the next location of the configured scr.nkey type" },
+	{ .text = "sn", .arg_str = " function", .comment = "Seek to the next function" },
+	{ 0 },
+};
+static const RzCmdDescDetail seek_next_details[] = {
+	{ .name = "Examples", .entries = seek_next_Examples_detail_entries },
+	{ 0 },
+};
 static const char *seek_next_type_choices[] = { "opcodes", "function", "hit", "flags", NULL };
 static const RzCmdDescArg seek_next_args[] = {
 	{
@@ -20024,9 +20152,19 @@ static const RzCmdDescArg seek_next_args[] = {
 static const RzCmdDescHelp seek_next_help = {
 	.summary = "Seek to next location of the given <type> or scr.nkey otherwise",
 	.description = "<type> and scr.nkey can be one of \"opcodes\", \"function\", \"hit\", \"flags\".",
+	.details = seek_next_details,
 	.args = seek_next_args,
 };
 
+static const RzCmdDescDetailEntry seek_prev_Examples_detail_entries[] = {
+	{ .text = "sp", .arg_str = NULL, .comment = "Seek to the previous location of the configured scr.nkey type" },
+	{ .text = "sp", .arg_str = " flags", .comment = "Seek to the previous flag" },
+	{ 0 },
+};
+static const RzCmdDescDetail seek_prev_details[] = {
+	{ .name = "Examples", .entries = seek_prev_Examples_detail_entries },
+	{ 0 },
+};
 static const char *seek_prev_type_choices[] = { "opcodes", "function", "hit", "flags", NULL };
 static const RzCmdDescArg seek_prev_args[] = {
 	{
@@ -20041,9 +20179,20 @@ static const RzCmdDescArg seek_prev_args[] = {
 static const RzCmdDescHelp seek_prev_help = {
 	.summary = "Seek to prev location",
 	.description = "<type> and scr.nkey can be one of \"opcodes\", \"function\", \"hit\", \"flags\".",
+	.details = seek_prev_details,
 	.args = seek_prev_args,
 };
 
+static const RzCmdDescDetailEntry seek_opcode_Examples_detail_entries[] = {
+	{ .text = "so", .arg_str = NULL, .comment = "Seek forward by one opcode" },
+	{ .text = "so", .arg_str = " 5", .comment = "Seek forward by five opcodes" },
+	{ .text = "so", .arg_str = " -3", .comment = "Seek backward by three opcodes" },
+	{ 0 },
+};
+static const RzCmdDescDetail seek_opcode_details[] = {
+	{ .name = "Examples", .entries = seek_opcode_Examples_detail_entries },
+	{ 0 },
+};
 static const RzCmdDescArg seek_opcode_args[] = {
 	{
 		.name = "n",
@@ -20055,6 +20204,7 @@ static const RzCmdDescArg seek_opcode_args[] = {
 };
 static const RzCmdDescHelp seek_opcode_help = {
 	.summary = "Seek to <n> next opcodes",
+	.details = seek_opcode_details,
 	.args = seek_opcode_args,
 };
 
