@@ -380,6 +380,10 @@ RZ_IPI RzCmdStatus rz_analyze_all_objc_stubs_handler(RzCore *core, int argc, con
 RZ_IPI RzCmdStatus rz_autoname_all_functions_handler(RzCore *core, int argc, const char **argv);
 // "aanr"
 RZ_IPI RzCmdStatus rz_autoname_all_functions_noreturn_handler(RzCore *core, int argc, const char **argv);
+// "aao"
+RZ_IPI RzCmdStatus rz_analyze_all_obfuscation_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
+// "aaof"
+RZ_IPI RzCmdStatus rz_analyze_all_obfuscation_fold_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "aap"
 RZ_IPI RzCmdStatus rz_analyze_all_preludes_handler(RzCore *core, int argc, const char **argv);
 // "aar"

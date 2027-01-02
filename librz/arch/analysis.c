@@ -126,6 +126,9 @@ RZ_API RzAnalysis *rz_analysis_new(RZ_NULLABLE const char *sdb_types_path) {
 	analysis->opt.noncode = false; // do not analyze data by default
 	analysis->opt.bb_max_size = RZ_ANALYSIS_BLOCK_MAX_SIZE;
 	analysis->opt.fcn_max_size = 256 * 1024;
+	analysis->opt.deobf_cfg = false;
+	analysis->opt.deobf_max_window = 32;
+	analysis->opt.deobf_ro_mem = true;
 	rz_spaces_init(&analysis->meta_spaces, "CS");
 	rz_event_hook(analysis->meta_spaces.event, RZ_SPACE_EVENT_UNSET, meta_unset_for, NULL);
 	rz_event_hook(analysis->meta_spaces.event, RZ_SPACE_EVENT_COUNT, meta_count_for, NULL);

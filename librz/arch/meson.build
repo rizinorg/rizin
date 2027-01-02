@@ -489,6 +489,7 @@ arch_common_sources = [
   'assembler/macros.c',
   'binutils_as.c',
   'block.c',
+  'cfg_repair.c',
   'cc.c',
   'class.c',
   'cond.c',
