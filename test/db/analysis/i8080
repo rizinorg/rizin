@@ -1,0 +1,29 @@
+NAME=i8080 jump and call targets
+FILE=malloc://64
+ARGS=-a i8080
+CMDS=<<EOF
+wx 3e01fe05ca0b00cd1000c90603c9
+wx c41800c31800 @ 0x10
+wx c9 @ 0x18
+af
+afi~size
+ao~type:,jump:,fail: @ 0x4
+ao~type:,jump:,fail: @ 0x7
+ao~type:,jump:,fail: @ 0x10
+ao~type:,jump:,fail: @ 0x13
+EOF
+EXPECT=<<EOF
+size: 14
+type: cjmp
+jump: 0x0000000b
+fail: 0x00000007
+type: call
+jump: 0x00000010
+fail: 0x0000000a
+type: ccall
+jump: 0x00000018
+fail: 0x00000013
+type: jmp
+jump: 0x00000018
+EOF
+RUN
