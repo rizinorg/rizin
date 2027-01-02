@@ -260,6 +260,7 @@ RzBinPlugin rz_bin_plugin_mz = {
 	.name = "mz",
 	.desc = "MZ (DOS MZ Executable)",
 	.license = "MIT",
+	.priority = RZ_BIN_PLUGIN_PRIORITY_LOW,
 	.author = "nodepad",
 	.get_sdb = &mz_get_sdb,
 	.load_buffer = &mz_load_buffer,
