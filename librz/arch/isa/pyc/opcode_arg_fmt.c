@@ -31,18 +31,20 @@ const char *format_CALL_FUNCTION_EX_36(ut32 oparg) {
 static const char *MAKE_FUNCTION_FLAGS[] = { "default", "keyword-only", "annotation", "closure" };
 
 const char *format_MAKE_FUNCTION_arg_36(ut32 oparg) {
-	size_t i;
-	char *ret = rz_str_dup(" ");
-	for (i = 0; i < sizeof(MAKE_FUNCTION_FLAGS) / sizeof(char *); ++i) {
+	RzStrBuf *sb = rz_strbuf_new("");
+	if (!sb) {
+		return NULL;
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(MAKE_FUNCTION_FLAGS); ++i) {
 		if (oparg & 0x1) {
-			rz_str_appendf(ret, ", %s", MAKE_FUNCTION_FLAGS[i]);
-		} else {
-			free(ret);
-			ret = rz_str_dup(MAKE_FUNCTION_FLAGS[i]);
+			if (!rz_strbuf_is_empty(sb)) {
+				rz_strbuf_append(sb, ", ");
+			}
+			rz_strbuf_append(sb, MAKE_FUNCTION_FLAGS[i]);
 		}
 		oparg >>= 1;
 	}
-	return ret;
+	return rz_strbuf_drain(sb);
 }
 
 const char *format_value_flags_36(ut32 oparg) {
