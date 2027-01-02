@@ -22,10 +22,11 @@ static int get_cpu_type(RzBuffer *buff) {
 	return 0;
 }
 
-static int luac_cmp_sections(const void *a, const void *b) {
+static int luac_cmp_sections(const void *a, const void *b, void *user) {
+	(void)user;
 	const RzBinSection *s_a = a;
 	const RzBinSection *s_b = b;
-	return s_a->paddr - s_b->paddr;
+	return RZ_NUM_CMP(s_a->paddr, s_b->paddr);
 }
 
 static bool luac_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb) {
@@ -49,17 +50,17 @@ static bool luac_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb
 	}
 
 	LuacBinInfo *bin_info_obj = luac_build_info(proto);
-	bin_info_obj->cpu = LUAC_CPU;
 	if (!bin_info_obj) {
 		lua_free_proto_entry(proto);
 		RZ_FREE(header->src_file_name);
-		free(bin_info_obj);
+		free(header);
 		return false;
 	}
+	bin_info_obj->cpu = LUAC_CPU;
 	bin_info_obj->header = header;
 	bin_info_obj->proto = proto;
 
-	rz_pvector_sort(bin_info_obj->section_vec, (RzPVectorComparator)luac_cmp_sections, NULL);
+	rz_pvector_sort(bin_info_obj->section_vec, luac_cmp_sections, NULL);
 
 	obj->bin_obj = bin_info_obj;
 	return true;
