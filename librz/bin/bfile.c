@@ -630,6 +630,40 @@ RZ_API RZ_BORROW RzPVector /*<RzBinTrycatch *>*/ *rz_bin_file_get_trycatch(RZ_NO
 	return bf->o->trycatch;
 }
 
+/**
+ * \brief Get the function ranges information from the given binary file.
+ *
+ * If the function ranges have not been parsed yet, it will call the plugin's
+ * function_ranges method to load them. If that fails then an empty vector will be returned.
+ *
+ * \param bf Binary file
+ * \param is_vaddr Optional output flag set to true if intervals are virtual addresses, false if physical
+ * \return The function range intervals or NULL in case of error.
+ */
+RZ_API const RzVector /*<RzInterval>*/ *rz_bin_file_get_function_ranges(
+	RZ_NONNULL RzBinFile *bf, RZ_NULLABLE RZ_OUT bool *is_vaddr) {
+	rz_return_val_if_fail(bf && bf->o, NULL);
+	if (bf->o->function_ranges) {
+		if (is_vaddr) {
+			*is_vaddr = bf->o->function_ranges_is_vaddr;
+		}
+		return bf->o->function_ranges;
+	}
+	bool ranges_are_vaddr = false;
+	if (bf->o->plugin && bf->o->plugin->function_ranges) {
+		bf->o->function_ranges = bf->o->plugin->function_ranges(bf, &ranges_are_vaddr);
+	}
+	if (!bf->o->function_ranges) {
+		bf->o->function_ranges = rz_vector_new(sizeof(RzInterval), NULL, NULL);
+		ranges_are_vaddr = false;
+	}
+	bf->o->function_ranges_is_vaddr = ranges_are_vaddr;
+	if (is_vaddr) {
+		*is_vaddr = ranges_are_vaddr;
+	}
+	return bf->o->function_ranges;
+}
+
 RZ_API RzPVector /*<RzBinSymbol *>*/ *rz_bin_file_get_symbols(RzBinFile *bf) {
 	rz_return_val_if_fail(bf, NULL);
 	RzBinObject *o = bf->o;
