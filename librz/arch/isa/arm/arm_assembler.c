@@ -1627,7 +1627,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 		case THUMB_REG_CONST: {
 			ut8 reg1 = getreg(ao->a[0]);
 			ut32 num = getnum(ao->a[1], &err);
-			if ((num < 256) && (!(m & DOTW_BIT))) {
+			if ((reg1 < 8) && (num < 256) && (!(m & DOTW_BIT))) {
 				ao->o = 0x0028;
 				ao->o |= reg1;
 				ao->o |= num << 8;
@@ -4560,7 +4560,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 				return 4;
 			}
 			if (reg2 == 13) {
-				if ((reg1 == 13) && (!(m & DOTW_BIT)) && (!(m & W_BIT)) && (num <= 4096) && (num % 4 == 0)) {
+				if ((reg1 == 13) && (!(m & DOTW_BIT)) && (!(m & W_BIT)) && (num <= 508) && (num % 4 == 0)) {
 					ao->o = 0x80b0;
 					ao->o |= (num >> 2) << 8;
 					return 2;
@@ -4578,7 +4578,7 @@ static int thumb_assemble(ArmOpcode *ao, ut64 off, const char *str) {
 					return 4;
 				}
 
-				if (num > 4096) {
+				if (num > 4095) {
 					return -1;
 				}
 
