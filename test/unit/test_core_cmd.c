@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_core.h>
+#include <rz_project.h>
 #include "minunit.h"
 
 static const RzCmdDescArg string_args[] = {
