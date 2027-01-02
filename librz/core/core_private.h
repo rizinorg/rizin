@@ -41,6 +41,7 @@ RZ_IPI void rz_core_analysis_esil_references_all_functions(RzCore *core);
 RZ_IPI void rz_core_analysis_esil_emulate(RzCore *core, ut64 addr, ut64 until_addr, int off);
 RZ_IPI void rz_core_analysis_esil_emulate_bb(RzCore *core);
 RZ_IPI void rz_core_analysis_esil_default(RzCore *core);
+RZ_IPI RZ_OWN char *rz_core_analysis_esil_access_str(RZ_NONNULL RzCore *core, ut64 addr, int size);
 RZ_IPI void rz_core_debug_esil_watch_print(RzDebug *dbg, RzCmdStateOutput *state);
 
 RZ_IPI bool rz_core_analysis_il_vm_status(RzCore *core, const char *varname, RzOutputMode mode);
@@ -447,7 +448,7 @@ RZ_IPI void rz_visual_util_free(RZ_NULLABLE RzVisualUtil *visual_util);
 
 RZ_IPI void rz_core_visual_prompt_input(RzCore *core);
 RZ_IPI void rz_core_visual_toggle_hints(RzCore *core);
-RZ_IPI void rz_core_visual_toggle_decompiler_disasm(RzCore *core, bool for_graph, bool reset);
+RZ_IPI RZ_OWN RzConfigHold *rz_core_visual_hold_comments_disasm(RZ_NONNULL RzCore *core, bool for_graph);
 RZ_IPI void rz_core_visual_applyDisMode(RzCore *core, int disMode);
 RZ_IPI void rz_core_visual_applyHexMode(RzCore *core, int hexMode);
 RZ_IPI int rz_core_visual_xrefs(RzCore *core, bool xref_to, bool fcnInsteadOfAddr);

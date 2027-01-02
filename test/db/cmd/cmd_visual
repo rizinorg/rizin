@@ -241,6 +241,407 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=Visual function graph: summary mode lists only the calls and comments of each block
+FILE=malloc://64
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=24
+wx 85ff7407e81700000058c3e8200000005bc3
+wx c3 @ 0x20
+CC taken when zero @ 0xb
+CC last value @ 0x10
+aF
+aF @ 0x20
+afn callee @ 0x20
+< pppqq; VV
+echo
+EOF
+REGEXP_FILTER_OUT=(\|\x20{1,2}[\w;@\[][^\s|\x1b]*(?:\x20+[^\s|\x1b]+)*)
+EXPECT=<<EOF
+| [0x0]
+| fcn.00000000();
+| 0x00000000 test edi, edi
+| 0x00000002 jz 0xb
+|  0x4 [oc]
+|  0xb [oe]
+| 0x00000004 call callee;[ob]
+| ; taken when zero
+| 0x00000009 pop rax
+| 0x0000000b call 0x30;[od]
+| 0x0000000a ret
+| ; last value
+| 0x00000010 pop rbx
+| [0x0]
+| fcn.00000000();
+| 0x00000000 test edi, edi
+| 0x00000002 jz 0xb
+|  0x4 [oc]
+|  0xb [oe]
+| 0x00000004 call callee;[ob]
+| ; taken when zero
+| 0x00000009 pop rax
+| 0x0000000b call 0x30;[od]
+| 0x0000000a ret
+| ; last value
+| 0x00000010 pop rbx
+| [0x0]
+| fcn.00000000();
+| 0x00000000 85ff           test edi, edi
+| 0x00000002 7407           jz 0xb
+|  0xb [oe]
+| ; taken when zero
+| 0x0000000b e820000000     call 0x30
+| ; last value
+| 0x00000010 5b             pop rbx
+| [0x0]
+|  0x4 [oc]
+|  0xb [oe]
+| 0x00000004 call callee
+| 0x0000000b taken when zero
+| 0x0000000b call 0x30
+| 0x00000010 last value
+EOF
+RUN
+
+NAME=Visual function graph: comments mode hides the instructions of each block
+FILE=malloc://64
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=24
+wx 85ff7407e81700000058c3e8200000005bc3
+wx c3 @ 0x20
+CC taken when zero @ 0xb
+CC last value @ 0x10
+aF
+aF @ 0x20
+afn callee @ 0x20
+< Pqq; VV
+echo
+EOF
+REGEXP_FILTER_OUT=(\|\x20{1,2}[\w;@\[][^\s|\x1b]*(?:\x20+[^\s|\x1b]+)*)
+EXPECT=<<EOF
+| [0x0]
+| fcn.00000000();
+| 0x00000000 test edi, edi
+| 0x00000002 jz 0xb
+|  0x4 [oc]
+|  0xb [oe]
+| 0x00000004 call callee;[ob]
+| ; taken when zero
+| 0x00000009 pop rax
+| 0x0000000b call 0x30;[od]
+| 0x0000000a ret
+| ; last value
+| 0x00000010 pop rbx
+| [0x0]
+| fcn.00000000();
+| 0x00000000 test edi, edi
+| 0x00000002 jz 0xb
+|  0x4 [oc]
+|  0xb [oe]
+| 0x00000004 call callee;[ob]
+| ; taken when zero
+| 0x00000009 pop rax
+| 0x0000000b call 0x30;[od]
+| 0x0000000a ret
+| ; last value
+| 0x00000010 pop rbx
+| [0x0]
+| fcn.00000000();
+|  0x4 [ob]
+|  0xb [oc]
+| taken when zero
+| last value
+EOF
+RUN
+
+NAME=Visual call graph: callees show their first block, or nothing without a function
+FILE=malloc://64
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=24
+wx 85ff7407e81700000058c3e8200000005bc3
+wx c3 @ 0x20
+CC taken when zero @ 0xb
+CC last value @ 0x10
+aF
+aF @ 0x20
+afn callee @ 0x20
+< Vqqq; VV
+echo
+EOF
+REGEXP_FILTER_OUT=(\|\x20{1,2}[\w;@\[][^\s|\x1b]*(?:\x20+[^\s|\x1b]+)*)
+EXPECT=<<EOF
+| [0x0]
+| fcn.00000000();
+| 0x00000000 test edi, edi
+| 0x00000002 jz 0xb
+|  0x4 [oc]
+|  0xb [oe]
+| 0x00000004 call callee;[ob]
+| ; taken when zero
+| 0x00000009 pop rax
+| 0x0000000b call 0x30;[od]
+| 0x0000000a ret
+| ; last value
+| 0x00000010 pop rbx
+| [0x0]
+| fcn.00000000();
+| 0x00000000 test edi, edi
+| 0x00000002 jz 0xb
+|  0x4 [oc]
+|  0xb [oe]
+| 0x00000004 call callee;[ob]
+| ; taken when zero
+| 0x00000009 pop rax
+| 0x0000000b call 0x30;[od]
+| 0x0000000a ret
+| ; last value
+| 0x00000010 pop rbx
+| [0x0]
+|  0x20
+|  0x30
+| callee();
+| 0x00000020 ret
+| [0x0]
+| fcn.00000000();
+| 0x00000000 test edi, edi
+| 0x00000002 jz 0xb
+|  0x4 [oc]
+|  0xb [oe]
+| 0x00000004 call callee;[ob]
+| ; taken when zero
+| 0x00000009 pop rax
+| 0x0000000b call 0x30;[od]
+| 0x0000000a ret
+| ; last value
+| 0x00000010 pop rbx
+EOF
+RUN
+
+NAME=Visual function graph: graph.aeab shows the registers used in each block
+FILE=malloc://64
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=40
+wx 85ff7407e81700000058c3e8200000005bc3
+wx c3 @ 0x20
+CC taken when zero @ 0xb
+CC last value @ 0x10
+aF
+aF @ 0x20
+afn callee @ 0x20
+e graph.aeab=true
+< qq; VV
+echo
+EOF
+REGEXP_FILTER_OUT=(\|\x20{1,2}[\w;@\[][^\s|\x1b]*(?:\x20+[^\s|\x1b]+)*)
+EXPECT=<<EOF
+| [0x0]
+|  I: edi
+|  A: edi zf pf sf cf of rip
+|  R: edi zf
+|  W: zf pf sf cf of rip
+|  V: 1 0 11
+|  N: edi
+|  0x4 [ob]
+|  0xb [oc]
+|  I: rsp rip
+|  I: rsp rip
+|  A: rsp rip rax
+|  A: rsp rip rbx
+|  R: rsp rip
+|  R: rsp rip
+|  W: rsp rip rax
+|  W: rsp rip rbx
+|  V: -8 32 0 -1 8
+|  V: -8 48 0 -1 8
+| @R: 0x00000000
+| @R: 0x00000000
+| [0x0]
+|  I: edi
+|  A: edi zf pf sf cf of rip
+|  R: edi zf
+|  W: zf pf sf cf of rip
+|  V: 1 0 11
+|  N: edi
+|  0x4 [ob]
+|  0xb [oc]
+|  I: rsp rip
+|  I: rsp rip
+|  A: rsp rip rax
+|  A: rsp rip rbx
+|  R: rsp rip
+|  R: rsp rip
+|  W: rsp rip rax
+|  W: rsp rip rbx
+|  V: -8 32 0 -1 8
+|  V: -8 48 0 -1 8
+| @R: 0x00000000
+| @R: 0x00000000
+EOF
+RUN
+
+NAME=Visual function graph: leaving the comments mode restores the settings
+FILE=malloc://64
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=24
+wx 85ff7407e81700000058c3e8200000005bc3
+wx c3 @ 0x20
+aF
+aF @ 0x20
+afn callee @ 0x20
+echo "| instr `e asm.instr` offset `e asm.offset` comments `e asm.comments` lines `e asm.lines`"
+echo "| bytes `e asm.bytes` indent `e asm.indent` cmtcol `e asm.cmt.col` hintpos `e asm.hint.pos`"
+echo "| debuginfo `e asm.debuginfo` usercomments `e asm.usercomments`"
+< Ppqq; VV
+echo
+echo "| instr `e asm.instr` offset `e asm.offset` comments `e asm.comments` lines `e asm.lines`"
+echo "| bytes `e asm.bytes` indent `e asm.indent` cmtcol `e asm.cmt.col` hintpos `e asm.hint.pos`"
+echo "| debuginfo `e asm.debuginfo` usercomments `e asm.usercomments`"
+EOF
+REGEXP_FILTER_OUT=(\|\x20{1,2}[\w;@\[][^\s|\x1b]*(?:\x20+[^\s|\x1b]+)*)
+EXPECT=<<EOF
+| instr true offset true comments true lines true
+| bytes false indent false cmtcol 71 hintpos 1
+| debuginfo true usercomments false
+| [0x0]
+| fcn.00000000();
+| 0x00000000 test edi, edi
+| 0x00000002 jz 0xb
+|  0x4 [oc]
+|  0xb [oe]
+| 0x00000004 call callee;[ob]
+| 0x0000000b call 0x30;[od]
+| 0x00000009 pop rax
+| 0x00000010 pop rbx
+| 0x0000000a ret
+| 0x00000011 ret
+| [0x0]
+| fcn.00000000();
+| 0x00000000 test edi, edi
+| 0x00000002 jz 0xb
+|  0x4 [oc]
+|  0xb [oe]
+| 0x00000004 call callee;[ob]
+| 0x0000000b call 0x30;[od]
+| 0x00000009 pop rax
+| 0x00000010 pop rbx
+| 0x0000000a ret
+| 0x00000011 ret
+| [0x0]
+| fcn.00000000();
+|  0x4 [ob]
+|  0xb [oc]
+| [0x0]
+| fcn.00000000();
+| 0x00000000 test edi, edi
+| 0x00000002 jz 0xb
+|  0x4 [oc]
+|  0xb [oe]
+| 0x00000004 call callee;[ob]
+| 0x0000000b call 0x30;[od]
+| 0x00000009 pop rax
+| 0x00000010 pop rbx
+| 0x0000000a ret
+| 0x00000011 ret
+| instr true offset true comments true lines true
+| bytes false indent false cmtcol 71 hintpos 1
+| debuginfo true usercomments false
+EOF
+RUN
+
+NAME=Visual disassembly: toggling the comments twice restores the settings
+FILE=malloc://64
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=24
+wx 85ff7407e81700000058c3e8200000005bc3
+wx c3 @ 0x20
+aF
+aF @ 0x20
+afn callee @ 0x20
+echo "| instr `e asm.instr` offset `e asm.offset` comments `e asm.comments` lines `e asm.lines`"
+echo "| bytes `e asm.bytes` indent `e asm.indent` cmtcol `e asm.cmt.col` hintpos `e asm.hint.pos`"
+echo "| debuginfo `e asm.debuginfo` usercomments `e asm.usercomments`"
+< p\x23\x23q; V
+echo
+echo "| instr `e asm.instr` offset `e asm.offset` comments `e asm.comments` lines `e asm.lines`"
+echo "| bytes `e asm.bytes` indent `e asm.indent` cmtcol `e asm.cmt.col` hintpos `e asm.hint.pos`"
+echo "| debuginfo `e asm.debuginfo` usercomments `e asm.usercomments`"
+EOF
+REGEXP_FILTER_OUT=(\|\x20(?:instr|bytes|debuginfo)\x20.*)
+EXPECT=<<EOF
+| instr true offset true comments true lines true
+| bytes false indent false cmtcol 71 hintpos 1
+| debuginfo true usercomments false
+| instr true offset true comments true lines true
+| bytes false indent false cmtcol 71 hintpos 1
+| debuginfo true usercomments false
+EOF
+RUN
+
+NAME=Visual disassembly: the comments toggle survives the comments mode of the graph
+FILE=malloc://64
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=80
+e scr.rows=24
+wx 85ff7407e81700000058c3e8200000005bc3
+wx c3 @ 0x20
+aF
+aF @ 0x20
+afn callee @ 0x20
+echo "| instr `e asm.instr` offset `e asm.offset` comments `e asm.comments` lines `e asm.lines`"
+echo "| bytes `e asm.bytes` indent `e asm.indent` cmtcol `e asm.cmt.col` hintpos `e asm.hint.pos`"
+echo "| debuginfo `e asm.debuginfo` usercomments `e asm.usercomments`"
+< p\x23VPq\x23q; V
+echo
+echo "| instr `e asm.instr` offset `e asm.offset` comments `e asm.comments` lines `e asm.lines`"
+echo "| bytes `e asm.bytes` indent `e asm.indent` cmtcol `e asm.cmt.col` hintpos `e asm.hint.pos`"
+echo "| debuginfo `e asm.debuginfo` usercomments `e asm.usercomments`"
+EOF
+REGEXP_FILTER_OUT=(\|\x20{1,2}[\w;@\[][^\s|\x1b]*(?:\x20+[^\s|\x1b]+)*)
+EXPECT=<<EOF
+| instr true offset true comments true lines true
+| bytes false indent false cmtcol 71 hintpos 1
+| debuginfo true usercomments false
+| [0x0]
+| fcn.00000000();
+|  0x4 [oc]
+|  0xb [oe]
+| [ob]
+| [od]
+| [0x0]
+| fcn.00000000();
+|  0x4 [oc]
+|  0xb [oe]
+| [ob]
+| [od]
+| [0x0]
+| fcn.00000000();
+|  0x4 [ob]
+|  0xb [oc]
+| instr true offset true comments true lines true
+| bytes false indent false cmtcol 71 hintpos 1
+| debuginfo true usercomments false
+EOF
+RUN
+
 NAME=Visual flag tracker: +/- shift the selected flag, + refuses an occupied offset
 FILE=malloc://1024
 CMDS=<<EOF

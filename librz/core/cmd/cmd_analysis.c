@@ -913,8 +913,13 @@ static bool cmd_aea(RzCore *core, int mode, ut64 addr, int length) {
 		rz_analysis_op_init(&aop);
 		len = rz_analysis_op(core->analysis, &aop, addr + ptr, buf + ptr, buf_sz - ptr, RZ_ANALYSIS_OP_MASK_ESIL | RZ_ANALYSIS_OP_MASK_HINT);
 		if (len < 1) {
-			RZ_LOG_ERROR("core: Invalid 0x%08" PFMT64x " instruction %02x %02x\n",
-				addr + ptr, buf[ptr], buf[ptr + 1]);
+			if (ptr + 1 < buf_sz) {
+				RZ_LOG_ERROR("core: Invalid 0x%08" PFMT64x " instruction %02x %02x\n",
+					addr + ptr, buf[ptr], buf[ptr + 1]);
+			} else {
+				RZ_LOG_ERROR("core: Invalid 0x%08" PFMT64x " instruction %02x at the very end of the buffer\n",
+					addr + ptr, buf[ptr]);
+			}
 			break;
 		}
 		esilstr = RZ_STRBUF_SAFEGET(&aop.esil);
@@ -1040,6 +1045,29 @@ fail:
 	rz_list_free(regnow);
 	rz_analysis_esil_free(esil);
 	return ret;
+}
+
+/**
+ * \brief Lists the registers and memory that the \p size bytes at \p addr access
+ *
+ * The instructions are emulated with ESIL, on a copy of the registers and without
+ * writing to memory.
+ *
+ * \return The lists, one per line, or NULL when there is nothing to emulate
+ */
+RZ_IPI RZ_OWN char *rz_core_analysis_esil_access_str(RZ_NONNULL RzCore *core, ut64 addr, int size) {
+	rz_return_val_if_fail(core, NULL);
+	if (size < 1) {
+		return NULL;
+	}
+	const int mode = 1; // size is in bytes, and list every kind of access
+	rz_cons_push(core->cons);
+	char *text = NULL;
+	if (cmd_aea(core, mode, addr, size)) {
+		text = rz_str_dup(rz_str_get(rz_cons_get_buffer(core->cons)));
+	}
+	rz_cons_pop(core->cons);
+	return text;
 }
 
 // aeC
