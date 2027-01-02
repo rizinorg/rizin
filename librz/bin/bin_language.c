@@ -188,18 +188,34 @@ RZ_API RzBinLanguage rz_bin_language_detect(RzBinFile *binfile) {
 		}
 	}
 
-	if (is_macho || is_elf) {
+	if (is_macho || is_elf || is_pe) {
+		bool has_managed = false;
+		bool has_hydrated = false;
 		rz_pvector_foreach (o->sections, iter) {
 			section = *iter;
 			if (!section->name) {
 				continue;
 			}
-			if (strstr(section->name, "note.go.buildid") ||
-				strstr(section->name, "gopclntab") ||
-				strstr(section->name, "go_export")) {
+			if ((is_macho || is_elf) &&
+				(strstr(section->name, "note.go.buildid") ||
+					strstr(section->name, "gopclntab") ||
+					strstr(section->name, "go_export"))) {
 				info->lang = "go";
 				return RZ_BIN_LANGUAGE_GO;
 			}
+			if (!section->is_segment) {
+				if (!strcmp(section->name, ".managed") || !strcmp(section->name, "__managed") ||
+					(is_macho && rz_str_endswith(section->name, ".__managed"))) {
+					has_managed = true;
+				} else if (!strcmp(section->name, "hydrated") || !strcmp(section->name, "__hydrated") ||
+					(is_macho && (rz_str_endswith(section->name, ".__hydrated") || rz_str_endswith(section->name, ".hydrated")))) {
+					has_hydrated = true;
+				}
+			}
+		}
+		if (has_managed && has_hydrated) {
+			info->lang = "csharp";
+			return RZ_BIN_LANGUAGE_CSHARP;
 		}
 	}
 	if (is_cpp) {
@@ -249,6 +265,8 @@ RZ_API RzBinLanguage rz_bin_language_to_id(const char *language) {
 		return RZ_BIN_LANGUAGE_PASCAL;
 	} else if (!strcmp(language, "nim")) {
 		return RZ_BIN_LANGUAGE_NIM;
+	} else if (!strcmp(language, "csharp") || !strcmp(language, "c#")) {
+		return RZ_BIN_LANGUAGE_CSHARP;
 	}
 	return RZ_BIN_LANGUAGE_UNKNOWN;
 }
@@ -286,6 +304,8 @@ RZ_API const char *rz_bin_language_to_string(RzBinLanguage language) {
 		return "pascal";
 	case RZ_BIN_LANGUAGE_NIM:
 		return "nim";
+	case RZ_BIN_LANGUAGE_CSHARP:
+		return "csharp";
 	default:
 		return NULL;
 	}
