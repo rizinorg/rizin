@@ -3,6 +3,7 @@ FILE=bins/golang/example-server-1.18-stripped
 CMDS=<<EOF
 aalg
 fl~sym.go.~?
+e asm.debuginfo.file=false
 pdfs @ main ~str.
 # Attempt to get some reference strings when the count changes with izq.
 echo HEAD
@@ -1145,5 +1146,35 @@ fl~sym.go.~?
 EOF
 EXPECT=<<EOF
 0
+EOF
+RUN
+
+NAME=Recover source file and line info from Go 1.18 stripped pclntab
+FILE=bins/golang/example-server-1.18-stripped
+CMDS=<<EOF
+e analysis.golang.fcns=false
+aalg
+ix. @ main
+ix. @ 0x0063df7e
+ixf~main.go
+EOF
+EXPECT=<<EOF
+0x0063df40	/tmp/go-examples/main.go	19	0
+0x0063df7e	/usr/lib/go/src/flag/flag.go	1036	0
+/tmp/go-examples/main.go
+EOF
+RUN
+
+NAME=Recover source file and line info from Go 1.12 stripped pclntab
+FILE=bins/golang/example-server-1.12-stripped
+CMDS=<<EOF
+e analysis.golang.fcns=false
+aalg
+ix. @ main
+ixf~main.go
+EOF
+EXPECT=<<EOF
+0x0065d7d0	/tmp/go-examples/main.go	19	0
+/tmp/go-examples/main.go
 EOF
 RUN

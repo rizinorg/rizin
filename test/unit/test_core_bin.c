@@ -1378,6 +1378,280 @@ static bool test_esil_switch_target_ref(void) {
 	mu_end;
 }
 
+static bool setup_synthetic_go_pclntab_core(RzCore **out_core, RzBinFile **out_bf, const ut8 *pcln, size_t pcln_len, ut64 text_vaddr, ut64 pcln_vaddr) {
+	RzCore *core = rz_core_new();
+	if (!core) {
+		return false;
+	}
+	rz_config_set_b(core->config, "scr.interactive", false);
+	rz_config_set_b(core->config, "scr.prompt", false);
+	rz_config_set_b(core->config, "analysis.golang.fcns", false);
+	RzCoreFile *cf = rz_core_file_open(core, "malloc://0x3000", RZ_PERM_RWX, 0);
+	if (!cf) {
+		rz_core_free(core);
+		return false;
+	}
+	rz_core_bin_load(core, "malloc://0x3000", 0);
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	if (!bf) {
+		RzBinOptions opt;
+		rz_bin_options_init(&opt, cf->fd, 0, 0, false);
+		opt.filename = "synthetic_go_pclntab";
+		rz_bin_open_io(core->bin, &opt);
+		bf = rz_bin_cur(core->bin);
+	}
+	if (!bf || !bf->o) {
+		rz_core_free(core);
+		return false;
+	}
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+
+	if (!rz_io_write_at(core->io, pcln_vaddr, pcln, (int)pcln_len)) {
+		rz_core_free(core);
+		return false;
+	}
+
+	if (!bf->o->sections) {
+		bf->o->sections = rz_pvector_new((RzPVectorFree)rz_bin_section_free);
+	}
+	if (!bf->o->symbols) {
+		bf->o->symbols = rz_pvector_new((RzPVectorFree)rz_bin_symbol_free);
+	}
+	RzBinSection *text_sec = RZ_NEW0(RzBinSection);
+	RzBinSection *pcln_sec = RZ_NEW0(RzBinSection);
+	if (!text_sec || !pcln_sec) {
+		rz_bin_section_free(text_sec);
+		rz_bin_section_free(pcln_sec);
+		rz_core_free(core);
+		return false;
+	}
+	text_sec->name = rz_str_dup(".text");
+	text_sec->vaddr = text_vaddr;
+	text_sec->paddr = text_vaddr;
+	text_sec->vsize = 0x100;
+	text_sec->size = 0x100;
+	text_sec->perm = RZ_PERM_RX;
+	rz_pvector_push(bf->o->sections, text_sec);
+
+	pcln_sec->name = rz_str_dup(".gopclntab");
+	pcln_sec->vaddr = pcln_vaddr;
+	pcln_sec->paddr = pcln_vaddr;
+	pcln_sec->vsize = pcln_len;
+	pcln_sec->size = pcln_len;
+	pcln_sec->perm = RZ_PERM_R;
+	rz_pvector_push(bf->o->sections, pcln_sec);
+
+	*out_core = core;
+	*out_bf = bf;
+	return true;
+}
+
+static void build_valid_go120_pclntab(ut8 *buf, size_t len, ut64 text_start) {
+	memset(buf, 0, len);
+	// Go 1.20+ LE header (magic 0xfffffff1, pad 0,0, quantum=1, ptrsize=8)
+	rz_write_le32(buf + 0, 0xfffffff1U);
+	buf[6] = 1;
+	buf[7] = 8;
+	rz_write_le64(buf + 8 + 0 * 8, 2); // nfunc
+	rz_write_le64(buf + 8 + 1 * 8, 2); // nfile
+	rz_write_le64(buf + 8 + 2 * 8, text_start); // textStart
+	rz_write_le64(buf + 8 + 3 * 8, 0x50); // funcnameOffset
+	rz_write_le64(buf + 8 + 4 * 8, 0x80); // cuOffset
+	rz_write_le64(buf + 8 + 5 * 8, 0x90); // filetabOffset
+	rz_write_le64(buf + 8 + 6 * 8, 0xc0); // pctabOffset
+	rz_write_le64(buf + 8 + 7 * 8, 0xf0); // pclnOffset (functab + funcdata)
+
+	// funcnametab at 0x50
+	memcpy(buf + 0x50, "main.main", 10);
+	memcpy(buf + 0x5a, "main.helper", 12);
+
+	// cutab at 0x80: 4 u32 entries
+	rz_write_le32(buf + 0x80 + 0, 0); // "pkg/main.go"
+	rz_write_le32(buf + 0x80 + 4, 12); // "pkg/inline.go"
+	rz_write_le32(buf + 0x80 + 8, UT32_MAX); // missing file sentinel
+	rz_write_le32(buf + 0x80 + 12, 0);
+
+	// filetab at 0x90
+	memcpy(buf + 0x90 + 0, "pkg/main.go", 12);
+	memcpy(buf + 0x90 + 12, "pkg/inline.go", 14);
+
+	// pctab at 0xc0 (byte 0 reserved as 0)
+	// func 0 pcfile at +1: file 0 [0..0x10), file 1 [0x10..0x20), file 0 [0x20..0x30)
+	static const ut8 f0_pcfile[] = { 0x02, 0x10, 0x02, 0x10, 0x01, 0x10, 0x00 };
+	memcpy(buf + 0xc0 + 1, f0_pcfile, sizeof(f0_pcfile));
+
+	// func 0 pcln at +8:
+	//   line 10 (+11 -> uv=22=0x16) on [0..0x08)
+	//   line 11 (+1  -> uv=2)       on [0x08..0x10)
+	//   line 100 (+89 -> uv=178=0xb2,0x01) on [0x10..0x20)
+	//   line 12 (-88 -> uv=175=0xaf,0x01)  on [0x20..0x30)
+	static const ut8 f0_pcln[] = { 0x16, 0x08, 0x02, 0x08, 0xb2, 0x01, 0x10, 0xaf, 0x01, 0x10, 0x00 };
+	memcpy(buf + 0xc0 + 8, f0_pcln, sizeof(f0_pcln));
+
+	// func 1 pcfile at +20: file 0 [0x40..0x50)
+	static const ut8 f1_pcfile[] = { 0x02, 0x10, 0x00 };
+	memcpy(buf + 0xc0 + 20, f1_pcfile, sizeof(f1_pcfile));
+
+	// func 1 pcln at +24: line 30 (+31 -> uv=62=0x3e) on [0x40..0x50)
+	static const ut8 f1_pcln[] = { 0x3e, 0x10, 0x00 };
+	memcpy(buf + 0xc0 + 24, f1_pcln, sizeof(f1_pcln));
+
+	// functab at 0xf0: 2 entries + sentinel
+	rz_write_le32(buf + 0xf0 + 0, 0x00); // func 0 entryOff
+	rz_write_le32(buf + 0xf0 + 4, 0x20); // func 0 _func offset from 0xf0 -> 0x110
+	rz_write_le32(buf + 0xf0 + 8, 0x40); // func 1 entryOff (leaves gap 0x1030..0x1040)
+	rz_write_le32(buf + 0xf0 + 12, 0x50); // func 1 _func offset from 0xf0 -> 0x140
+	rz_write_le32(buf + 0xf0 + 16, 0x50); // sentinel maxpc
+
+	// _func 0 at 0x110
+	rz_write_le32(buf + 0x110 + 0, 0x00); // entryOff
+	rz_write_le32(buf + 0x110 + 4, 0); // nameOff ("main.main")
+	rz_write_le32(buf + 0x110 + 20, 1); // pcfile
+	rz_write_le32(buf + 0x110 + 24, 8); // pcln
+	rz_write_le32(buf + 0x110 + 32, 0); // cuOffset
+	rz_write_le32(buf + 0x110 + 36, 10); // startLine
+
+	// _func 1 at 0x140
+	rz_write_le32(buf + 0x140 + 0, 0x40); // entryOff
+	rz_write_le32(buf + 0x140 + 4, 10); // nameOff ("main.helper")
+	rz_write_le32(buf + 0x140 + 20, 20); // pcfile
+	rz_write_le32(buf + 0x140 + 24, 24); // pcln
+	rz_write_le32(buf + 0x140 + 32, 0); // cuOffset
+	rz_write_le32(buf + 0x140 + 36, 30); // startLine
+}
+
+bool test_golang_pclntab_source_lines_go120(void) {
+	ut8 pcln[0x200];
+	build_valid_go120_pclntab(pcln, sizeof(pcln), 0x1000);
+
+	RzCore *core = NULL;
+	RzBinFile *bf = NULL;
+	mu_assert_true(setup_synthetic_go_pclntab_core(&core, &bf, pcln, sizeof(pcln), 0x1000, 0x2000), "setup synthetic go core");
+
+	mu_assert_true(rz_core_analysis_recover_golang_functions(core), "recover golang functions and lines");
+	mu_assert_notnull(bf->o->lines, "bf->o->lines populated");
+	mu_assert_true(bf->o->lines->samples_count >= 6, "expected source line samples");
+
+	const RzBinSourceLineSample *s = rz_bin_source_line_info_get_first_at(bf->o->lines, 0x1000);
+	mu_assert_notnull(s, "sample at 0x1000");
+	mu_assert_streq(s->file, "pkg/main.go", "file at 0x1000");
+	mu_assert_eq(s->line, 10, "line at 0x1000");
+
+	s = rz_bin_source_line_info_get_first_at(bf->o->lines, 0x1004);
+	mu_assert_notnull(s, "mid-interval sample at 0x1004");
+	mu_assert_streq(s->file, "pkg/main.go", "file at 0x1004");
+	mu_assert_eq(s->line, 10, "line at 0x1004");
+
+	s = rz_bin_source_line_info_get_first_at(bf->o->lines, 0x1008);
+	mu_assert_notnull(s, "sample at 0x1008");
+	mu_assert_streq(s->file, "pkg/main.go", "file at 0x1008");
+	mu_assert_eq(s->line, 11, "line at 0x1008");
+
+	s = rz_bin_source_line_info_get_first_at(bf->o->lines, 0x1014);
+	mu_assert_notnull(s, "inlined file switch sample at 0x1014");
+	mu_assert_streq(s->file, "pkg/inline.go", "inlined file at 0x1014");
+	mu_assert_eq(s->line, 100, "inlined line at 0x1014");
+
+	s = rz_bin_source_line_info_get_first_at(bf->o->lines, 0x1022);
+	mu_assert_notnull(s, "post-inline sample at 0x1022");
+	mu_assert_streq(s->file, "pkg/main.go", "returned file at 0x1022");
+	mu_assert_eq(s->line, 12, "negative delta line at 0x1022");
+
+	mu_assert_null(rz_bin_source_line_info_get_first_at(bf->o->lines, 0x1030), "closed at 0x1030 gap");
+
+	s = rz_bin_source_line_info_get_first_at(bf->o->lines, 0x1040);
+	mu_assert_notnull(s, "second function sample at 0x1040");
+	mu_assert_streq(s->file, "pkg/main.go", "second function file");
+	mu_assert_eq(s->line, 30, "second function line");
+
+	mu_assert_null(rz_bin_source_line_info_get_first_at(bf->o->lines, 0x1050), "closed at function end 0x1050");
+
+	char file_buf[128] = { 0 };
+	int line_num = 0;
+	mu_assert_true(rz_bin_source_line_addr2line(bf->o->lines, 0x1010, file_buf, sizeof(file_buf), &line_num), "addr2line exact match at 0x1010");
+	mu_assert_streq(file_buf, "pkg/inline.go", "addr2line inline file");
+	mu_assert_eq(line_num, 100, "addr2line inline line");
+
+	RzDebugInfoOption opt = { 0 };
+	opt.abspath = true;
+	char *text = rz_bin_source_line_addr2text(bf->o->lines, 0x1010, opt);
+	mu_assert_notnull(text, "addr2text output");
+	mu_assert_streq(text, "pkg/inline.go:100", "addr2text formatted file:line");
+	free(text);
+
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_golang_pclntab_preserves_existing_dwarf_lines(void) {
+	ut8 pcln[0x200];
+	build_valid_go120_pclntab(pcln, sizeof(pcln), 0x1000);
+
+	RzCore *core = NULL;
+	RzBinFile *bf = NULL;
+	mu_assert_true(setup_synthetic_go_pclntab_core(&core, &bf, pcln, sizeof(pcln), 0x1000, 0x2000), "setup synthetic go core");
+
+	RzBinSourceLineInfoBuilder b;
+	rz_bin_source_line_info_builder_init(&b);
+	rz_bin_source_line_info_builder_push_sample(&b, 0x1000, 777, 5, "dwarf_orig.go");
+	bf->o->lines = rz_bin_source_line_info_builder_build_and_fini(&b);
+	mu_assert_notnull(bf->o->lines, "pre-existing dwarf lines");
+
+	mu_assert_true(rz_core_analysis_recover_golang_functions(core), "recover golang functions");
+	mu_assert_eq(bf->o->lines->samples_count, 1, "existing DWARF sample count preserved");
+	const RzBinSourceLineSample *s = rz_bin_source_line_info_get_first_at(bf->o->lines, 0x1000);
+	mu_assert_notnull(s, "existing DWARF sample preserved");
+	mu_assert_streq(s->file, "dwarf_orig.go", "DWARF filename not clobbered");
+	mu_assert_eq(s->line, 777, "DWARF line not clobbered");
+	mu_assert_eq(s->column, 5, "DWARF column not clobbered");
+
+	// Empty bf->o->lines (samples_count == 0) is replaced cleanly without leak
+	rz_bin_source_line_info_free(bf->o->lines);
+	RzBinSourceLineInfoBuilder empty_b;
+	rz_bin_source_line_info_builder_init(&empty_b);
+	bf->o->lines = rz_bin_source_line_info_builder_build_and_fini(&empty_b);
+	mu_assert_notnull(bf->o->lines, "empty lines allocated");
+	mu_assert_eq(bf->o->lines->samples_count, 0, "empty lines has 0 samples");
+
+	mu_assert_true(rz_core_analysis_recover_golang_functions(core), "recover golang functions replacing empty lines");
+	mu_assert_true(bf->o->lines->samples_count > 0, "empty lines replaced with pclntab lines");
+	s = rz_bin_source_line_info_get_first_at(bf->o->lines, 0x1000);
+	mu_assert_notnull(s, "recovered sample at 0x1000");
+	mu_assert_streq(s->file, "pkg/main.go", "recovered filename after replacing empty lines");
+
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_golang_pclntab_source_lines_malformed(void) {
+	ut8 pcln[0x200];
+	build_valid_go120_pclntab(pcln, sizeof(pcln), 0x1000);
+
+	// Corrupt func 0 with truncated varint (all continuation bytes) in pctab
+	memset(pcln + 0xc0 + 1, 0x80, 0x2f);
+	// Corrupt func 1 with out-of-bounds cuOffset and filetab offset
+	rz_write_le32(pcln + 0x140 + 32, 0x1000); // OOB cuOffset
+	rz_write_le32(pcln + 0x80 + 0, 0x9999); // OOB filetab offset
+
+	RzCore *core = NULL;
+	RzBinFile *bf = NULL;
+	mu_assert_true(setup_synthetic_go_pclntab_core(&core, &bf, pcln, sizeof(pcln), 0x1000, 0x2000), "setup malformed go core");
+
+	mu_assert_true(rz_core_analysis_recover_golang_functions(core), "symbols still recover on malformed pcvalue");
+	mu_assert_null(bf->o->lines, "malformed pcvalue/cutab produces no bogus lines");
+
+	// Also test UT64_MAX-adjacent text_start overflow guard in func_start/func_end
+	rz_core_free(core);
+	build_valid_go120_pclntab(pcln, sizeof(pcln), UT64_MAX - 0x10);
+	mu_assert_true(setup_synthetic_go_pclntab_core(&core, &bf, pcln, sizeof(pcln), UT64_MAX - 0x10, 0x2000), "setup overflow text_start core");
+	mu_assert_true(rz_core_analysis_recover_golang_functions(core), "handles UT64_MAX-adjacent text_start safely");
+	mu_assert_null(bf->o->lines, "overflowing func_start/func_end skipped without crash");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 bool test_core_bin_info_print_null_object(void) {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "rz_core_new");
@@ -1406,6 +1680,9 @@ bool all_tests() {
 	mu_run_test(test_cfile_close_manual_cfile_map_multiple);
 	mu_run_test(test_bin_set_export_info);
 	mu_run_test(test_golang_oversized_bb_strings);
+	mu_run_test(test_golang_pclntab_source_lines_go120);
+	mu_run_test(test_golang_pclntab_preserves_existing_dwarf_lines);
+	mu_run_test(test_golang_pclntab_source_lines_malformed);
 	mu_run_test(test_dwarf_rnglists_startx);
 	mu_run_test(test_bin_apply_strings_duplicates_and_fallbacks);
 	mu_run_test(test_bin_apply_strings_prefix);

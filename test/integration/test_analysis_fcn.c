@@ -144,10 +144,63 @@ static bool test_analysis_arm_thumb1_case_uqi_no_wrap(void) {
 	mu_end;
 }
 
+static bool verify_stripped_golang_source_lines(const char *path, ut64 main_addr, const char *expected_suffix, ut32 expected_line) {
+	RzCore *core = rz_core_new();
+	if (!core) {
+		return false;
+	}
+	rz_config_set_b(core->config, "scr.interactive", false);
+	rz_config_set_b(core->config, "scr.prompt", false);
+	rz_config_set_b(core->config, "analysis.golang.fcns", false);
+
+	RzCoreFile *cf = rz_core_file_open(core, path, RZ_PERM_R, 0);
+	if (!cf) {
+		rz_core_free(core);
+		return false;
+	}
+	if (!rz_core_bin_load(core, path, UT64_MAX)) {
+		rz_core_free(core);
+		return false;
+	}
+	RzBinFile *bf = rz_bin_cur(core->bin);
+	if (!bf || !bf->o) {
+		rz_core_free(core);
+		return false;
+	}
+	// Stripped fixture has no DWARF line info prior to Go pclntab recovery
+	bool initially_empty = (!bf->o->lines || bf->o->lines->samples_count == 0);
+	bool recovered = rz_core_analysis_recover_golang_functions(core);
+	bool ok = initially_empty && recovered && bf->o->lines && bf->o->lines->samples_count > 1000;
+	if (ok) {
+		const RzBinSourceLineSample *s = rz_bin_source_line_info_get_first_at(bf->o->lines, main_addr);
+		ok = s && s->file && rz_str_endswith(s->file, expected_suffix) && s->line == expected_line;
+	}
+	if (ok) {
+		rz_core_seek(core, main_addr, true);
+		char *ix_out = rz_core_cmd_str(core, "ix.");
+		ok = ix_out && strstr(ix_out, expected_suffix) != NULL;
+		free(ix_out);
+	}
+	rz_core_free(core);
+	return ok;
+}
+
+static bool test_analysis_golang_pclntab_source_lines(void) {
+	// Verify Go 1.18, 1.16, and 1.12 stripped binaries all recover source file:line info from pclntab
+	mu_assert_true(verify_stripped_golang_source_lines("bins/golang/example-server-1.18-stripped", 0x63df40, "main.go", 19),
+		"Go 1.18 stripped pclntab source lines");
+	mu_assert_true(verify_stripped_golang_source_lines("bins/golang/example-server-1.16-stripped", 0x66d4c0, "main.go", 19),
+		"Go 1.16 stripped pclntab source lines");
+	mu_assert_true(verify_stripped_golang_source_lines("bins/golang/example-server-1.12-stripped", 0x65d7d0, "main.go", 19),
+		"Go 1.12 stripped pclntab source lines");
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_analysis_fcn_large);
 	mu_run_test(test_analysis_xrefs_comment);
 	mu_run_test(test_analysis_arm_thumb1_case_uqi_no_wrap);
+	mu_run_test(test_analysis_golang_pclntab_source_lines);
 	return tests_passed != tests_run;
 }
 
