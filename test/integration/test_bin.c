@@ -1162,6 +1162,117 @@ bool test_rz_bin_pe_malformed_exports_relocs(void) {
 	mu_end;
 }
 
+bool test_rz_bin_file_find_by_arch_bits(void) {
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "rz_io_new");
+	rz_io_bind(io, &bin->iob);
+
+	RzBinOptions opt;
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	RzBinFile *bf_elf = rz_bin_open(bin, "bins/elf/ioli/crackme0x00", &opt);
+	mu_assert_notnull(bf_elf, "open crackme0x00");
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	RzBinFile *bf_pe = rz_bin_open(bin, "bins/pe/seh_x64.exe", &opt);
+	mu_assert_notnull(bf_pe, "open seh_x64.exe");
+
+	// Non-matching arch/bits must return NULL, not the last binfile in bin->binfiles.
+	mu_assert_null(rz_bin_file_find_by_arch_bits(bin, "mips", 32, NULL, NULL), "missing arch returns NULL");
+	mu_assert_null(rz_bin_file_find_by_arch_bits(bin, "x86", 64, NULL, "nonexistent"), "missing filename returns NULL");
+	mu_assert_false(rz_bin_select(bin, "mips", 32, NULL, NULL), "rz_bin_select rejects missing arch");
+	mu_assert_false(rz_bin_use_arch(bin, "mips", 32, NULL, NULL), "rz_bin_use_arch rejects missing arch on non-xtr");
+
+	// Matching arch/bits must return the matching binfile, even when not last.
+	mu_assert_ptreq(rz_bin_file_find_by_arch_bits(bin, "x86", 32, NULL, NULL), bf_elf, "match first binfile (x86/32)");
+	mu_assert_ptreq(rz_bin_file_find_by_arch_bits(bin, "x86", 64, NULL, NULL), bf_pe, "match second binfile (x86/64)");
+
+	// When multiple binfiles share the same arch/bits (e.g. ar:// members), prefer bin->cur.
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	RzBinFile *bf_pe2 = rz_bin_open(bin, "bins/pe/cpp_sample.exe", &opt);
+	mu_assert_notnull(bf_pe2, "open cpp_sample.exe");
+	mu_assert_true(rz_bin_set_cur_binfile(bin, bf_pe2), "set cur to second x86/64 binfile");
+	mu_assert_ptreq(rz_bin_file_find_by_arch_bits(bin, "x86", 64, NULL, NULL), bf_pe2, "prefer cur when arch/bits matches");
+	mu_assert_true(rz_bin_set_cur_binfile(bin, bf_pe), "set cur back to first x86/64 binfile");
+	mu_assert_ptreq(rz_bin_file_find_by_arch_bits(bin, "x86", 64, NULL, NULL), bf_pe, "prefer cur after switching back");
+
+	rz_bin_free(bin);
+	rz_io_free(io);
+
+	// Fat Mach-O (xtr): non-matching arch returns NULL; matching slice loads and stays findable.
+	RzBin *bin_fat = rz_bin_new();
+	mu_assert_notnull(bin_fat, "rz_bin_new fat");
+	bin_fat->use_xtr = true;
+	RzIO *io_fat = rz_io_new();
+	mu_assert_notnull(io_fat, "rz_io_new fat");
+	rz_io_bind(io_fat, &bin_fat->iob);
+
+	rz_bin_options_init(&opt, -1, 0, 0, false);
+	RzBinFile *bf_fat = rz_bin_open(bin_fat, "bins/mach0/fatmach0-3true", &opt);
+	mu_assert_notnull(bf_fat, "open fatmach0-3true");
+	mu_assert_null(rz_bin_file_find_by_arch_bits(bin_fat, "mips", 32, NULL, NULL), "fat missing arch returns NULL");
+	mu_assert_false(rz_bin_select(bin_fat, "mips", 32, NULL, NULL), "fat rz_bin_select rejects missing arch");
+	mu_assert_ptreq(rz_bin_file_find_by_arch_bits(bin_fat, "x86", 64, NULL, NULL), bf_fat, "fat load x86/64 slice");
+	mu_assert_ptreq(rz_bin_file_find_by_arch_bits(bin_fat, "x86", 64, NULL, NULL), bf_fat, "fat already-loaded x86/64 slice");
+	mu_assert_true(rz_bin_use_arch(bin_fat, "mips", 32, NULL, NULL), "fat rz_bin_use_arch falls back to default slice");
+
+	rz_bin_free(bin_fat);
+	rz_io_free(io_fat);
+	mu_end;
+}
+
+bool test_rz_bin_pe64_exceptions_large_vsize(void) {
+	RzBin *bin = rz_bin_new();
+	mu_assert_notnull(bin, "rz_bin_new");
+	size_t size = 0;
+	ut8 *data = (ut8 *)rz_file_slurp("bins/pe/seh_x64.exe", &size);
+	mu_assert_notnull(data, "slurp seh_x64.exe");
+	mu_assert_eq(size, 10240, "seh_x64.exe size");
+
+	const size_t pdata_vsize_off = 0x270; // .pdata VirtualSize (vaddr 0x4000)
+
+	RzBinFile *bf = open_patched_pe(bin, data, size, 0, NULL, 0);
+	mu_assert_notnull(bf, "open seh_x64.exe");
+	RzPVector *tcs = rz_bin_file_get_trycatch(bf);
+	mu_assert_notnull(tcs, "baseline trycatch");
+	const size_t expected_count = rz_pvector_len(tcs);
+	mu_assert_eq(expected_count, 7, "baseline seh_x64 trycatch count");
+	rz_bin_file_delete(bin, bf);
+
+	// VirtualSize values >= 0x80000000 (including 0xffffc000 which wraps 0x4000 + vsize in 32-bit,
+	// and 0xffffffff which aligns to 0x100000000ULL and truncates to 0 as int) must still match.
+	const ut32 large_vsizes[] = { 0x80000000u, 0xffffc000u, 0xffffffffu };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(large_vsizes); i++) {
+		bf = open_patched_pe(bin, data, size, pdata_vsize_off, &large_vsizes[i], 1);
+		mu_assert_notnull(bf, "open seh_x64 with large .pdata VirtualSize");
+		tcs = rz_bin_file_get_trycatch(bf);
+		mu_assert_notnull(tcs, "trycatch with large .pdata VirtualSize");
+		mu_assert_eq(rz_pvector_len(tcs), expected_count, "all trycatch scopes recovered with large .pdata VirtualSize");
+		rz_bin_file_delete(bin, bf);
+	}
+
+	// Swap section headers [1] (.rdata) and [3] (.pdata) so enlarging .rdata VirtualSize
+	// does not shadow .pdata, exercising large-vsize lookup on the UNWIND_INFO section as well.
+	ut8 *swapped = rz_mem_dup(data, size);
+	mu_assert_notnull(swapped, "dup seh_x64");
+	ut8 tmp_shdr[40];
+	memcpy(tmp_shdr, swapped + 0x218, sizeof(tmp_shdr));
+	memcpy(swapped + 0x218, swapped + 0x268, sizeof(tmp_shdr));
+	memcpy(swapped + 0x268, tmp_shdr, sizeof(tmp_shdr));
+	const ut32 max_vsize = 0xffffffffu;
+	bf = open_patched_pe(bin, swapped, size, pdata_vsize_off, &max_vsize, 1);
+	free(swapped);
+	mu_assert_notnull(bf, "open seh_x64 with large .rdata VirtualSize");
+	tcs = rz_bin_file_get_trycatch(bf);
+	mu_assert_notnull(tcs, "trycatch with large .rdata VirtualSize");
+	mu_assert_eq(rz_pvector_len(tcs), expected_count, "all trycatch scopes recovered with large .rdata VirtualSize");
+	rz_bin_file_delete(bin, bf);
+
+	free(data);
+	rz_bin_free(bin);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_bin);
 	mu_run_test(test_rz_bin_reloc_storage);
@@ -1179,6 +1290,8 @@ bool all_tests() {
 	mu_run_test(test_rz_bin_golang_buildinfo_truncated);
 	mu_run_test(test_rz_bin_pe_security_guards);
 	mu_run_test(test_rz_bin_pe_malformed_exports_relocs);
+	mu_run_test(test_rz_bin_file_find_by_arch_bits);
+	mu_run_test(test_rz_bin_pe64_exceptions_large_vsize);
 	return tests_passed != tests_run;
 }
 

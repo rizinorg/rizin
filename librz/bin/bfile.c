@@ -222,32 +222,63 @@ RZ_IPI RzBinFile *rz_bin_file_new_from_buffer(RzBin *bin, const char *file, RzBu
  * \param arch The architecture of the binary file.
  * \param bits The architecture bits of the binary file.
  * \param machine (Optional) The machine the binary file is for.
+ * \param filename (Optional) The filename of the binary file to match.
  *
  * \return The binary file or NULL if no matching exists.
  */
+static int bin_file_match_arch_bits(RzBin *bin, RzBinFile *binfile, const char *arch, int bits, RZ_NULLABLE const char *machine, RZ_NULLABLE const char *filename) {
+	if (rz_bin_object_find_by_arch_bits(binfile, arch, bits, machine, filename)) {
+		return 1;
+	}
+	if (rz_list_empty(binfile->xtr_data)) {
+		return 0;
+	}
+	if (filename && (!binfile->file || !RZ_STR_EQ(binfile->file, filename))) {
+		return 0;
+	}
+	RzListIter *iter_xtr;
+	RzBinXtrData *xtr_data;
+	// look for sub-bins in Xtr Data and Load if we need to
+	rz_list_foreach (binfile->xtr_data, iter_xtr, xtr_data) {
+		if (xtr_metadata_match(xtr_data, arch, bits, machine)) {
+			if (!rz_bin_file_set_xtr_data_as_current_obj(bin, binfile, &xtr_data->obj_opts, xtr_data)) {
+				return -1;
+			}
+			return 1;
+		}
+	}
+	return 0;
+}
+
 RZ_API RZ_BORROW RzBinFile *rz_bin_file_find_by_arch_bits(RzBin *bin, const char *arch, int bits, RZ_NULLABLE const char *machine, RZ_NULLABLE const char *filename) {
 	RzListIter *iter;
 	RzBinFile *binfile = NULL;
-	RzBinXtrData *xtr_data;
 
 	rz_return_val_if_fail(bin && arch, NULL);
 
-	rz_list_foreach (bin->binfiles, iter, binfile) {
-		RzListIter *iter_xtr;
-		if (!binfile->xtr_data) {
-			continue;
+	if (bin->cur) {
+		int match = bin_file_match_arch_bits(bin, bin->cur, arch, bits, machine, filename);
+		if (match > 0) {
+			return bin->cur;
 		}
-		// look for sub-bins in Xtr Data and Load if we need to
-		rz_list_foreach (binfile->xtr_data, iter_xtr, xtr_data) {
-			if (xtr_metadata_match(xtr_data, arch, bits, machine)) {
-				if (!rz_bin_file_set_xtr_data_as_current_obj(bin, binfile, &xtr_data->obj_opts, xtr_data)) {
-					return NULL;
-				}
-				return binfile;
-			}
+		if (match < 0) {
+			return NULL;
 		}
 	}
-	return binfile;
+
+	rz_list_foreach (bin->binfiles, iter, binfile) {
+		if (binfile == bin->cur) {
+			continue;
+		}
+		int match = bin_file_match_arch_bits(bin, binfile, arch, bits, machine, filename);
+		if (match > 0) {
+			return binfile;
+		}
+		if (match < 0) {
+			return NULL;
+		}
+	}
+	return NULL;
 }
 
 RZ_API RzBinFile *rz_bin_file_find_by_id(RzBin *bin, ut32 bf_id) {

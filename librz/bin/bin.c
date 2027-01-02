@@ -899,12 +899,15 @@ RZ_API bool rz_bin_use_arch(RzBin *bin, const char *arch, int bits, RZ_NULLABLE 
 
 	RzBinFile *binfile = rz_bin_file_find_by_arch_bits(bin, arch, bits, machine, filename);
 	if (!binfile) {
-		RZ_LOG_WARN("Cannot find binfile with arch/bits %s/%d\n", arch, bits);
-		return false;
+		binfile = filename ? rz_bin_file_find_by_name(bin, filename) : rz_bin_cur(bin);
+		if (!binfile || rz_list_empty(binfile->xtr_data)) {
+			RZ_LOG_WARN("Cannot find binfile with arch/bits %s/%d\n", arch, bits);
+			return false;
+		}
 	}
 
 	RzBinObject *obj = rz_bin_object_find_by_arch_bits(binfile, arch, bits, machine, filename);
-	if (!obj && binfile->xtr_data) {
+	if (!obj && !rz_list_empty(binfile->xtr_data)) {
 		RzBinXtrData *xtr_data = rz_list_get_n(binfile->xtr_data, 0);
 		if (xtr_data && !xtr_data->loaded) {
 			RzBinObjectLoadOptions obj_opts = {
@@ -938,13 +941,13 @@ RZ_API bool rz_bin_use_arch(RzBin *bin, const char *arch, int bits, RZ_NULLABLE 
 RZ_API bool rz_bin_select(RzBin *bin, RZ_NONNULL const char *arch, int bits, RZ_NULLABLE const char *machine, RZ_NULLABLE const char *filename) {
 	rz_return_val_if_fail(bin && arch, false);
 
-	RzBinObject *obj = NULL;
 	RzBinFile *binfile = rz_bin_file_find_by_arch_bits(bin, arch, bits, machine, filename);
-	if (binfile) {
-		obj = rz_bin_object_find_by_arch_bits(binfile, arch, bits, machine, filename);
+	if (!binfile) {
+		return false;
 	}
+	RzBinObject *obj = rz_bin_object_find_by_arch_bits(binfile, arch, bits, machine, filename);
 	if (!rz_bin_file_set_obj(binfile, obj)) {
-		return NULL;
+		return false;
 	}
 	return rz_bin_set_cur_binfile(bin, binfile);
 }
