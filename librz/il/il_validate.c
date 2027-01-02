@@ -359,9 +359,15 @@ VALIDATOR_PURE(ite) {
 	VALIDATOR_DESCEND(args->x, &sx);
 	RzILSortPure sy;
 	VALIDATOR_DESCEND(args->y, &sy);
-	VALIDATOR_ASSERT(rz_il_sort_pure_eq(sx, sy), "Types of ite branches do not agree: %s vs. %s.\n",
-		rz_il_sort_pure_stringify(sx),
-		rz_il_sort_pure_stringify(sy));
+	if (!rz_il_sort_pure_eq(sx, sy)) {
+		rz_warn_if_reached();
+		char *sx_s = rz_il_sort_pure_stringify(sx);
+		char *sy_s = rz_il_sort_pure_stringify(sy);
+		rz_strbuf_appendf(report_builder, "Types of ite branches do not agree: %s vs. %s.\n", sx_s, sy_s);
+		free(sx_s);
+		free(sy_s);
+		return false;
+	}
 
 	*sort_out = sx;
 	return true;
