@@ -13,6 +13,8 @@ if get_option('enable_tests') and cli_enabled
     'analysis_global_var',
     'analysis_graph',
     'analysis_il',
+    'analysis_rtti_mi',
+    'analysis_rtti_nortti',
     'autocmplt',
     'basefind',
     'bin',

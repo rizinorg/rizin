@@ -74,6 +74,22 @@ RZ_API void rz_analysis_class_recover_from_rzbin(RzAnalysis *analysis) {
 				}
 			}
 		}
+		// Link known superclass relationships when the superclass is also recovered as a class
+		rz_pvector_foreach (classes, iter_class) {
+			class = *iter_class;
+			if (rz_interrupt_is_breaked(analysis->intr)) {
+				break;
+			}
+			if (RZ_STR_ISEMPTY(class->super) || RZ_STR_EQ(class->name, class->super)) {
+				continue;
+			}
+			if (!rz_analysis_class_exists(analysis, class->super)) {
+				continue;
+			}
+			RzAnalysisBaseClass base = { .class_name = rz_str_dup(class->super), .offset = 0 };
+			rz_analysis_class_base_set(analysis, class->name, &base);
+			rz_analysis_class_base_fini(&base);
+		}
 	}
 	rz_interrupt_break_pop(analysis->intr);
 }

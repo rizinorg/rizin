@@ -46,27 +46,54 @@ static void add_objc_superclass(RzAnalysis *analysis, RzPVector /*<SdbKv *>*/ *c
  * \param analysis Pointer to the RzAnalysis structure
  */
 RZ_API void rz_analysis_rtti_objc(RZ_NONNULL RzAnalysis *analysis) {
-	RzPVector *classes = rz_analysis_class_get_all(analysis, false);
-	if (!classes) {
-		return;
-	}
 	RzBinObject *o = rz_bin_cur_object(analysis->binb.bin);
 	if (!o) {
 		return;
 	}
+	RzPVector *classes = rz_analysis_class_get_all(analysis, false);
+	if (!classes) {
+		return;
+	}
 	const RzPVector *symbols = rz_bin_object_get_symbols(o);
 	void **it;
-	rz_pvector_foreach (symbols, it) {
-		RzBinSymbol *sym = *it;
-		if (!sym) {
-			continue;
+	if (symbols) {
+		rz_pvector_foreach (symbols, it) {
+			RzBinSymbol *sym = *it;
+			if (!sym) {
+				continue;
+			}
+			const RzBinSymbol *meta_superclass = NULL;
+			if (strstr(sym->name, "_OBJC_METACLASS_$_")) {
+				meta_superclass = get_objc_superclass(analysis, symbols, sym);
+			}
+			if (meta_superclass) {
+				add_objc_superclass(analysis, classes, sym, meta_superclass);
+			}
 		}
-		const RzBinSymbol *meta_superclass = NULL;
-		if (strstr(sym->name, "_OBJC_METACLASS_$_")) {
-			meta_superclass = get_objc_superclass(analysis, symbols, sym);
-		}
-		if (meta_superclass) {
-			add_objc_superclass(analysis, classes, sym, meta_superclass);
+	}
+	// Stripped ObjC fallback: recover superclass links directly from RzBinClass metadata (__objc_classlist)
+	const RzPVector *bin_classes = rz_bin_object_get_classes(o);
+	if (bin_classes) {
+		rz_pvector_foreach (bin_classes, it) {
+			RzBinClass *cls = *it;
+			if (!cls || RZ_STR_ISEMPTY(cls->name) || RZ_STR_ISEMPTY(cls->super) || RZ_STR_EQ(cls->name, cls->super)) {
+				continue;
+			}
+			if (!rz_analysis_class_exists(analysis, cls->name)) {
+				continue;
+			}
+			RzVector *existing_bases = rz_analysis_class_base_get_all(analysis, cls->name);
+			bool has_base = existing_bases && !rz_vector_empty(existing_bases);
+			rz_vector_free(existing_bases);
+			if (has_base) {
+				continue;
+			}
+			if (!rz_analysis_class_exists(analysis, cls->super)) {
+				rz_analysis_class_create(analysis, cls->super);
+			}
+			RzAnalysisBaseClass base = { .class_name = rz_str_dup(cls->super), .offset = 0 };
+			rz_analysis_class_base_set(analysis, cls->name, &base);
+			rz_analysis_class_base_fini(&base);
 		}
 	}
 	rz_pvector_free(classes);
