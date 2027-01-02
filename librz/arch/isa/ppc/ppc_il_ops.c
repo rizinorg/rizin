@@ -606,6 +606,10 @@ static RzILOpEffect *add_sub_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, b
 	}
 	if (!(a && b)) {
 		rz_warn_if_reached();
+		rz_il_op_pure_free(a);
+		rz_il_op_pure_free(b);
+		rz_il_op_pure_free(c);
+		rz_il_op_pure_free(res);
 		return NULL;
 	}
 
@@ -613,12 +617,17 @@ static RzILOpEffect *add_sub_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, b
 
 	// Instructions which set the OV bit are not supported in capstone.
 	// See: https://github.com/capstone-engine/capstone/issues/944
-	RzILOpPure *zero = UA(0);
 	RzILOpEffect *overflow = EMPTY();
-	RzILOpEffect *update_cr0 = cr0 ? ppc_cmp_set_cr(res, zero, true, "cr0", mode) : EMPTY();
+	RzILOpEffect *update_cr0 = NULL;
+	if (cr0) {
+		RzILOpPure *zero = UA(0);
+		update_cr0 = ppc_cmp_set_cr(res, zero, true, "cr0", mode);
+		rz_il_op_pure_free(zero);
+	} else {
+		update_cr0 = EMPTY();
+	}
 	RzILOpEffect *set = SETG(rT, res);
 	RzILOpEffect *set_ops = SEQ3(SETL("a", a), SETL("b", b), c ? SETL("c", c) : EMPTY());
-	rz_il_op_pure_free(zero);
 	return SEQ5(set_ops, set, set_carry, overflow, update_cr0);
 }
 
@@ -726,6 +735,7 @@ static RzILOpEffect *compare_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, c
 	// Right operand differs between instructions.
 	switch (id) {
 	default:
+		rz_il_op_pure_free(left);
 		NOT_IMPLEMENTED;
 	case PPC_INS_CMPW:
 	case PPC_INS_CMPLW:
@@ -908,11 +918,16 @@ static RzILOpEffect *bitwise_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, c
 	}
 
 	// WRITE
-	RzILOpPure *zero = UA(0);
 	RzILOpPure *old_res = VARL("res");
-	RzILOpEffect *update_cr0 = cr0 ? ppc_cmp_set_cr(old_res, zero, true, "cr0", mode) : EMPTY();
+	RzILOpEffect *update_cr0 = NULL;
+	if (cr0) {
+		RzILOpPure *zero = UA(0);
+		update_cr0 = ppc_cmp_set_cr(old_res, zero, true, "cr0", mode);
+		rz_il_op_pure_free(zero);
+	} else {
+		update_cr0 = EMPTY();
+	}
 	RzILOpEffect *set = SETG(rA, old_res);
-	rz_il_op_pure_free(zero);
 	return SEQ3(SETL("res", res), set, update_cr0);
 }
 
@@ -1010,6 +1025,8 @@ static RzILOpEffect *div_mul_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, c
 
 	switch (id) {
 	default:
+		rz_il_op_pure_free(op0);
+		rz_il_op_pure_free(op1);
 		NOT_IMPLEMENTED;
 	case PPC_INS_MULHD:
 	case PPC_INS_MULHDU:
@@ -1037,7 +1054,16 @@ static RzILOpEffect *div_mul_op(RZ_BORROW csh handle, RZ_BORROW cs_insn *insn, c
 		prod = SHIFTR0(prod, U8(64));
 	}
 
-	RzILOpEffect *cr0 = set_cr0 ? ppc_cmp_set_cr(VARG(rT), UA(0), true, "cr0", mode) : EMPTY();
+	RzILOpEffect *cr0 = NULL;
+	if (set_cr0) {
+		RzILOpPure *rt = VARG(rT);
+		RzILOpPure *zero = UA(0);
+		cr0 = ppc_cmp_set_cr(rt, zero, true, "cr0", mode);
+		rz_il_op_pure_free(rt);
+		rz_il_op_pure_free(zero);
+	} else {
+		cr0 = EMPTY();
+	}
 	return SEQ2(SETG(rT, CAST(PPC_ARCH_BITS, IL_FALSE, prod)), cr0);
 }
 
@@ -1819,12 +1845,16 @@ static RzILOpEffect *shift_and_rotate(RZ_BORROW csh handle, RZ_BORROW cs_insn *i
 	}
 #endif
 
-	RzILOpPure *zero = UA(0);
 	RzILOpPure *old_res = VARL("result");
-	update_cr0 = sets_cr0 ? ppc_cmp_set_cr(old_res, zero, true, "cr0", mode) : EMPTY();
+	if (sets_cr0) {
+		RzILOpPure *zero = UA(0);
+		update_cr0 = ppc_cmp_set_cr(old_res, zero, true, "cr0", mode);
+		rz_il_op_pure_free(zero);
+	} else {
+		update_cr0 = EMPTY();
+	}
 	set_mask = set_mask ? set_mask : EMPTY();
 	set_ca = set_ca ? set_ca : EMPTY();
-	rz_il_op_pure_free(zero);
 
 	return SEQ5(set_mask, set_ca, SETL("result", into_rA), SETG(rA, old_res), update_cr0);
 }
