@@ -144,10 +144,64 @@ static bool test_analysis_arm_thumb1_case_uqi_no_wrap(void) {
 	mu_end;
 }
 
+static bool test_golang_rename_and_nopskip(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	rz_config_set_b(core->config, "scr.interactive", false);
+	rz_config_set_b(core->config, "analysis.nopskip", true);
+
+	RzCoreFile *cf = rz_core_file_open(core, "bins/golang/go-re-sample-windows-amd64-go121.exe", RZ_PERM_R, 0);
+	mu_assert_notnull(cf, "open go-re-sample-windows-amd64-go121.exe");
+	mu_assert_true(rz_core_bin_load(core, "bins/golang/go-re-sample-windows-amd64-go121.exe", UT64_MAX), "load bin");
+
+	// Simulate pre-existing auto-named function + functions-space flag (e.g. from .pdata / aa before aalg).
+	const ut64 auto_addr = 0x004047a0;
+	RzAnalysisFunction *pre_auto = rz_analysis_create_function(core->analysis, "fcn.004047a0", auto_addr, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(pre_auto, "pre-seed auto fcn");
+	rz_flag_space_push(core->flags, RZ_FLAGS_FS_FUNCTIONS);
+	rz_flag_set(core->flags, "fcn.004047a0", auto_addr, 16);
+	rz_flag_space_pop(core->flags);
+
+	// Pre-existing explicitly named function must not be overwritten by sym.go.*.
+	const ut64 keep_addr = 0x00409600;
+	RzAnalysisFunction *pre_named = rz_analysis_create_function(core->analysis, "custom_keep", keep_addr, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(pre_named, "pre-seed custom named fcn");
+
+	mu_assert_true(rz_core_analysis_recover_golang_functions(core), "recover golang functions");
+	mu_assert_true(rz_config_get_b(core->config, "analysis.nopskip"), "analysis.nopskip restored");
+
+	// Pre-existing auto-named fcn.* renamed to sym.go.*, marked SYM, and stale fcn.* flag removed.
+	RzAnalysisFunction *renamed = rz_analysis_get_function_at(core->analysis, auto_addr);
+	mu_assert_notnull(renamed, "renamed function exists at auto_addr");
+	mu_assert_streq(renamed->name, "sym.go.runtime.inUserArenaChunk", "auto fcn renamed to sym.go.*");
+	mu_assert_eq(renamed->type, RZ_ANALYSIS_FCN_TYPE_SYM, "renamed fcn marked as SYM");
+	mu_assert_null(rz_flag_get(core->flags, "fcn.004047a0"), "stale fcn.* flag removed");
+	RzFlagItem *sym_flag = rz_flag_get(core->flags, "sym.go.runtime.inUserArenaChunk");
+	mu_assert_notnull(sym_flag, "sym.go.* flag preserved");
+	mu_assert_notnull(sym_flag->space, "sym.go.* flag space");
+	mu_assert_streq(sym_flag->space->name, RZ_FLAGS_FS_SYMBOLS, "sym.go.* stays in symbols space");
+
+	// Explicit non-auto function name preserved.
+	RzAnalysisFunction *kept = rz_analysis_get_function_at(core->analysis, keep_addr);
+	mu_assert_notnull(kept, "custom named function exists");
+	mu_assert_streq(kept->name, "custom_keep", "explicit function name not clobbered");
+
+	// Leading-NOP Go function starts at exact pclntab entry (0x004010e0), not +1 (0x004010e1).
+	const ut64 nop_entry = 0x004010e0;
+	RzAnalysisFunction *nop_fcn = rz_analysis_get_function_at(core->analysis, nop_entry);
+	mu_assert_notnull(nop_fcn, "leading-NOP Go function anchored at exact pclntab entry");
+	mu_assert_streq(nop_fcn->name, "sym.internal_abi.__Type_.Len", "leading-NOP Go function keeps exact symbol name");
+	mu_assert_null(rz_analysis_get_function_at(core->analysis, nop_entry + 1), "no +1 nopskip ghost function");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_analysis_fcn_large);
 	mu_run_test(test_analysis_xrefs_comment);
 	mu_run_test(test_analysis_arm_thumb1_case_uqi_no_wrap);
+	mu_run_test(test_golang_rename_and_nopskip);
 	return tests_passed != tests_run;
 }
 
