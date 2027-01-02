@@ -66,6 +66,7 @@ bin_plugins_list = [
 bin_xtr_plugins_list = [
   'cart',
   'fatmach0',
+  'nsis',
   'sep64',
   # this was never built.
   # 'pemixed',
@@ -169,6 +170,7 @@ rz_bin_sources = [
   'p/bin_xnu_kernelcache.c',
   'p/bin_xtr_cart.c',
   'p/bin_xtr_fatmach0.c',
+  'p/bin_xtr_nsis.c',
   # this was never built.
   # 'p/bin_xtr_pemixed.c',
   'p/bin_xtr_sep64.c',
@@ -272,6 +274,7 @@ rz_bin_sources = [
   'format/menuet/menuet_structs.c',
   'format/ne/ne.c',
   'format/mz/mz.c',
+  'format/nsis/nsis.c',
   'format/nxo/nxo.c',
   'format/objc/mach064_classes.c',
   'format/objc/mach0_classes.c',
