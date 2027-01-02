@@ -427,7 +427,7 @@ static bool test_java_class_code_size_and_indy(void) {
 
 	// Verify enrich_asm resolves InvokeDynamic #8 cleanly (no bogus LT;. prefix from CP #2)
 	// AND preserves trailing operand (" 0")
-	char *enriched = bf->o->plugin->enrich_asm(bf, "invokedynamic constant_pool.8 0", 31);
+	char *enriched = bf->o->plugin->enrich_asm(bf, 0, "invokedynamic constant_pool.8 0", 31);
 	mu_assert_notnull(enriched, "enrich_asm returned NULL");
 	mu_assert_streq(enriched, "invokedynamic run()V 0", "invokedynamic resolution preserves trailing operand without bogus CP#2 prefix");
 	free(enriched);
@@ -435,12 +435,12 @@ static bool test_java_class_code_size_and_indy(void) {
 	// Verify enrich_asm respects asm_len on a non-NUL-terminated slice ending in digits (no OOB atoi read)
 	// and rejects overflowing constant pool indices cleanly.
 	const char non_nul_slice[] = { 'l', 'd', 'c', ' ', 'c', 'o', 'n', 's', 't', 'a', 'n', 't', '_', 'p', 'o', 'o', 'l', '.', '8', '9', '9' };
-	enriched = bf->o->plugin->enrich_asm(bf, non_nul_slice, 19);
+	enriched = bf->o->plugin->enrich_asm(bf, 0, non_nul_slice, 19);
 	mu_assert_notnull(enriched, "bounded non-NUL slice resolved CP #8");
 	mu_assert_streq(enriched, "ldc run()V", "did not read digits past asm_len");
 	free(enriched);
 
-	enriched = bf->o->plugin->enrich_asm(bf, "ldc constant_pool.99999999999999999", 35);
+	enriched = bf->o->plugin->enrich_asm(bf, 0, "ldc constant_pool.99999999999999999", 35);
 	mu_assert_null(enriched, "overflowing constant_pool index rejected");
 
 	rz_buf_free(buf);
@@ -1020,7 +1020,7 @@ static bool test_java_bsm_trycatch_lines_xrefs(void) {
 	mu_assert_notnull(bf, "rz_bin_open_buf failed");
 
 	// 1. Enrich invokedynamic #20 resolves BootstrapMethods lambda target
-	char *enriched = bf->o->plugin->enrich_asm(bf, "invokedynamic constant_pool.20 0", 32);
+	char *enriched = bf->o->plugin->enrich_asm(bf, 0, "invokedynamic constant_pool.20 0", 32);
 	mu_assert_notnull(enriched, "enrich_asm failed");
 	mu_assert_streq(enriched, "invokedynamic run()V -> LL;.lambda$0()V 0", "invokedynamic resolves lambda target");
 	free(enriched);
@@ -1351,7 +1351,7 @@ static bool test_java_bsm_string_concat_and_empty_try(void) {
 	mu_assert_eq(rz_pvector_len(tcs), 0, "empty try range start_pc == end_pc filtered");
 
 	// StringConcatFactory resolves recipe and must NOT resolve decoy MethodHandle as a lambda call target
-	char *enriched = bf->o->plugin->enrich_asm(bf, "invokedynamic constant_pool.20 0", 32);
+	char *enriched = bf->o->plugin->enrich_asm(bf, 0, "invokedynamic constant_pool.20 0", 32);
 	mu_assert_notnull(enriched, "enrich_asm succeeded");
 	mu_assert_streq(enriched, "invokedynamic makeConcatWithConstants()V [\"p:\\u0001\"] 0", "StringConcatFactory recipe resolved over decoy MethodHandle");
 	free(enriched);

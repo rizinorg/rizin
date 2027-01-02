@@ -17,7 +17,9 @@ RZ_IPI void rz_bin_set_and_process_maps(RzBinFile *bf, RzBinObject *o) {
 	RzBinMap *element;
 	rz_pvector_foreach (o->maps, it) {
 		element = *it;
-		// rebase physical address
-		element->paddr += o->opts.loadaddr;
+		// rebase physical address for raw file maps; virtual files are addressed from 0
+		if (!element->vfile_name) {
+			element->paddr += o->opts.loadaddr;
+		}
 	}
 }

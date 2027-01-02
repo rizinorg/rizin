@@ -563,8 +563,9 @@ typedef struct rz_bin_plugin_t {
 	RzPVector /*<RzBinResource *>*/ *(*resources)(RzBinFile *bf);
 	char *(*signature)(RzBinFile *bf, bool json);
 	int (*demangle_type)(const char *str);
-	char *(*enrich_asm)(RzBinFile *bf, const char *asm_str, int asm_len);
+	char *(*enrich_asm)(RzBinFile *bf, ut64 addr, const char *asm_str, int asm_len);
 	ut64 (*get_offset)(RzBinFile *bf, int type, int idx);
+	ut64 (*get_offset_at)(RzBinFile *bf, ut64 addr, int type, int idx);
 	char *(*get_name)(RzBinFile *bf, int type, int idx);
 	ut64 (*get_vaddr)(RzBinFile *bf, ut64 baddr, ut64 paddr, ut64 vaddr);
 	char *(*section_type_to_string)(ut64 type);
@@ -886,6 +887,7 @@ typedef struct rz_bin_resource_t {
 // TODO: has_dbg_syms... maybe flags?
 
 typedef ut64 (*RzBinGetOffset)(RzBin *bin, int type, int idx);
+typedef ut64 (*RzBinGetOffsetAt)(RzBin *bin, ut64 addr, int type, int idx);
 typedef char *(*RzBinGetName)(RzBin *bin, int type, int idx);
 typedef const RzPVector *(*RzBinGetSections)(RzBinObject *obj);
 typedef RzBinSection *(*RzBinGetSectionAt)(RzBin *bin, ut64 addr);
@@ -896,6 +898,7 @@ typedef RzPVector /*<RzBinTrycatch *>*/ *(*RzBinGetTrycatch)(RzBin *bin);
 typedef struct rz_bin_bind_t {
 	RzBin *bin;
 	RzBinGetOffset get_offset;
+	RzBinGetOffsetAt get_offset_at;
 	RzBinGetName get_name;
 	RzBinGetSections get_sections;
 	RzBinGetSectionAt get_vsect_at;

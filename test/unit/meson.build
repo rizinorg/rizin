@@ -40,6 +40,7 @@ if get_option('enable_tests')
     'bin_strings',
     'bin_cf_dict',
     'bin_dwarf',
+    'bin_jar',
     'bin_mach0',
     'bitvector',
     'bits',

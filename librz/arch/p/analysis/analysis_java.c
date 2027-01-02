@@ -51,11 +51,17 @@ static ut64 java_analysis_find_method(RzAnalysis *a, ut64 addr) {
 	return 0;
 }
 
-static ut64 java_analysis_get_offset(RzAnalysis *analysis, int type, ut32 cp_idx) {
-	if (!analysis || !analysis->binb.bin || !analysis->binb.get_offset || cp_idx > INT32_MAX) {
+static ut64 java_analysis_get_offset(RzAnalysis *analysis, ut64 addr, int type, ut32 cp_idx) {
+	if (!analysis || !analysis->binb.bin || cp_idx > INT32_MAX) {
 		return UT64_MAX;
 	}
-	return analysis->binb.get_offset(analysis->binb.bin, type, (int)cp_idx);
+	if (analysis->binb.get_offset_at) {
+		return analysis->binb.get_offset_at(analysis->binb.bin, addr, type, (int)cp_idx);
+	}
+	if (analysis->binb.get_offset) {
+		return analysis->binb.get_offset(analysis->binb.bin, type, (int)cp_idx);
+	}
+	return UT64_MAX;
 }
 
 static int java_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
@@ -131,7 +137,7 @@ static int java_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, cons
 		case BYTECODE_12_LDC:
 		case BYTECODE_13_LDC_W:
 		case BYTECODE_14_LDC2_W: {
-			ut64 target = java_analysis_get_offset(analysis, 's', (ut32)bc.args[0]);
+			ut64 target = java_analysis_get_offset(analysis, addr, 's', (ut32)bc.args[0]);
 			if (target != UT64_MAX) {
 				op->ptr = target;
 				op->datatype = RZ_ANALYSIS_DATATYPE_STRING;
@@ -142,7 +148,7 @@ static int java_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, cons
 		case BYTECODE_B3_PUTSTATIC:
 		case BYTECODE_B4_GETFIELD:
 		case BYTECODE_B5_PUTFIELD: {
-			ut64 target = java_analysis_get_offset(analysis, 'f', (ut32)bc.args[0]);
+			ut64 target = java_analysis_get_offset(analysis, addr, 'f', (ut32)bc.args[0]);
 			if (target != UT64_MAX) {
 				op->ptr = target;
 			}
@@ -153,7 +159,7 @@ static int java_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, cons
 		case BYTECODE_B8_INVOKESTATIC:
 		case BYTECODE_B9_INVOKEINTERFACE:
 		case BYTECODE_BA_INVOKEDYNAMIC: {
-			ut64 target = java_analysis_get_offset(analysis, 'm', (ut32)bc.args[0]);
+			ut64 target = java_analysis_get_offset(analysis, addr, 'm', (ut32)bc.args[0]);
 			if (target != UT64_MAX) {
 				op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 				op->jump = target;

@@ -198,7 +198,7 @@ static int java_demangle_type(const char *str) {
 	return RZ_BIN_LANGUAGE_JAVA;
 }
 
-static char *java_enrich_asm(RzBinFile *bf, const char *asm_str, int asm_len) {
+static char *java_enrich_asm(RzBinFile *bf, RZ_UNUSED ut64 addr, const char *asm_str, int asm_len) {
 	RzBinJavaClass *jclass = rz_bin_file_get_java_class(bf);
 	if (!jclass || !asm_str || asm_len <= 0) {
 		return NULL;
