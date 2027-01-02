@@ -16,7 +16,7 @@ typedef struct java_asm_context_t {
 	TableSwitch ts;
 	ut16 switchop;
 	ut64 pc;
-	ut64 last;
+	ut64 next_pc;
 	ut32 count;
 } JavaAsmContext;
 
@@ -24,7 +24,7 @@ static void java_asm_update_context(JavaAsmContext *ctx) {
 	ctx->count++;
 	if (ctx->switchop == BYTECODE_AA_TABLESWITCH && ctx->count > ctx->ts.length) {
 		ctx->switchop = BYTECODE_00_NOP;
-	} else if (ctx->switchop == BYTECODE_AB_LOOKUPSWITCH && ctx->count > ctx->ls.npairs) {
+	} else if (ctx->switchop == BYTECODE_AB_LOOKUPSWITCH && ctx->count >= ctx->ls.npairs) {
 		ctx->switchop = BYTECODE_00_NOP;
 	}
 }
@@ -32,7 +32,7 @@ static void java_asm_update_context(JavaAsmContext *ctx) {
 static ut64 java_asm_find_method(const RzAsm *a) {
 	ut64 addr = a->pc;
 	if (!a->binb.bin) {
-		return addr;
+		return 0;
 	}
 
 	RzBinSection *sec;
@@ -42,46 +42,53 @@ static ut64 java_asm_find_method(const RzAsm *a) {
 
 	rz_pvector_foreach (vec, it) {
 		sec = *it;
-		ut64 from = sec->vaddr;
-		ut64 to = from + sec->vsize;
-		if (!(sec->perm & RZ_PERM_X) || addr < from || addr > to) {
+		ut64 from = rz_bin_object_get_vaddr(obj, sec->paddr, sec->vaddr);
+		if (UT64_ADD_OVFCHK(from, sec->vsize)) {
 			continue;
 		}
-		return sec->paddr;
+		ut64 to = from + sec->vsize;
+		if (!(sec->perm & RZ_PERM_X) || addr < from || addr >= to) {
+			continue;
+		}
+		return from;
 	}
 
-	return addr;
+	return 0;
 }
 
 static int java_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len) {
 	JavaAsmContext *ctx = (JavaAsmContext *)a->plugin_data;
 	rz_strbuf_set(&op->buf_asm, "invalid");
 
-	if (a->pc < ctx->last) {
+	if (ctx->switchop != BYTECODE_00_NOP && a->pc != ctx->next_pc) {
 		ctx->switchop = BYTECODE_00_NOP;
 	}
-	ctx->last = a->pc;
 	switch (ctx->switchop) {
 	case BYTECODE_AA_TABLESWITCH: {
 		if (len < 4) {
-			RZ_LOG_ERROR("[!] java_analysis: no enough data for lookupswitch case.\n");
+			RZ_LOG_ERROR("[!] java_disassemble: no enough data for tableswitch case.\n");
+			ctx->switchop = BYTECODE_00_NOP;
 			return -1;
 		}
 		op->size = 4;
-		ut64 jump = ctx->pc + rz_read_be32(buf);
-		rz_strbuf_setf(&op->buf_asm, "case %d: goto 0x%" PFMT64x, ctx->count + ctx->ts.low, jump);
+		ut64 jump = ctx->pc + (st32)rz_read_be32(buf);
+		st32 case_val = (st32)((ut32)ctx->ts.low + ctx->count);
+		rz_strbuf_setf(&op->buf_asm, "case %d: goto 0x%" PFMT64x, case_val, jump);
+		ctx->next_pc = a->pc + op->size;
 		java_asm_update_context(ctx);
 		return op->size;
 	}
 	case BYTECODE_AB_LOOKUPSWITCH: {
 		if (len < 8) {
-			RZ_LOG_ERROR("[!] java_analysis: no enough data for lookupswitch case.\n");
+			RZ_LOG_ERROR("[!] java_disassemble: no enough data for lookupswitch case.\n");
+			ctx->switchop = BYTECODE_00_NOP;
 			return -1;
 		}
 		op->size = 8;
 		st32 number = (st32)rz_read_be32(buf);
-		ut64 jump = ctx->pc + rz_read_at_be32(buf, 4);
+		ut64 jump = ctx->pc + (st32)rz_read_at_be32(buf, 4);
 		rz_strbuf_setf(&op->buf_asm, "case %d: goto 0x%" PFMT64x, number, jump);
+		ctx->next_pc = a->pc + op->size;
 		java_asm_update_context(ctx);
 		return op->size;
 	}
@@ -108,11 +115,16 @@ static int java_disassemble(const RzAsm *a, RzAsmOp *op, const ut8 *buf, int len
 			ctx->switchop = BYTECODE_AA_TABLESWITCH;
 			ctx->ts = *((TableSwitch *)bc.extra);
 			ctx->pc = a->pc;
+			ctx->next_pc = a->pc + bc.size;
 		} else if (bc.opcode == BYTECODE_AB_LOOKUPSWITCH) {
-			ctx->count = 0;
-			ctx->switchop = BYTECODE_AB_LOOKUPSWITCH;
-			ctx->ls = *((LookupSwitch *)bc.extra);
-			ctx->pc = a->pc;
+			LookupSwitch *ls = (LookupSwitch *)bc.extra;
+			if (ls->npairs > 0) {
+				ctx->count = 0;
+				ctx->switchop = BYTECODE_AB_LOOKUPSWITCH;
+				ctx->ls = *ls;
+				ctx->pc = a->pc;
+				ctx->next_pc = a->pc + bc.size;
+			}
 		}
 		bytecode_clean(&bc);
 	} else {

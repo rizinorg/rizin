@@ -6,11 +6,13 @@
 #include <rz_analysis.h>
 
 #include "java/jvm.h"
+#include "java/jvm_il.h"
 
 typedef struct java_analysis_context_t {
 	LookupSwitch ls;
 	TableSwitch ts;
 	ut64 pc;
+	ut64 next_pc;
 	ut16 switchop;
 	ut32 count;
 } JavaAnalysisContext;
@@ -19,14 +21,14 @@ static void java_analysis_update_context(JavaAnalysisContext *ctx) {
 	ctx->count++;
 	if (ctx->switchop == BYTECODE_AA_TABLESWITCH && ctx->count > ctx->ts.length) {
 		ctx->switchop = BYTECODE_00_NOP;
-	} else if (ctx->switchop == BYTECODE_AB_LOOKUPSWITCH && ctx->count > ctx->ls.npairs) {
+	} else if (ctx->switchop == BYTECODE_AB_LOOKUPSWITCH && ctx->count >= ctx->ls.npairs) {
 		ctx->switchop = BYTECODE_00_NOP;
 	}
 }
 
 static ut64 java_analysis_find_method(RzAnalysis *a, ut64 addr) {
 	if (!a->binb.bin) {
-		return addr;
+		return 0;
 	}
 
 	RzBinSection *sec;
@@ -36,41 +38,52 @@ static ut64 java_analysis_find_method(RzAnalysis *a, ut64 addr) {
 
 	rz_pvector_foreach (vec, it) {
 		sec = *it;
-		ut64 from = sec->vaddr;
-		ut64 to = from + sec->vsize;
-		if (!(sec->perm & RZ_PERM_X) || addr < from || addr > to) {
+		ut64 from = rz_bin_object_get_vaddr(obj, sec->paddr, sec->vaddr);
+		if (UT64_ADD_OVFCHK(from, sec->vsize)) {
 			continue;
 		}
-		return sec->paddr;
+		ut64 to = from + sec->vsize;
+		if (!(sec->perm & RZ_PERM_X) || addr < from || addr >= to) {
+			continue;
+		}
+		return from;
 	}
 
-	return addr;
+	return 0;
 }
 
 static int java_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	JavaAnalysisContext *ctx = (JavaAnalysisContext *)analysis->plugin_data;
 
+	if (ctx->switchop != BYTECODE_00_NOP && addr != ctx->next_pc) {
+		ctx->switchop = BYTECODE_00_NOP;
+	}
+
 	switch (ctx->switchop) {
 	case BYTECODE_AA_TABLESWITCH:
 		if (len < 4) {
-			RZ_LOG_ERROR("[!] java_analysis: no enough data for lookupswitch case.\n");
+			RZ_LOG_DEBUG("[!] java_analysis: not enough data for tableswitch case.\n");
+			ctx->switchop = BYTECODE_00_NOP;
 			return -1;
 		}
 		op->size = 4;
-		op->jump = ctx->pc + rz_read_be32(buf);
+		op->jump = ctx->pc + (st32)rz_read_be32(buf);
 		op->fail = addr + op->size;
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
+		ctx->next_pc = addr + op->size;
 		java_analysis_update_context(ctx);
 		return op->size;
 	case BYTECODE_AB_LOOKUPSWITCH:
 		if (len < 8) {
-			RZ_LOG_ERROR("[!] java_analysis: no enough data for lookupswitch case.\n");
+			RZ_LOG_DEBUG("[!] java_analysis: not enough data for lookupswitch case.\n");
+			ctx->switchop = BYTECODE_00_NOP;
 			return -1;
 		}
 		op->size = 8;
-		op->jump = ctx->pc + rz_read_at_be32(buf, 4);
+		op->jump = ctx->pc + (st32)rz_read_at_be32(buf, 4);
 		op->fail = addr + op->size;
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
+		ctx->next_pc = addr + op->size;
 		java_analysis_update_context(ctx);
 		return op->size;
 	default:
@@ -82,7 +95,7 @@ static int java_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, cons
 
 	ut64 section = java_analysis_find_method(analysis, addr);
 	if (!jvm_init(&vm, buf, len, addr, section)) {
-		RZ_LOG_ERROR("[!] java_analysis: bad or invalid data.\n");
+		RZ_LOG_DEBUG("[!] java_analysis: bad or invalid data.\n");
 		return -1;
 	}
 
@@ -113,15 +126,23 @@ static int java_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, cons
 			ctx->ts = *((TableSwitch *)bc.extra);
 			ctx->count = 0;
 			ctx->pc = addr;
+			ctx->next_pc = addr + bc.size;
 		} else if (bc.opcode == BYTECODE_AB_LOOKUPSWITCH) {
-			ctx->switchop = BYTECODE_AB_LOOKUPSWITCH;
-			ctx->ls = *((LookupSwitch *)bc.extra);
-			ctx->count = 0;
-			ctx->pc = addr;
+			LookupSwitch *ls = (LookupSwitch *)bc.extra;
+			if (ls->npairs > 0) {
+				ctx->switchop = BYTECODE_AB_LOOKUPSWITCH;
+				ctx->ls = *ls;
+				ctx->count = 0;
+				ctx->pc = addr;
+				ctx->next_pc = addr + bc.size;
+			}
+		}
+		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
+			op->il_op = rz_java_il_op(&bc);
 		}
 		bytecode_clean(&bc);
 	} else {
-		RZ_LOG_ERROR("[!] java_analysis: jvm fetch failed.\n");
+		RZ_LOG_DEBUG("[!] java_analysis: jvm fetch failed.\n");
 		return -1;
 	}
 	return op->size;
@@ -130,7 +151,8 @@ static int java_analysis(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, cons
 static char *get_reg_profile(RzAnalysis *analysis) {
 	const char *p =
 		"=PC	pc\n"
-		"=SP	garbage\n"
+		"=SP	sp\n"
+		"=BP	fp\n"
 		"=SR	garbage\n"
 		"=A0	garbage\n"
 		"=A1	garbage\n"
@@ -140,7 +162,9 @@ static char *get_reg_profile(RzAnalysis *analysis) {
 		"=A5	garbage\n"
 		"=A6	garbage\n"
 		"gpr	pc	    .32 0  0\n"
-		"gpr	garbage	.32 32 0\n";
+		"gpr	sp	    .32 4  0\n"
+		"gpr	fp	    .32 8  0\n"
+		"gpr	garbage	.32 12 0\n";
 	return rz_str_dup(p);
 }
 
@@ -189,4 +213,5 @@ RzAnalysisPlugin rz_analysis_plugin_java = {
 	.init = java_analysis_init,
 	.fini = java_analysis_fini,
 	.get_reg_profile = &get_reg_profile,
+	.il_config = rz_java_il_config,
 };

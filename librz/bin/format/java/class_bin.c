@@ -644,9 +644,7 @@ static inline bool is_dual_index(const ConstPool *cpool) {
 	return cpool->tag == CONSTANT_POOL_FIELDREF ||
 		cpool->tag == CONSTANT_POOL_METHODREF ||
 		cpool->tag == CONSTANT_POOL_INTERFACEMETHODREF ||
-		cpool->tag == CONSTANT_POOL_NAMEANDTYPE ||
-		cpool->tag == CONSTANT_POOL_DYNAMIC ||
-		cpool->tag == CONSTANT_POOL_INVOKEDYNAMIC;
+		cpool->tag == CONSTANT_POOL_NAMEANDTYPE;
 }
 
 /**
@@ -670,6 +668,9 @@ RZ_API RZ_OWN char *rz_bin_java_class_const_pool_resolve_index(RZ_NONNULL RzBinJ
 			return NULL;
 		}
 		tmp = rz_bin_java_class_const_pool_resolve_index(bin, arg0);
+		if (!tmp) {
+			return NULL;
+		}
 		if (tmp[0] == '[' && tmp[1] == 'L') {
 			return tmp;
 		}
@@ -682,9 +683,24 @@ RZ_API RZ_OWN char *rz_bin_java_class_const_pool_resolve_index(RZ_NONNULL RzBinJ
 			return NULL;
 		}
 		char *s0 = rz_bin_java_class_const_pool_resolve_index(bin, arg0);
+		if (!s0) {
+			return NULL;
+		}
 		tmp = rz_str_newf("\"%s\"", s0);
 		free(s0);
 		return tmp;
+	} else if (cpool->tag == CONSTANT_POOL_DYNAMIC || cpool->tag == CONSTANT_POOL_INVOKEDYNAMIC) {
+		// arg0 is a BootstrapMethods table index (not a constant pool index); arg1 is NameAndType.
+		if (java_constant_pool_resolve(cpool, &arg0, &arg1) != 2) {
+			RZ_LOG_ERROR("java bin: can't resolve constant pool index %u\n", index);
+			return NULL;
+		}
+		char *s1 = rz_bin_java_class_const_pool_resolve_index(bin, arg1);
+		if (!s1) {
+			RZ_LOG_ERROR("java bin: can't resolve constant pool index %u\n", index);
+			return NULL;
+		}
+		return s1;
 	} else if (is_dual_index(cpool)) {
 		if (java_constant_pool_resolve(cpool, &arg0, &arg1) != 2) {
 			RZ_LOG_ERROR("java bin: can't resolve constant pool index %u\n", index);
@@ -1122,7 +1138,7 @@ RZ_API RZ_OWN RzList /*<RzBinSymbol *>*/ *rz_bin_java_class_methods_as_symbols(R
 				if (attr && attr->type == ATTRIBUTE_TYPE_CODE) {
 					AttributeCode *ac = (AttributeCode *)attr->info;
 					addr = ac->code_offset;
-					size = attr->attribute_length;
+					size = ac->code_length;
 					break;
 				}
 			}
@@ -1865,8 +1881,14 @@ RZ_API RZ_OWN RzPVector /*<RzBinSection *>*/ *rz_bin_java_class_as_sections(RZ_N
 					} else {
 						snprintf(secname, sizeof(secname), "class.methods.%s.attr.%d.code", tmp, k);
 					}
-					ut64 size = ac->code_offset + attr->attribute_length;
-					rz_pvector_push(sections, new_section(secname, ac->code_offset, size, RZ_PERM_R | RZ_PERM_X));
+					if (UT64_ADD_OVFCHK((ut64)ac->code_offset, (ut64)ac->code_length)) {
+						break;
+					}
+					ut64 end_code = (ut64)ac->code_offset + (ut64)ac->code_length;
+					RzBinSection *code_sec = new_section(secname, ac->code_offset, end_code, RZ_PERM_R | RZ_PERM_X);
+					if (code_sec && !rz_pvector_push(sections, code_sec)) {
+						rz_bin_section_free(code_sec);
+					}
 					break;
 				}
 			}

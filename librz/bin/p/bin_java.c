@@ -63,10 +63,6 @@ static ut64 java_baddr(RzBinFile *bf) {
 	return 0;
 }
 
-static Sdb *java_get_sdb(RzBinFile *bf) {
-	return bf->sdb;
-}
-
 static RzPVector /*<RzBinClass *>*/ *java_classes(RzBinFile *bf) {
 	RzBinJavaClass *jclass = rz_bin_file_get_java_class(bf);
 	if (!jclass) {
@@ -175,25 +171,49 @@ static int java_demangle_type(const char *str) {
 	return RZ_BIN_LANGUAGE_JAVA;
 }
 
+static bool parse_bounded_cp_index(const char *snum, const char *after, st32 *out_idx) {
+	if (!snum || snum >= after) {
+		return false;
+	}
+	ut64 val = 0;
+	for (const char *p = snum; p < after; ++p) {
+		val = val * 10 + (ut64)(*p - '0');
+		if (val > INT32_MAX) {
+			return false;
+		}
+	}
+	*out_idx = (st32)val;
+	return true;
+}
+
 static char *java_enrich_asm(RzBinFile *bf, const char *asm_str, int asm_len) {
 	RzBinJavaClass *jclass = rz_bin_file_get_java_class(bf);
-	if (!jclass) {
+	if (!jclass || !asm_str || asm_len <= 0) {
 		return NULL;
 	}
-	for (int i = 0; i < asm_len; ++i) {
-		if (!strncmp(asm_str + i, JAVA_ASM_CONSTANT_POOL_STR, strlen(JAVA_ASM_CONSTANT_POOL_STR))) {
-			const char *snum = asm_str + i + strlen(JAVA_ASM_CONSTANT_POOL_STR);
+	const size_t prefix_len = strlen(JAVA_ASM_CONSTANT_POOL_STR);
+	const char *end = asm_str + asm_len;
+	for (int i = 0; i + (int)prefix_len < asm_len; ++i) {
+		if (!strncmp(asm_str + i, JAVA_ASM_CONSTANT_POOL_STR, prefix_len)) {
+			const char *snum = asm_str + i + prefix_len;
 			if (!IS_DIGIT(*snum)) {
 				rz_warn_if_reached();
 				continue;
 			}
-			int index = atoi(snum);
+			const char *after = snum;
+			while (after < end && IS_DIGIT(*after)) {
+				after++;
+			}
+			st32 index = 0;
+			if (!parse_bounded_cp_index(snum, after, &index)) {
+				return NULL;
+			}
 			char *tmp = rz_bin_java_class_const_pool_resolve_index(jclass, index);
 			if (!tmp) {
 				rz_warn_if_reached();
 				return NULL;
 			}
-			char *result = rz_str_newf("%.*s%s", i, asm_str, tmp);
+			char *result = rz_str_newf("%.*s%s%.*s", i, asm_str, tmp, (int)(end - after), after);
 			free(tmp);
 			return result;
 		}
@@ -206,7 +226,6 @@ RzBinPlugin rz_bin_plugin_java = {
 	.desc = "Java binary",
 	.license = "LGPL3",
 	.author = "deroad",
-	.get_sdb = &java_get_sdb,
 	.load_buffer = &java_load_buffer,
 	.destroy = &java_destroy,
 	.check_buffer = &java_check_buffer,
