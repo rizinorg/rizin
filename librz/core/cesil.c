@@ -8,6 +8,7 @@
 #include <rz_flag.h>
 #include <rz_core.h>
 #include <rz_bin.h>
+#include <rz_util/ht_up.h>
 #include <rz_util/ht_uu.h>
 #include <rz_util/rz_graph_drawable.h>
 #include "core_private.h"
@@ -1096,25 +1097,38 @@ typedef struct {
 typedef struct {
 	ut64 start_addr;
 	ut64 end_addr;
-	RzPVector /*<RzAnalysisBlock *>*/ *remaining;
+	HtUP /*<RzAnalysisBlock *>*/ *remaining;
 	RzVector /*<EsilPathEntry>*/ path;
 	EsilPathEntry current;
 } IterCtx;
+
+static HtUP *pvector_to_bb_ht(RzPVector /*<RzAnalysisBlock *>*/ *pvec) {
+	size_t len = rz_pvector_len(pvec);
+	ut32 initial_size = len > 0x40000000 ? 0x40000000 : (ut32)(len + (len >> 2));
+	HtUP *ht = ht_up_new_size(initial_size, NULL, NULL);
+	if (!ht) {
+		return NULL;
+	}
+	void **it;
+	rz_pvector_foreach (pvec, it) {
+		RzAnalysisBlock *bb = *it;
+		if (bb) {
+			ht_up_insert(ht, bb->addr, bb);
+		}
+	}
+	return ht;
+}
 
 /** \brief Visit each block at most once, even if several cases share a target. */
 static RzAnalysisBlock *take_block(IterCtx *ctx, ut64 addr) {
 	if (addr < ctx->start_addr || addr >= ctx->end_addr) {
 		return NULL;
 	}
-	void **it;
-	size_t i;
-	rz_pvector_enumerate (ctx->remaining, it, i) {
-		const RzAnalysisBlock *bb = *it;
-		if (bb->addr == addr) {
-			return rz_pvector_remove_at_unsorted(ctx->remaining, i);
-		}
+	RzAnalysisBlock *bb = ht_up_find(ctx->remaining, addr, NULL);
+	if (bb) {
+		ht_up_delete(ctx->remaining, addr);
 	}
-	return NULL;
+	return bb;
 }
 
 static RzAnalysisBlock *next_block(IterCtx *ctx) {
@@ -1273,7 +1287,7 @@ RZ_API void rz_core_analysis_esil(RzCore *core, ut64 addr, ut64 size, RZ_NULLABL
 	size_t i = 0;
 	if (fcn) {
 		// Only the worklist shrinks. The function still owns its blocks.
-		ictx.remaining = rz_pvector_clone(fcn->bbs);
+		ictx.remaining = pvector_to_bb_ht(fcn->bbs);
 		if (!ictx.remaining) {
 			goto cleanup;
 		}
@@ -1554,7 +1568,7 @@ cleanup:
 		rz_reg_arena_pop(rreg);
 	}
 	rz_vector_fini(&ictx.path);
-	rz_pvector_free(ictx.remaining);
+	ht_up_free(ictx.remaining);
 	free(buf);
 	esil->cb.hook_mem_read = NULL;
 	esil->cb.hook_mem_write = NULL;

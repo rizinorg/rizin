@@ -64,16 +64,19 @@ static char *getFunctionNamePrefix(RzCore *core, ut64 off, const char *name) {
 }
 
 static bool find_string_at(RzCore *core, RzBinObject *bobj, ut64 pointer, char **string, size_t *length, RzStrEnc *encoding) {
+	if (pointer == UT64_MAX) {
+		return false;
+	}
 	RzBin *bin = core->bin;
 	ut8 buffer[512] = { 0 };
-	bool ret = false;
 	RzDetectedString *detected = NULL;
 	bool big_endian = rz_asm_is_big_endian_set(core->rasm);
 
-	RzList *strings = rz_list_newf((RzListFree)rz_detected_string_free);
-	if (!strings) {
+	int nread = rz_io_pread_at(core->io, pointer, buffer, sizeof(buffer));
+	if (nread <= 0) {
 		return false;
 	}
+	size_t buf_len = RZ_MIN((size_t)nread, sizeof(buffer));
 
 	RzStrEnc strenc = bin->str_search_cfg.string_encoding;
 	RzUtilStrScanOptions scan_opt = {
@@ -84,13 +87,10 @@ static bool find_string_at(RzCore *core, RzBinObject *bobj, ut64 pointer, char *
 		.user_unprintable = bin->str_search_cfg.user_unprintable,
 	};
 
-	rz_io_pread_at(core->io, pointer, buffer, sizeof(buffer));
-	if (rz_scan_strings_raw(buffer, strings, &scan_opt, 0, sizeof(buffer), strenc) < 1 ||
-		!(detected = rz_list_first_val(strings)) ||
-		// ignore any address that is not address 0
-		// because we only want strings starting at 0
-		detected->addr) {
-		goto end;
+	// ignore any address that is not address 0
+	// because we only want strings starting at 0
+	if (!rz_scan_strings_single_at_start_raw(buffer, buf_len, &scan_opt, strenc, &detected)) {
+		return false;
 	}
 
 	if (string) {
@@ -103,11 +103,8 @@ static bool find_string_at(RzCore *core, RzBinObject *bobj, ut64 pointer, char *
 	if (encoding) {
 		*encoding = detected->encoding;
 	}
-	ret = true;
-
-end:
-	rz_list_free(strings);
-	return ret;
+	rz_detected_string_free(detected);
+	return true;
 }
 
 RZ_IPI bool rz_core_get_string_at(RzCore *core, ut64 address, char **string, size_t *length, RzStrEnc *encoding, bool can_search) {
@@ -154,7 +151,9 @@ RZ_IPI bool rz_core_get_string_at(RzCore *core, ut64 address, char **string, siz
 
 		bstr = rz_bin_object_get_string_at(bobj, pointer, false);
 		if (!bstr) {
-			return can_search && (find_string_at(core, bobj, address, string, length, encoding) || find_string_at(core, bobj, pointer, string, length, encoding));
+			return can_search &&
+				(find_string_at(core, bobj, address, string, length, encoding) ||
+					(pointer != address && find_string_at(core, bobj, pointer, string, length, encoding)));
 		}
 	}
 

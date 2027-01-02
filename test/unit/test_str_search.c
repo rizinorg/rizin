@@ -579,6 +579,43 @@ bool test_rz_scan_strings_single_at_start(void) {
 	mu_assert_eq(s->encoding, RZ_STRING_ENC_UTF32BE, "string after a UTF-32BE byte order mark, encoding");
 	rz_detected_string_free(s);
 
+	static const ut8 bom16be[] = { 0xfe, 0xff, 0, 'H', 0, 'e', 0, 'l', 0, 'l', 0, 'o', 0, 0 };
+	RzUtilStrScanOptions be_opt = opt;
+	be_opt.prefer_big_endian = true;
+	mu_assert_true(rz_scan_strings_single_at_start_raw(bom16be, sizeof(bom16be), &be_opt, RZ_STRING_ENC_GUESS, &s), "string after a UTF-16BE byte order mark");
+	mu_assert_streq(s->string, "Hello", "string after a UTF-16BE byte order mark");
+	mu_assert_eq(s->addr, 0, "string after a UTF-16BE byte order mark, address");
+	mu_assert_eq(s->encoding, RZ_STRING_ENC_UTF16BE, "string after a UTF-16BE byte order mark, encoding");
+	rz_detected_string_free(s);
+
+	static const ut8 utf8[] = "caf\xc3\xa9";
+	mu_assert_true(rz_scan_strings_single_at_start_raw(utf8, sizeof(utf8), &opt, RZ_STRING_ENC_GUESS, &s), "UTF-8 string at start");
+	mu_assert_streq(s->string, "caf\xc3\xa9", "UTF-8 string at start");
+	mu_assert_eq(s->addr, 0, "UTF-8 string at start, address");
+	mu_assert_eq(s->encoding, RZ_STRING_ENC_UTF8, "UTF-8 string at start, encoding");
+	rz_detected_string_free(s);
+
+	static const ut8 utf16le[] = { 'W', 0, 'i', 0, 'd', 0, 'e', 0, 0, 0 };
+	mu_assert_true(rz_scan_strings_single_at_start_raw(utf16le, sizeof(utf16le), &opt, RZ_STRING_ENC_GUESS, &s), "UTF-16LE string at start");
+	mu_assert_streq(s->string, "Wide", "UTF-16LE string at start");
+	mu_assert_eq(s->addr, 0, "UTF-16LE string at start, address");
+	mu_assert_eq(s->encoding, RZ_STRING_ENC_UTF16LE, "UTF-16LE string at start, encoding");
+	rz_detected_string_free(s);
+
+	static const ut8 utf32le[] = { 'W', 0, 0, 0, 'i', 0, 0, 0, 'd', 0, 0, 0, 'e', 0, 0, 0, 0, 0, 0, 0 };
+	mu_assert_true(rz_scan_strings_single_at_start_raw(utf32le, sizeof(utf32le), &opt, RZ_STRING_ENC_GUESS, &s), "UTF-32LE string at start");
+	mu_assert_streq(s->string, "Wide", "UTF-32LE string at start");
+	mu_assert_eq(s->addr, 0, "UTF-32LE string at start, address");
+	mu_assert_eq(s->encoding, RZ_STRING_ENC_UTF32LE, "UTF-32LE string at start, encoding");
+	rz_detected_string_free(s);
+
+	static const ut8 binary_noise[] = { 0xff, 0x01, 0xfe, 0x02, 0x80, 0x81, 0x82, 0x83, 0x00, 0x10, 0x7f, 0xaa };
+	mu_assert_false(rz_scan_strings_single_at_start_raw(binary_noise, sizeof(binary_noise), &opt, RZ_STRING_ENC_GUESS, &s), "binary non-string data");
+	mu_assert_null(s, "binary non-string data output NULL");
+
+	mu_assert_false(rz_scan_strings_single_at_start_raw(at_start, 0, &opt, RZ_STRING_ENC_GUESS, &s), "zero-length buffer");
+	mu_assert_null(s, "zero-length buffer output NULL");
+
 	mu_end;
 }
 

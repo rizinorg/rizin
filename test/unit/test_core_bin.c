@@ -1395,6 +1395,247 @@ bool test_core_bin_info_print_null_object(void) {
 	mu_end;
 }
 
+static void write_x86_64_lea_rax(RzCore *core, ut64 pc, ut64 target) {
+	ut8 insn[7] = { 0x48, 0x8d, 0x05, 0, 0, 0, 0 };
+	rz_write_le32(insn + 3, (ut32)(target - (pc + sizeof(insn))));
+	rz_io_write_at(core->io, pc, insn, sizeof(insn));
+}
+
+bool test_core_get_string_at_encodings_and_non_strings(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "create core");
+	rz_bin_plugin_add(core->bin, &mock_exec_plugin);
+
+	RzCoreFile *f = rz_core_file_open(core, "malloc://0x400", RZ_PERM_RWX, 0);
+	mu_assert_notnull(f, "open malloc buffer");
+	// Disable bin.strings so rz_core_get_string_at() exercises find_string_at() directly
+	rz_config_set_b(core->config, "bin.strings", false);
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load bin");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	rz_config_set_b(core->config, "analysis.strings", true);
+
+	// Data payloads
+	static const ut8 s_ascii[] = "hello_ascii";
+	static const ut8 s_utf8[] = "caf\xc3\xa9_utf8";
+	static const ut8 s_utf16le[] = { 'W', 0, 'i', 0, 'd', 0, 'e', 0, 'L', 0, 'E', 0, 0, 0 };
+	static const ut8 s_utf16be[] = { 0, 'W', 0, 'i', 0, 'd', 0, 'e', 0, 'B', 0, 'E', 0, 0 };
+	static const ut8 s_utf32le[] = { 'U', 0, 0, 0, '3', 0, 0, 0, '2', 0, 0, 0, 'L', 0, 0, 0, 'E', 0, 0, 0, 0, 0, 0, 0 };
+	static const ut8 s_utf32be[] = { 0, 0, 0, 'U', 0, 0, 0, '3', 0, 0, 0, '2', 0, 0, 0, 'B', 0, 0, 0, 'E', 0, 0, 0, 0 };
+	static const ut8 s_binary[] = { 0xff, 0x01, 0xfe, 0x02, 0x80, 0x81, 0x82, 0x83, 0x10, 0x00, 0x7f, 0xaa };
+	static const ut8 s_later[] = "\xff\x01\x02\x03later_only_str";
+	static const ut8 s_off1[] = "\xffoffset1_only_str";
+	ut8 ptr_buf[8] = { 0 };
+	rz_write_le64(ptr_buf, 0x100);
+
+	rz_io_write_at(core->io, 0x100, s_ascii, sizeof(s_ascii));
+	rz_io_write_at(core->io, 0x120, s_utf8, sizeof(s_utf8));
+	rz_io_write_at(core->io, 0x140, s_utf16le, sizeof(s_utf16le));
+	rz_io_write_at(core->io, 0x160, s_utf16be, sizeof(s_utf16be));
+	rz_io_write_at(core->io, 0x180, s_utf32le, sizeof(s_utf32le));
+	rz_io_write_at(core->io, 0x1c0, s_utf32be, sizeof(s_utf32be));
+	rz_io_write_at(core->io, 0x200, s_binary, sizeof(s_binary));
+	rz_io_write_at(core->io, 0x240, s_later, sizeof(s_later));
+	rz_io_write_at(core->io, 0x280, s_off1, sizeof(s_off1));
+	rz_io_write_at(core->io, 0x2c0, ptr_buf, sizeof(ptr_buf));
+
+	// Code referencing ASCII, UTF-8, UTF-16LE, UTF-32LE, binary, offset>0, and pointer-to-string
+	write_x86_64_lea_rax(core, 0x00, 0x100);
+	write_x86_64_lea_rax(core, 0x07, 0x120);
+	write_x86_64_lea_rax(core, 0x0e, 0x140);
+	write_x86_64_lea_rax(core, 0x15, 0x180);
+	write_x86_64_lea_rax(core, 0x1c, 0x200);
+	write_x86_64_lea_rax(core, 0x23, 0x240);
+	write_x86_64_lea_rax(core, 0x2a, 0x280);
+	write_x86_64_lea_rax(core, 0x31, 0x2c0);
+	ut8 ret_op = 0xc3;
+	rz_io_write_at(core->io, 0x38, &ret_op, 1);
+
+	rz_core_analysis_esil(core, 0x00, 0x39, NULL);
+
+	ut64 msize = 0;
+	RzAnalysisMetaItem *m = rz_meta_get_at(core->analysis, 0x100, RZ_META_TYPE_STRING, &msize);
+	mu_assert_notnull(m, "ASCII string detected");
+	mu_assert_streq(m->str, "hello_ascii", "ASCII string content");
+	mu_assert_eq(m->subtype, RZ_STRING_ENC_8BIT, "ASCII encoding");
+
+	m = rz_meta_get_at(core->analysis, 0x120, RZ_META_TYPE_STRING, &msize);
+	mu_assert_notnull(m, "UTF-8 string detected");
+	mu_assert_streq(m->str, "caf\xc3\xa9_utf8", "UTF-8 string content");
+	mu_assert_eq(m->subtype, RZ_STRING_ENC_UTF8, "UTF-8 encoding");
+
+	m = rz_meta_get_at(core->analysis, 0x140, RZ_META_TYPE_STRING, &msize);
+	mu_assert_notnull(m, "UTF-16LE string detected");
+	mu_assert_streq(m->str, "WideLE", "UTF-16LE string content");
+	mu_assert_eq(m->subtype, RZ_STRING_ENC_UTF16LE, "UTF-16LE encoding");
+
+	m = rz_meta_get_at(core->analysis, 0x180, RZ_META_TYPE_STRING, &msize);
+	mu_assert_notnull(m, "UTF-32LE string detected");
+	mu_assert_streq(m->str, "U32LE", "UTF-32LE string content");
+	mu_assert_eq(m->subtype, RZ_STRING_ENC_UTF32LE, "UTF-32LE encoding");
+
+	m = rz_meta_get_at(core->analysis, 0x200, RZ_META_TYPE_STRING, &msize);
+	mu_assert_null(m, "binary non-string data rejected");
+
+	m = rz_meta_get_at(core->analysis, 0x240, RZ_META_TYPE_STRING, &msize);
+	mu_assert_null(m, "string at offset +4 does not match offset 0");
+
+	m = rz_meta_get_at(core->analysis, 0x280, RZ_META_TYPE_STRING, &msize);
+	mu_assert_null(m, "string at offset +1 does not match offset 0");
+
+	m = rz_meta_get_at(core->analysis, 0x2c0, RZ_META_TYPE_STRING, &msize);
+	mu_assert_notnull(m, "pointer-to-string indirection detected");
+	mu_assert_streq(m->str, "hello_ascii", "pointer-to-string content");
+
+	// UTF-16BE via explicit encoding setting
+	write_x86_64_lea_rax(core, 0x40, 0x160);
+	rz_io_write_at(core->io, 0x47, &ret_op, 1);
+	rz_config_set(core->config, "str.encoding", "utf16be");
+	rz_core_analysis_esil(core, 0x40, 0x08, NULL);
+	m = rz_meta_get_at(core->analysis, 0x160, RZ_META_TYPE_STRING, &msize);
+	mu_assert_notnull(m, "UTF-16BE string detected");
+	mu_assert_streq(m->str, "WideBE", "UTF-16BE string content");
+	mu_assert_eq(m->subtype, RZ_STRING_ENC_UTF16BE, "UTF-16BE encoding");
+
+	// UTF-32BE via explicit encoding setting
+	write_x86_64_lea_rax(core, 0x50, 0x1c0);
+	rz_io_write_at(core->io, 0x57, &ret_op, 1);
+	rz_config_set(core->config, "str.encoding", "utf32be");
+	rz_core_analysis_esil(core, 0x50, 0x08, NULL);
+	m = rz_meta_get_at(core->analysis, 0x1c0, RZ_META_TYPE_STRING, &msize);
+	mu_assert_notnull(m, "UTF-32BE string detected");
+	mu_assert_streq(m->str, "U32BE", "UTF-32BE string content");
+	mu_assert_eq(m->subtype, RZ_STRING_ENC_UTF32BE, "UTF-32BE encoding");
+
+	rz_core_free(core);
+	mu_end;
+}
+
+bool test_core_analysis_esil_multi_bb_and_switch(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "create core");
+	rz_bin_plugin_add(core->bin, &mock_exec_plugin);
+
+	RzCoreFile *f = rz_core_file_open(core, "malloc://0x300", RZ_PERM_RWX, 0);
+	mu_assert_notnull(f, "open malloc buffer");
+	rz_config_set_b(core->config, "bin.strings", false);
+	mu_assert_true(rz_core_bin_load(core, NULL, 0), "load bin");
+	rz_config_set(core->config, "asm.arch", "x86");
+	rz_config_set_i(core->config, "asm.bits", 64);
+	rz_config_set_b(core->config, "analysis.strings", true);
+
+	ut8 nops[0x80];
+	memset(nops, 0x90, sizeof(nops));
+	rz_io_write_at(core->io, 0x00, nops, sizeof(nops));
+
+	// Function 1: diamond + loop back-edge to entry BB
+	//   BB0 (0x00, 0x08): jump -> BB2 (0x20), fail -> BB1 (0x10)
+	//   BB1 (0x10, 0x08): jump -> BB3 (0x30), fail -> UT64_MAX
+	//   BB2 (0x20, 0x08): jump -> BB0 (0x00, back-edge), fail -> UT64_MAX
+	//   BB3 (0x30, 0x08): jump -> UT64_MAX, fail -> UT64_MAX
+	rz_io_write_at(core->io, 0x100, (const ut8 *)"bb0_str", 8);
+	rz_io_write_at(core->io, 0x120, (const ut8 *)"bb1_str", 8);
+	rz_io_write_at(core->io, 0x140, (const ut8 *)"bb2_str", 8);
+	rz_io_write_at(core->io, 0x160, (const ut8 *)"bb3_str", 8);
+	write_x86_64_lea_rax(core, 0x00, 0x100);
+	write_x86_64_lea_rax(core, 0x10, 0x120);
+	write_x86_64_lea_rax(core, 0x20, 0x140);
+	write_x86_64_lea_rax(core, 0x30, 0x160);
+
+	RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, "fcn_multi_bb", 0x00, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn, "create multi-bb function");
+	RzAnalysisBlock *bb0 = rz_analysis_create_block(core->analysis, 0x00, 0x08);
+	RzAnalysisBlock *bb1 = rz_analysis_create_block(core->analysis, 0x10, 0x08);
+	RzAnalysisBlock *bb2 = rz_analysis_create_block(core->analysis, 0x20, 0x08);
+	RzAnalysisBlock *bb3 = rz_analysis_create_block(core->analysis, 0x30, 0x08);
+	mu_assert_true(bb0 && bb1 && bb2 && bb3, "create blocks");
+	bb0->jump = 0x20;
+	bb0->fail = 0x10;
+	bb1->jump = 0x30;
+	bb2->jump = 0x00;
+	rz_analysis_function_add_block(fcn, bb0);
+	rz_analysis_function_add_block(fcn, bb1);
+	rz_analysis_function_add_block(fcn, bb2);
+	rz_analysis_function_add_block(fcn, bb3);
+	rz_analysis_block_unref(bb0);
+	rz_analysis_block_unref(bb1);
+	rz_analysis_block_unref(bb2);
+	rz_analysis_block_unref(bb3);
+
+	rz_core_analysis_esil(core, 0x00, 0x38, fcn);
+
+	ut64 msize = 0;
+	RzAnalysisMetaItem *m = rz_meta_get_at(core->analysis, 0x100, RZ_META_TYPE_STRING, &msize);
+	mu_assert_notnull(m, "bb0 visited");
+	mu_assert_streq(m->str, "bb0_str", "bb0 string");
+	m = rz_meta_get_at(core->analysis, 0x120, RZ_META_TYPE_STRING, &msize);
+	mu_assert_notnull(m, "bb1 fail branch visited after backtrack");
+	mu_assert_streq(m->str, "bb1_str", "bb1 string");
+	m = rz_meta_get_at(core->analysis, 0x140, RZ_META_TYPE_STRING, &msize);
+	mu_assert_notnull(m, "bb2 jump branch visited");
+	mu_assert_streq(m->str, "bb2_str", "bb2 string");
+	m = rz_meta_get_at(core->analysis, 0x160, RZ_META_TYPE_STRING, &msize);
+	mu_assert_notnull(m, "bb3 merge block visited");
+	mu_assert_streq(m->str, "bb3_str", "bb3 string");
+
+	// Function 2: switch-table traversal across 3 cases
+	rz_io_write_at(core->io, 0x180, (const ut8 *)"case0_str", 10);
+	rz_io_write_at(core->io, 0x1a0, (const ut8 *)"case1_str", 10);
+	rz_io_write_at(core->io, 0x1c0, (const ut8 *)"case2_str", 10);
+	write_x86_64_lea_rax(core, 0x50, 0x180);
+	write_x86_64_lea_rax(core, 0x60, 0x1a0);
+	write_x86_64_lea_rax(core, 0x70, 0x1c0);
+
+	RzAnalysisFunction *fcn_sw = rz_analysis_create_function(core->analysis, "fcn_switch", 0x40, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn_sw, "create switch function");
+	RzAnalysisBlock *sw_head = rz_analysis_create_block(core->analysis, 0x40, 0x08);
+	RzAnalysisBlock *sw_c0 = rz_analysis_create_block(core->analysis, 0x50, 0x08);
+	RzAnalysisBlock *sw_c1 = rz_analysis_create_block(core->analysis, 0x60, 0x08);
+	RzAnalysisBlock *sw_c2 = rz_analysis_create_block(core->analysis, 0x70, 0x08);
+	mu_assert_true(sw_head && sw_c0 && sw_c1 && sw_c2, "create switch blocks");
+	sw_head->switch_op = rz_analysis_switch_op_new(0x40, 0, 2, 0x50);
+	mu_assert_notnull(sw_head->switch_op, "create switch_op");
+	mu_assert_notnull(rz_analysis_switch_op_add_case(sw_head->switch_op, 0x40, 0, 0x50), "add case 0");
+	mu_assert_notnull(rz_analysis_switch_op_add_case(sw_head->switch_op, 0x40, 1, 0x60), "add case 1");
+	mu_assert_notnull(rz_analysis_switch_op_add_case(sw_head->switch_op, 0x40, 2, 0x70), "add case 2");
+	rz_analysis_function_add_block(fcn_sw, sw_head);
+	rz_analysis_function_add_block(fcn_sw, sw_c0);
+	rz_analysis_function_add_block(fcn_sw, sw_c1);
+	rz_analysis_function_add_block(fcn_sw, sw_c2);
+	rz_analysis_block_unref(sw_head);
+	rz_analysis_block_unref(sw_c0);
+	rz_analysis_block_unref(sw_c1);
+	rz_analysis_block_unref(sw_c2);
+
+	rz_core_analysis_esil(core, 0x40, 0x38, fcn_sw);
+
+	m = rz_meta_get_at(core->analysis, 0x180, RZ_META_TYPE_STRING, &msize);
+	mu_assert_notnull(m, "switch case 0 visited");
+	mu_assert_streq(m->str, "case0_str", "case 0 string");
+	m = rz_meta_get_at(core->analysis, 0x1a0, RZ_META_TYPE_STRING, &msize);
+	mu_assert_notnull(m, "switch case 1 visited");
+	mu_assert_streq(m->str, "case1_str", "case 1 string");
+	m = rz_meta_get_at(core->analysis, 0x1c0, RZ_META_TYPE_STRING, &msize);
+	mu_assert_notnull(m, "switch case 2 visited");
+	mu_assert_streq(m->str, "case2_str", "case 2 string");
+
+	// Early-exit break path (block jumps beyond mapped buffer -> iter_ctx_fini frees HtUP/lists without leak)
+	RzAnalysisFunction *fcn_early = rz_analysis_create_function(core->analysis, "fcn_early_exit", 0x80, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(fcn_early, "create early-exit function");
+	RzAnalysisBlock *e0 = rz_analysis_create_block(core->analysis, 0x80, 0x08);
+	RzAnalysisBlock *e1 = rz_analysis_create_block(core->analysis, 0x400, 0x08);
+	mu_assert_true(e0 && e1, "create early-exit blocks");
+	e0->jump = 0x400;
+	rz_analysis_function_add_block(fcn_early, e0);
+	rz_analysis_function_add_block(fcn_early, e1);
+	rz_analysis_block_unref(e0);
+	rz_analysis_block_unref(e1);
+	rz_core_analysis_esil(core, 0x80, 0x388, fcn_early);
+
+	rz_core_free(core);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_map);
 	mu_run_test(test_cfile_close);
@@ -1415,6 +1656,8 @@ bool all_tests() {
 	mu_run_test(test_esil_switch_paths);
 	mu_run_test(test_esil_switch_target_ref);
 	mu_run_test(test_core_bin_info_print_null_object);
+	mu_run_test(test_core_get_string_at_encodings_and_non_strings);
+	mu_run_test(test_core_analysis_esil_multi_bb_and_switch);
 	return tests_passed != tests_run;
 }
 
