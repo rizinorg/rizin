@@ -647,3 +647,15 @@ EXPECT=<<EOF
 \           0x000021e4      RETURN_VALUE
 EOF
 RUN
+
+NAME=pyc long object larger than the file
+FILE=malloc://64
+CMDS=<<EOF
+wx 420d0d0a0000000000000000000000006300000000000000000000000000000000000000006c00001000
+oba 0
+EOF
+REGEXP_FILTER_ERR=(pyc: long object[^\n]*\n)
+EXPECT_ERR=<<EOF
+pyc: long object is larger than the file
+EOF
+RUN

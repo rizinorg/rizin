@@ -181,6 +181,12 @@ static pyc_object *get_long_object(RzBuffer *buffer) {
 	if (error) {
 		return NULL;
 	}
+	// each digit takes 2 bytes, so the count cannot exceed what is left
+	ut64 count = ndigits < 0 ? -(st64)ndigits : ndigits;
+	if (count > (rz_buf_size(buffer) - rz_buf_tell(buffer)) / 2) {
+		RZ_LOG_ERROR("pyc: long object is larger than the file\n");
+		return NULL;
+	}
 	ret = RZ_NEW0(pyc_object);
 	if (!ret) {
 		return NULL;
