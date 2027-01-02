@@ -118,8 +118,9 @@ static bool convert_raw(
 	RzBinDwarfRawLocListEntry *raw,
 	RZ_OUT RzBinDwarfLocListEntry **entry) {
 	RzBinDwarfEncoding *encoding = &cu->hdr.encoding;
-	ut64 mask = encoding->address_size == 0 ? ~0ULL
-						: (~0ULL >> (64 - encoding->address_size * 8));
+	ut64 mask = (encoding->address_size == 0 || encoding->address_size >= 8)
+		? ~0ULL
+		: (~0ULL >> (64 - encoding->address_size * 8));
 	ut64 tombstone = encoding->version <= 4 ? mask - 1
 						: mask;
 	RzBinDwarfRange range = { 0 };

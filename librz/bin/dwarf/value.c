@@ -5,9 +5,9 @@
 #include "dwarf_private.h"
 
 static inline int64_t sign_extend(ut64 value, ut64 mask) {
-	int64_t masked_value = (int64_t)(value & mask);
-	int64_t sign = (int64_t)((mask >> 1) + 1);
-	return (masked_value ^ sign) - sign;
+	ut64 masked_value = value & mask;
+	ut64 sign = (mask >> 1) + 1;
+	return (int64_t)((masked_value ^ sign) - sign);
 }
 
 static inline uint32_t mask_bit_size(ut64 addr_mask) {
@@ -576,14 +576,17 @@ RZ_IPI bool Value_div(RzBinDwarfValue *lhs, RzBinDwarfValue *rhs, ut64 addr_mask
 	}
 
 	switch (lhs->type) {
-	case RzBinDwarfValueType_GENERIC:
-		if (sign_extend(rhs->generic, addr_mask) == 0) {
+	case RzBinDwarfValueType_GENERIC: {
+		int64_t l = sign_extend(lhs->generic, addr_mask);
+		int64_t r = sign_extend(rhs->generic, addr_mask);
+		if (r == 0 || (l == INT64_MIN && r == -1)) {
 			return false;
 		}
-		result->generic = sign_extend(lhs->generic, addr_mask) / sign_extend(rhs->generic, addr_mask);
+		result->generic = (ut64)(l / r);
 		break;
+	}
 	case RzBinDwarfValueType_I8:
-		if (rhs->i8 == 0) {
+		if (rhs->i8 == 0 || (lhs->i8 == INT8_MIN && rhs->i8 == -1)) {
 			return false;
 		}
 		result->i8 = lhs->i8 / rhs->i8;
@@ -595,7 +598,7 @@ RZ_IPI bool Value_div(RzBinDwarfValue *lhs, RzBinDwarfValue *rhs, ut64 addr_mask
 		result->u8 = lhs->u8 / rhs->u8;
 		break;
 	case RzBinDwarfValueType_I16:
-		if (rhs->i16 == 0) {
+		if (rhs->i16 == 0 || (lhs->i16 == INT16_MIN && rhs->i16 == -1)) {
 			return false;
 		}
 		result->i16 = lhs->i16 / rhs->i16;
@@ -607,7 +610,7 @@ RZ_IPI bool Value_div(RzBinDwarfValue *lhs, RzBinDwarfValue *rhs, ut64 addr_mask
 		result->u16 = lhs->u16 / rhs->u16;
 		break;
 	case RzBinDwarfValueType_I32:
-		if (rhs->i32 == 0) {
+		if (rhs->i32 == 0 || (lhs->i32 == INT32_MIN && rhs->i32 == -1)) {
 			return false;
 		}
 		result->i32 = lhs->i32 / rhs->i32;
@@ -619,7 +622,7 @@ RZ_IPI bool Value_div(RzBinDwarfValue *lhs, RzBinDwarfValue *rhs, ut64 addr_mask
 		result->u32 = lhs->u32 / rhs->u32;
 		break;
 	case RzBinDwarfValueType_I64:
-		if (rhs->i64 == 0) {
+		if (rhs->i64 == 0 || (lhs->i64 == INT64_MIN && rhs->i64 == -1)) {
 			return false;
 		}
 		result->i64 = lhs->i64 / rhs->i64;
@@ -661,7 +664,7 @@ RZ_IPI bool Value_rem(RzBinDwarfValue *lhs, RzBinDwarfValue *rhs, ut64 addr_mask
 		result->generic = (lhs->generic & addr_mask) % (rhs->generic & addr_mask);
 		break;
 	case RzBinDwarfValueType_I8:
-		if (rhs->i8 == 0) {
+		if (rhs->i8 == 0 || (lhs->i8 == INT8_MIN && rhs->i8 == -1)) {
 			return false;
 		}
 		result->i8 = lhs->i8 % rhs->i8;
@@ -673,7 +676,7 @@ RZ_IPI bool Value_rem(RzBinDwarfValue *lhs, RzBinDwarfValue *rhs, ut64 addr_mask
 		result->u8 = lhs->u8 % rhs->u8;
 		break;
 	case RzBinDwarfValueType_I16:
-		if (rhs->i16 == 0) {
+		if (rhs->i16 == 0 || (lhs->i16 == INT16_MIN && rhs->i16 == -1)) {
 			return false;
 		}
 		result->i16 = lhs->i16 % rhs->i16;
@@ -685,7 +688,7 @@ RZ_IPI bool Value_rem(RzBinDwarfValue *lhs, RzBinDwarfValue *rhs, ut64 addr_mask
 		result->u16 = lhs->u16 % rhs->u16;
 		break;
 	case RzBinDwarfValueType_I32:
-		if (rhs->i32 == 0) {
+		if (rhs->i32 == 0 || (lhs->i32 == INT32_MIN && rhs->i32 == -1)) {
 			return false;
 		}
 		result->i32 = lhs->i32 % rhs->i32;
@@ -697,7 +700,7 @@ RZ_IPI bool Value_rem(RzBinDwarfValue *lhs, RzBinDwarfValue *rhs, ut64 addr_mask
 		result->u32 = lhs->u32 % rhs->u32;
 		break;
 	case RzBinDwarfValueType_I64:
-		if (rhs->i64 == 0) {
+		if (rhs->i64 == 0 || (lhs->i64 == INT64_MIN && rhs->i64 == -1)) {
 			return false;
 		}
 		result->i64 = lhs->i64 % rhs->i64;

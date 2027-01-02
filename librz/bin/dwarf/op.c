@@ -180,9 +180,13 @@ RZ_IPI bool Operation_parse(Operation *self, RzBinEndianReader *R, const RzBinDw
 	case DW_OP_xor:
 		self->kind = OPERATION_KIND_XOR;
 		break;
-	case DW_OP_skip:
+	case DW_OP_skip: {
+		ut16 value;
+		U_OR_RET_FALSE(16, value);
 		self->kind = OPERATION_KIND_SKIP;
+		self->skip.target = (st16)value;
 		break;
+	}
 	case DW_OP_bra: {
 		ut16 value;
 		U_OR_RET_FALSE(16, value);
@@ -646,9 +650,8 @@ static RzBinDwarfValueType ValueType_from_die(
 }
 
 static ut64 addrmask_from_size(uint8_t size) {
-	return size == 0 ? 0xffffffffffffffffULL
-			 : (size == 8 ? 0xffffffffffffffffULL
-				      : (1ULL << (size * 8)) - 1);
+	return (size == 0 || size >= 8) ? 0xffffffffffffffffULL
+					: (1ULL << (size * 8)) - 1;
 }
 
 static void RzBinDwarfExprStackItem_cpy(RzBinDwarfExprStackItem *dst, RzBinDwarfExprStackItem *src) {
@@ -857,22 +860,50 @@ static bool Evaluation_evaluate_one_operation(
 	case OPERATION_KIND_SWAP: {
 		Value a = { 0 };
 		Value b = { 0 };
-		ERR_IF_FAIL(Evaluation_pop(self, &a) &&
-			Evaluation_pop(self, &b) &&
-			Evaluation_push(self, &a) &&
-			Evaluation_push(self, &b));
+		if (!Evaluation_pop(self, &a)) {
+			goto err;
+		}
+		if (!Evaluation_pop(self, &b)) {
+			Value_fini(&a);
+			goto err;
+		}
+		if (!Evaluation_push(self, &a)) {
+			Value_fini(&b);
+			goto err;
+		}
+		if (!Evaluation_push(self, &b)) {
+			goto err;
+		}
 		break;
 	}
 	case OPERATION_KIND_ROT: {
 		Value a = { 0 };
 		Value b = { 0 };
 		Value c = { 0 };
-		ERR_IF_FAIL(Evaluation_pop(self, &a) &&
-			Evaluation_pop(self, &b) &&
-			Evaluation_pop(self, &c) &&
-			Evaluation_push(self, &a) &&
-			Evaluation_push(self, &b) &&
-			Evaluation_push(self, &c));
+		if (!Evaluation_pop(self, &a)) {
+			goto err;
+		}
+		if (!Evaluation_pop(self, &b)) {
+			Value_fini(&a);
+			goto err;
+		}
+		if (!Evaluation_pop(self, &c)) {
+			Value_fini(&a);
+			Value_fini(&b);
+			goto err;
+		}
+		if (!Evaluation_push(self, &a)) {
+			Value_fini(&b);
+			Value_fini(&c);
+			goto err;
+		}
+		if (!Evaluation_push(self, &b)) {
+			Value_fini(&c);
+			goto err;
+		}
+		if (!Evaluation_push(self, &c)) {
+			goto err;
+		}
 		break;
 	}
 
@@ -987,7 +1018,9 @@ static bool Evaluation_evaluate_one_operation(
 			break;
 		}
 		if (fb_attr->value.kind == RzBinDwarfAttr_Block) {
-			RzBinDwarfLocation *loc = rz_bin_dwarf_location_from_block(rz_bin_dwarf_attr_block(fb_attr), self->dw, self->unit, self->fn_die);
+			// Pass NULL fn_die so a malformed DW_AT_frame_base containing DW_OP_fbreg
+			// cannot recurse infinitely.
+			RzBinDwarfLocation *loc = rz_bin_dwarf_location_from_block(rz_bin_dwarf_attr_block(fb_attr), self->dw, self->unit, NULL);
 			if (!loc) {
 				RzBinDWARFDumpOption opt = {
 					.loclist_indent = "",
@@ -1219,8 +1252,8 @@ static bool Evaluation_end_of_expression(RzBinDwarfEvaluation *self) {
 RZ_API bool rz_bin_dwarf_evaluation_evaluate(RZ_BORROW RZ_NONNULL RzBinDwarfEvaluation *self, RZ_BORROW RZ_NONNULL RzBinDwarfEvaluationResult *out) {
 	rz_return_val_if_fail(self && out, false);
 	if (self->state.kind == EVALUATION_STATE_START) {
-		if (self->state.start) {
-			ERR_IF_FAIL(Evaluation_push(self, self->state.start));
+		if (self->state.start && !Evaluation_push(self, self->state.start)) {
+			return false;
 		}
 		self->state.kind = EVALUATION_STATE_READY;
 	} else if (self->state.kind == EVALUATION_STATE_ERROR) {
@@ -1228,13 +1261,12 @@ RZ_API bool rz_bin_dwarf_evaluation_evaluate(RZ_BORROW RZ_NONNULL RzBinDwarfEval
 	} else if (self->state.kind == EVALUATION_STATE_COMPLETE) {
 		return true;
 	}
+	const ut32 max_iter = self->max_iterations ? self->max_iterations : RZ_BIN_DWARF_EVAL_DEFAULT_MAX_ITERATIONS;
 	while (!Evaluation_end_of_expression(self)) {
 		self->iteration += 1;
-		if (self->max_iterations != UT32_MAX && self->max_iterations) {
-			if (self->iteration > self->max_iterations) {
-				self->state.kind = EVALUATION_STATE_ERROR;
-				goto err;
-			}
+		if (max_iter != UT32_MAX && self->iteration > max_iter) {
+			self->state.kind = EVALUATION_STATE_ERROR;
+			return false;
 		}
 		OperationEvaluationResult op_result = { 0 };
 		ERR_IF_FAIL(Evaluation_evaluate_one_operation(self, &op_result));

@@ -14,12 +14,16 @@ RZ_IPI bool Range_is_end(RzBinDwarfRange *self) {
 	return self->begin == 0 && self->end == 0;
 }
 
+static inline ut64 range_addr_mask(ut8 address_size) {
+	return (address_size == 0 || address_size >= 8) ? UT64_MAX : (~0ULL >> (64 - address_size * 8));
+}
+
 RZ_IPI bool Range_is_base_address(RzBinDwarfRange *self, ut8 address_size) {
-	return self->begin == (~0ULL >> (64 - address_size * 8));
+	return self->begin == range_addr_mask(address_size);
 }
 
 RZ_IPI void Range_add_base_address(RzBinDwarfRange *self, ut64 base_address, ut8 address_size) {
-	ut64 mask = address_size == 0 ? ~0ULL : (~0ULL >> (64 - address_size * 8));
+	ut64 mask = range_addr_mask(address_size);
 	self->begin = (base_address + self->begin) & mask;
 	self->end = (base_address + self->end) & mask;
 }
@@ -130,7 +134,7 @@ static bool convert_raw(
 	RzBinDwarfRawRngListEntry *raw,
 	RzBinDwarfRange **out) {
 	RzBinDwarfEncoding *encoding = &cu->hdr.encoding;
-	ut64 mask = encoding->address_size == 0 ? ~0ULL : (~0ULL >> (64 - encoding->address_size * 8));
+	ut64 mask = range_addr_mask(encoding->address_size);
 	ut64 tombstone = encoding->version <= 4 ? mask - 1
 						: mask;
 	RzBinDwarfRange *range = NULL;
