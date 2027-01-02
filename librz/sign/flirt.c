@@ -102,6 +102,8 @@
 
 #include <rz_lib.h>
 #include <rz_flirt.h>
+#include <rz_vector.h>
+#include <limits.h>
 #define MAX_WBITS 15
 
 #if 0
@@ -174,7 +176,9 @@ typedef struct idasig_v10_t {
 } idasig_v10_t;
 
 typedef struct parse_status_t {
-	RzBuffer *buffer;
+	const ut8 *data;
+	size_t size;
+	size_t pos;
 	bool eof;
 	bool error;
 	ut8 version;
@@ -229,45 +233,49 @@ ut16 flirt_crc16(const ut8 *data_p, size_t length) {
 	return (ut16)(crc);
 }
 
-static ut8 read_byte(ParseStatus *b) {
-	ut8 r = 0;
-	int length;
-
+static inline ut8 read_byte(ParseStatus *b) {
 	if (b->eof || b->error) {
 		return 0;
 	}
-	if ((length = rz_buf_read(b->buffer, &r, 1)) != 1) {
-		if (length == -1) {
-			b->error = true;
-		}
-		if (length == 0) {
-			b->eof = true;
-		}
+	if (b->pos >= b->size) {
+		b->eof = true;
 		return 0;
 	}
-	return r;
+	return b->data[b->pos++];
 }
 
-static ut16 read_short(ParseStatus *b) {
-	ut16 r = (read_byte(b) << 8);
+static inline bool skip_bytes(ParseStatus *b, size_t n) {
+	if (b->eof || b->error) {
+		return false;
+	}
+	if (n > b->size - b->pos) {
+		b->eof = true;
+		return false;
+	}
+	b->pos += n;
+	return true;
+}
+
+static inline ut16 read_short(ParseStatus *b) {
+	ut16 r = (ut16)(read_byte(b) << 8);
 	r += read_byte(b);
 	return r;
 }
 
-static ut32 read_word(ParseStatus *b) {
+static inline ut32 read_word(ParseStatus *b) {
 	ut32 r = ((ut32)(read_short(b)) << 16);
 	r += read_short(b);
 	return r;
 }
 
-static ut16 read_max_2_bytes(ParseStatus *b) {
+static inline ut16 read_max_2_bytes(ParseStatus *b) {
 	ut16 r = read_byte(b);
 	return (r & 0x80)
-		? ((r & 0x7f) << 8) + read_byte(b)
+		? (ut16)(((r & 0x7f) << 8) + read_byte(b))
 		: r;
 }
 
-static ut32 read_multiple_bytes(ParseStatus *b) {
+static inline ut32 read_multiple_bytes(ParseStatus *b) {
 	ut32 r = read_byte(b);
 	if ((r & 0x80) != 0x80) {
 		return r;
@@ -276,11 +284,25 @@ static ut32 read_multiple_bytes(ParseStatus *b) {
 		return ((r & 0x7f) << 8) + read_byte(b);
 	}
 	if ((r & 0xe0) != 0xe0) {
-		r = ((r & 0x3f) << 24) + (read_byte(b) << 16);
+		r = ((r & 0x3f) << 24) + ((ut32)read_byte(b) << 16);
 		r += read_short(b);
 		return r;
 	}
 	return read_word(b);
+}
+
+static inline ut32 read_ver_varint(ParseStatus *b) {
+	return b->version >= 9 ? read_multiple_bytes(b) : read_max_2_bytes(b);
+}
+
+static inline ut32 read_ver_count(ParseStatus *b) {
+	if (b->version == 8 || b->version == 9) {
+		return read_max_2_bytes(b);
+	}
+	if (b->version > 9) {
+		return read_multiple_bytes(b);
+	}
+	return 1;
 }
 
 void module_free(RzFlirtModule *module) {
@@ -365,6 +387,72 @@ static bool try_rename_function(RzAnalysis *analysis, RzAnalysisFunction *fcn, c
 	return rz_analysis_function_rename(fcn, name);
 }
 
+#define FLIRT_PREFIX_CACHE_SIZE 64
+#define FLIRT_MAX_TREE_DEPTH    128
+
+static bool flirt_apply_single_func(RzAnalysis *analysis, RzAnalysisFunction *next_module_function, ut64 flirt_fcn_size, char *raw_name, ut32 *name_index, RZ_NULLABLE const char *lib_name) {
+	RzFlagBind *flb = rz_analysis_get_flag_bind(analysis);
+	ut32 next_module_function_size = rz_analysis_function_linear_size(next_module_function);
+	if (next_module_function_size < flirt_fcn_size &&
+		!UT64_ADD_OVFCHK(next_module_function->addr, next_module_function_size) &&
+		!UT64_ADD_OVFCHK(next_module_function->addr, flirt_fcn_size)) {
+		RzList *fcns = rz_analysis_function_list(analysis);
+		RzListIter *iter;
+		RzListIter *iter_tmp;
+		RzAnalysisFunction *fcn;
+		rz_list_foreach_safe (fcns, iter, iter_tmp, fcn) {
+			if (fcn != next_module_function &&
+				fcn->addr >= next_module_function->addr + next_module_function_size &&
+				fcn->addr < next_module_function->addr + flirt_fcn_size) {
+				void **iter_bb;
+				RzAnalysisBlock *block;
+				rz_pvector_foreach (fcn->bbs, iter_bb) {
+					block = (RzAnalysisBlock *)*iter_bb;
+					rz_analysis_function_add_block(next_module_function, block);
+				}
+				next_module_function->ninstr += fcn->ninstr;
+				rz_analysis_function_delete(fcn);
+			}
+		}
+		rz_analysis_function_resize(next_module_function, flirt_fcn_size);
+		next_module_function_size = rz_analysis_function_linear_size(next_module_function);
+		rz_analysis_trim_jmprefs((RzAnalysis *)analysis, next_module_function);
+	}
+
+	// filter name
+	rz_name_filter(raw_name, -1, true);
+
+	// verify that the name is unique
+	char *name = rz_str_newf("flirt.%s", raw_name);
+	if (!name) {
+		RZ_LOG_ERROR("FLIRT: cannot allocate string buffer for name\n");
+		return false;
+	}
+
+	while (!try_rename_function(analysis, next_module_function, name)) {
+		free(name);
+		(*name_index)++;
+		name = rz_str_newf("flirt.%s_%u", raw_name, *name_index);
+		if (!name) {
+			RZ_LOG_ERROR("FLIRT: cannot allocate string buffer for name\n");
+			return false;
+		}
+	}
+
+	// remove old flag
+	RzFlagItem *fit = flb->get_at_by_spaces(flb->f, next_module_function->addr, "fcn.", "func.", NULL);
+	if (fit) {
+		flb->unset(flb->f, fit);
+	}
+
+	// set new flag
+	flb->set(flb->f, name, next_module_function->addr, next_module_function_size);
+	rz_analysis_function_set_lib(next_module_function, true, lib_name);
+	RZ_LOG_DEBUG("FLIRT: Found %s\n", next_module_function->name);
+	free(name);
+	return true;
+}
+
 /**
  * \brief Checks if the module matches the buffer and renames the matched functions
  *
@@ -383,7 +471,6 @@ static int module_match_buffer(RzAnalysis *analysis, const RzFlirtModule *module
 	RzListIter *it = NULL;
 	RzFlirtTailByte *tail_byte = NULL;
 	ut32 name_index = 0;
-	RzFlagBind *flb = rz_analysis_get_flag_bind(analysis);
 
 	if (!check_crc16(module, b, buf_size)) {
 		return false;
@@ -412,8 +499,6 @@ static int module_match_buffer(RzAnalysis *analysis, const RzFlirtModule *module
 				(next_module_function->name && rz_str_startswith(next_module_function->name, "flirt."))) {
 				continue;
 			}
-			ut32 next_module_function_size;
-
 			// get function size from flirt signature
 			ut64 flirt_fcn_size = module->length > flirt_func->offset ? module->length - flirt_func->offset : 0;
 			RzFlirtFunction *next_flirt_func;
@@ -427,63 +512,9 @@ static int module_match_buffer(RzAnalysis *analysis, const RzFlirtModule *module
 					}
 				}
 			}
-			// resize function if needed
-			next_module_function_size = rz_analysis_function_linear_size(next_module_function);
-			if (next_module_function_size < flirt_fcn_size) {
-				RzList *fcns = rz_analysis_function_list(analysis);
-				RzListIter *iter;
-				RzListIter *iter_tmp;
-				RzAnalysisFunction *fcn;
-				rz_list_foreach_safe (fcns, iter, iter_tmp, fcn) {
-					if (fcn != next_module_function &&
-						fcn->addr >= next_module_function->addr + next_module_function_size &&
-						fcn->addr < next_module_function->addr + flirt_fcn_size) {
-						void **iter_bb;
-						RzAnalysisBlock *block;
-						rz_pvector_foreach (fcn->bbs, iter_bb) {
-							block = (RzAnalysisBlock *)*iter_bb;
-							rz_analysis_function_add_block(next_module_function, block);
-						}
-						next_module_function->ninstr += fcn->ninstr;
-						rz_analysis_function_delete(fcn);
-					}
-				}
-				rz_analysis_function_resize(next_module_function, flirt_fcn_size);
-				next_module_function_size = rz_analysis_function_linear_size(next_module_function);
-				rz_analysis_trim_jmprefs((RzAnalysis *)analysis, next_module_function);
-			}
-
-			// filter name
-			rz_name_filter(flirt_func->name, -1, true);
-
-			// verify that the name is unique
-			char *name = rz_str_newf("flirt.%s", flirt_func->name);
-			if (!name) {
-				RZ_LOG_ERROR("FLIRT: cannot allocate string buffer for name\n");
+			if (!flirt_apply_single_func(analysis, next_module_function, flirt_fcn_size, flirt_func->name, &name_index, lib_name)) {
 				return false;
 			}
-
-			while (!try_rename_function(analysis, next_module_function, name)) {
-				free(name);
-				name_index++;
-				name = rz_str_newf("flirt.%s_%u", flirt_func->name, name_index);
-				if (!name) {
-					RZ_LOG_ERROR("FLIRT: cannot allocate string buffer for name\n");
-					return false;
-				}
-			}
-
-			// remove old flag
-			RzFlagItem *fit = flb->get_at_by_spaces(flb->f, next_module_function->addr, "fcn.", "func.", NULL);
-			if (fit) {
-				flb->unset(flb->f, fit);
-			}
-
-			// set new flag
-			flb->set(flb->f, name, next_module_function->addr, next_module_function_size);
-			rz_analysis_function_set_lib(next_module_function, true, lib_name);
-			RZ_LOG_DEBUG("FLIRT: Found %s\n", next_module_function->name);
-			free(name);
 		}
 	}
 	return true;
@@ -804,6 +835,13 @@ static ut8 read_module_public_functions(RzFlirtModule *module, ParseStatus *b, u
 		if (i == RZ_FLIRT_NAME_MAX) {
 			RZ_LOG_WARN("FLIRT: public function name is too long\n");
 			function->name[RZ_FLIRT_NAME_MAX - 1] = '\0';
+			while (current_byte >= 0x20) {
+				current_byte = read_byte(b);
+				if (is_status_err_or_eof(b)) {
+					RZ_LOG_ERROR("FLIRT: failed to read public function name tail because EOF.\n");
+					goto err_exit;
+				}
+			}
 		} else {
 			function->name[i] = '\0';
 		}
@@ -905,25 +943,32 @@ static bool read_node_length(RzFlirtNode *node, ParseStatus *b) {
 	return true;
 }
 
+static inline bool flirt_read_raw_variant_mask(ParseStatus *b, ut32 len, ut64 *mask_out) {
+	ut64 mask = 0;
+	if (len < 0x10) {
+		mask = read_max_2_bytes(b);
+	} else if (len <= 0x20) {
+		mask = read_multiple_bytes(b);
+	} else if (len <= 0x40) {
+		ut64 hi = read_multiple_bytes(b);
+		ut64 lo = read_multiple_bytes(b);
+		mask = (hi << 32) + lo;
+	} else {
+		return false;
+	}
+	if (is_status_err_or_eof(b)) {
+		return false;
+	}
+	*mask_out = mask;
+	return true;
+}
+
 static bool read_node_variant_mask(RzFlirtNode *node, ParseStatus *b) {
 	/* Reads and sets a node's variant bytes mask. This mask is then used to */
 	/* read the non-variant bytes following. */
 	/* returns false on parsing error */
-	if (node->length < 0x10) {
-		node->variant_mask = read_max_2_bytes(b);
-		if (is_status_err_or_eof(b)) {
-			return false;
-		}
-	} else if (node->length <= 0x20) {
-		node->variant_mask = read_multiple_bytes(b);
-		if (is_status_err_or_eof(b)) {
-			return false;
-		}
-	} else if (node->length <= 0x40) { // it shouldn't be more than 64 bytes
-		node->variant_mask = ((ut64)read_multiple_bytes(b) << 32) + read_multiple_bytes(b);
-		if (is_status_err_or_eof(b)) {
-			return false;
-		}
+	if (!flirt_read_raw_variant_mask(b, node->length, &node->variant_mask)) {
+		return false;
 	}
 
 	sig_dbg("dbg: variant_mask %08" PFMT64x "\n", node->variant_mask);
@@ -937,6 +982,9 @@ static bool read_node_bytes(RzFlirtNode *node, ParseStatus *b) {
 	ut64 current_mask_bit = 0;
 	if ((int)node->length < 0) {
 		return false;
+	}
+	if (node->length == 0) {
+		return true;
 	}
 	current_mask_bit = 1ULL << (node->length - 1);
 	if (!(node->pattern_bytes = malloc(node->length))) {
@@ -962,9 +1010,13 @@ static bool read_node_bytes(RzFlirtNode *node, ParseStatus *b) {
 	return true;
 }
 
-static ut8 parse_tree(ParseStatus *b, RzFlirtNode *root_node) {
+static ut8 parse_tree_depth(ParseStatus *b, RzFlirtNode *root_node, ut32 depth) {
 	/* parse a signature pattern tree or sub-tree */
 	/* returns false on parsing error */
+	if (depth > FLIRT_MAX_TREE_DEPTH) {
+		RZ_LOG_ERROR("FLIRT: signature tree exceeds maximum depth.\n");
+		return false;
+	}
 	RzFlirtNode *node = NULL;
 	int i, tree_nodes = read_multiple_bytes(b); // confirmed it's not read_byte(), XXX could it be read_max_2_bytes() ???
 	if (is_status_err_or_eof(b)) {
@@ -994,7 +1046,7 @@ static ut8 parse_tree(ParseStatus *b, RzFlirtNode *root_node) {
 			RZ_LOG_ERROR("FLIRT: failed to read pattern.\n");
 			goto err_exit;
 		}
-		if (!parse_tree(b, node)) {
+		if (!parse_tree_depth(b, node, depth + 1)) {
 			goto err_exit; // parse child nodes
 		}
 		rz_list_append(root_node->child_list, node);
@@ -1004,6 +1056,10 @@ static ut8 parse_tree(ParseStatus *b, RzFlirtNode *root_node) {
 err_exit:
 	rz_sign_flirt_node_free(node);
 	return false;
+}
+
+static ut8 parse_tree(ParseStatus *b, RzFlirtNode *root_node) {
+	return parse_tree_depth(b, root_node, 0);
 }
 
 static bool parse_v5_header(RzBuffer *buf, idasig_v5_t *header) {
@@ -1186,6 +1242,942 @@ exit:
 	return res;
 }
 
+typedef struct flirt_matched_pub_func_t {
+	ut32 offset;
+	const char *name; ///< Borrowed slice inside decompressed .sig payload (not NUL-terminated)
+	size_t name_len;
+	bool is_local;
+} FlirtMatchedPubFunc;
+
+#define FLIRT_WINDOW_MIN_SIZE 288
+
+typedef struct flirt_candidate_t {
+	ut64 addr;
+	ut64 func_size;
+	ut32 buf_size;
+	ut32 max_readable_len; ///< Contiguous prefix length upper bound still considered readable
+	ut8 prefix[FLIRT_PREFIX_CACHE_SIZE];
+	ut8 *window_buf;
+	ut32 window_len; ///< Materialized prefix bytes in window_buf (zero-padded past func_size up to buf_size)
+	ut32 window_cap; ///< Allocated capacity of window_buf in bytes
+	ut32 match_module_len;
+	ut16 cached_crc16;
+	ut8 cached_crc_len; ///< Last non-zero crc_length cached in cached_crc16 (0 = uncached)
+	bool has_match;
+	RzVector /*<FlirtMatchedPubFunc>*/ match_funcs;
+} FlirtCandidate;
+
+typedef struct flirt_stream_tail_byte_t {
+	ut32 offset;
+	ut8 value;
+} FlirtStreamTailByte;
+
+typedef struct flirt_stream_ctx_t {
+	RzAnalysis *analysis;
+	RzIOBind *iob;
+	FlirtCandidate *cands;
+	size_t n_cands;
+	ut32 bucket_start[256];
+	ut32 bucket_count[256];
+	ut32 *bucket_order;
+	ut32 *idx_pool;
+	size_t idx_pool_len;
+	size_t idx_pool_cap;
+	RzVector /*<FlirtMatchedPubFunc>*/ tmp_pub_funcs;
+	RzVector /*<FlirtStreamTailByte>*/ tmp_tail_bytes;
+	bool io_error;
+} FlirtStreamCtx;
+
+static void flirt_stream_ctx_fini(FlirtStreamCtx *ctx) {
+	if (!ctx) {
+		return;
+	}
+	if (ctx->cands) {
+		for (size_t i = 0; i < ctx->n_cands; i++) {
+			free(ctx->cands[i].window_buf);
+			rz_vector_fini(&ctx->cands[i].match_funcs);
+		}
+		free(ctx->cands);
+	}
+	free(ctx->bucket_order);
+	free(ctx->idx_pool);
+	rz_vector_fini(&ctx->tmp_pub_funcs);
+	rz_vector_fini(&ctx->tmp_tail_bytes);
+}
+
+static bool flirt_stream_pool_push(FlirtStreamCtx *ctx, ut32 val) {
+	if (ctx->idx_pool_len >= ctx->idx_pool_cap) {
+		size_t new_cap = ctx->idx_pool_cap ? ctx->idx_pool_cap * 2 : 256;
+		if (new_cap < ctx->idx_pool_cap || new_cap > SIZE_MAX / sizeof(ut32)) {
+			return false;
+		}
+		ut32 *tmp = realloc(ctx->idx_pool, new_cap * sizeof(ut32));
+		if (!tmp) {
+			return false;
+		}
+		ctx->idx_pool = tmp;
+		ctx->idx_pool_cap = new_cap;
+	}
+	ctx->idx_pool[ctx->idx_pool_len++] = val;
+	return true;
+}
+
+static const ut8 *flirt_candidate_ensure_bytes(FlirtStreamCtx *ctx, FlirtCandidate *cand, ut32 need_len) {
+	if (need_len > cand->max_readable_len) {
+		return NULL;
+	}
+	if (need_len <= FLIRT_PREFIX_CACHE_SIZE) {
+		return cand->prefix;
+	}
+	if (cand->window_buf && need_len <= cand->window_len) {
+		return cand->window_buf;
+	}
+	ut32 target_len = RZ_MIN(cand->max_readable_len, RZ_MAX(need_len, (ut32)FLIRT_WINDOW_MIN_SIZE));
+	if (target_len > cand->window_cap) {
+		ut8 *new_buf = realloc(cand->window_buf, target_len);
+		if (!new_buf) {
+			ctx->io_error = true;
+			return NULL;
+		}
+		cand->window_buf = new_buf;
+		cand->window_cap = target_len;
+	}
+	if (cand->window_len == 0) {
+		memcpy(cand->window_buf, cand->prefix, FLIRT_PREFIX_CACHE_SIZE);
+		cand->window_len = FLIRT_PREFIX_CACHE_SIZE;
+	}
+	ut32 old_len = cand->window_len;
+	memset(cand->window_buf + old_len, 0, target_len - old_len);
+	ut32 read_end = (ut32)RZ_MIN(cand->func_size, (ut64)target_len);
+	bool spec_ok = true;
+	if (read_end > old_len) {
+		spec_ok = !UT64_ADD_OVFCHK(cand->addr, (ut64)old_len) &&
+			ctx->iob->read_at(ctx->iob->io, cand->addr + old_len, cand->window_buf + old_len, (int)(read_end - old_len));
+	}
+	if (spec_ok) {
+		cand->window_len = target_len;
+		return cand->window_buf;
+	}
+	if (target_len > need_len) {
+		cand->max_readable_len = RZ_MIN(cand->max_readable_len, target_len - 1);
+		memset(cand->window_buf + old_len, 0, need_len - old_len);
+		ut32 exact_read_end = (ut32)RZ_MIN(cand->func_size, (ut64)need_len);
+		bool exact_ok = true;
+		if (exact_read_end > old_len) {
+			exact_ok = !UT64_ADD_OVFCHK(cand->addr, (ut64)old_len) &&
+				ctx->iob->read_at(ctx->iob->io, cand->addr + old_len, cand->window_buf + old_len, (int)(exact_read_end - old_len));
+		}
+		if (exact_ok) {
+			cand->window_len = need_len;
+			return cand->window_buf;
+		}
+	}
+	RZ_LOG_WARN("FLIRT: Skipping unreadable range (%u bytes) for function at 0x%" PFMT64x "\n", need_len, cand->addr);
+	cand->max_readable_len = RZ_MIN(cand->max_readable_len, need_len - 1);
+	return NULL;
+}
+
+static bool flirt_candidate_read_byte(FlirtStreamCtx *ctx, FlirtCandidate *cand, ut32 offset, ut8 *out) {
+	if (offset >= cand->buf_size) {
+		return false;
+	}
+	if (offset < FLIRT_PREFIX_CACHE_SIZE) {
+		*out = cand->prefix[offset];
+		return true;
+	}
+	if (cand->window_buf && offset < cand->window_len) {
+		*out = cand->window_buf[offset];
+		return true;
+	}
+	if ((ut64)offset >= cand->func_size) {
+		*out = 0;
+		return true;
+	}
+	if (UT64_ADD_OVFCHK(cand->addr, (ut64)offset) ||
+		!ctx->iob->read_at(ctx->iob->io, cand->addr + offset, out, 1)) {
+		return false;
+	}
+	return true;
+}
+
+static inline ut32 flirt_count_non_variant(ut8 len, ut64 variant_mask) {
+	if (len == 0) {
+		return 0;
+	}
+	ut64 low_mask = len == 64 ? UT64_MAX : ((1ULL << len) - 1ULL);
+	ut64 v = variant_mask & low_mask;
+	ut32 ones = 0;
+	while (v) {
+		v &= v - 1;
+		ones++;
+	}
+	return len - ones;
+}
+
+static bool flirt_stream_skip_public_functions(ParseStatus *b, ut8 *flags_out) {
+	ut8 flags = 0;
+	do {
+		(void)read_ver_varint(b);
+		ut8 cur = read_byte(b);
+		if (is_status_err_or_eof(b)) {
+			return false;
+		}
+		if (cur < 0x20) {
+			cur = read_byte(b);
+			if (is_status_err_or_eof(b)) {
+				return false;
+			}
+		}
+		const ut8 *data = b->data;
+		size_t pos = b->pos;
+		const size_t size = b->size;
+		while (cur >= 0x20) {
+			if (pos >= size) {
+				b->pos = pos;
+				b->eof = true;
+				return false;
+			}
+			cur = data[pos++];
+		}
+		b->pos = pos;
+		flags = cur;
+	} while (flags & IDASIG_PARSE_MORE_PUBLIC_NAMES);
+	*flags_out = flags;
+	return true;
+}
+
+static bool flirt_stream_skip_tail_bytes(ParseStatus *b) {
+	ut32 n_tail = read_ver_count(b);
+	if (is_status_err_or_eof(b)) {
+		return false;
+	}
+	for (ut32 i = 0; i < n_tail; i++) {
+		(void)read_ver_varint(b);
+		(void)read_byte(b);
+		if (is_status_err_or_eof(b)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool flirt_stream_skip_referenced_functions(ParseStatus *b) {
+	ut32 n_refs = read_ver_count(b);
+	if (is_status_err_or_eof(b)) {
+		return false;
+	}
+	for (ut32 i = 0; i < n_refs; i++) {
+		(void)read_ver_varint(b);
+		ut32 name_len = read_byte(b);
+		if (is_status_err_or_eof(b)) {
+			return false;
+		}
+		if (!name_len) {
+			name_len = read_multiple_bytes(b);
+			if (is_status_err_or_eof(b)) {
+				return false;
+			}
+		}
+		if (name_len >= RZ_FLIRT_NAME_MAX) {
+			RZ_LOG_ERROR("FLIRT: invalid referenced function name length (%u >= %u).\n", name_len, RZ_FLIRT_NAME_MAX);
+			return false;
+		}
+		if (!skip_bytes(b, name_len)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool flirt_stream_skip_module(ParseStatus *b, ut8 *flags_out) {
+	(void)read_ver_varint(b);
+	if (is_status_err_or_eof(b)) {
+		return false;
+	}
+	ut8 flags = 0;
+	if (!flirt_stream_skip_public_functions(b, &flags)) {
+		return false;
+	}
+	if ((flags & IDASIG_PARSE_READ_TAIL_BYTES) && !flirt_stream_skip_tail_bytes(b)) {
+		return false;
+	}
+	if ((flags & IDASIG_PARSE_READ_REFERENCED_FUNCTIONS) && !flirt_stream_skip_referenced_functions(b)) {
+		return false;
+	}
+	*flags_out = flags;
+	return true;
+}
+
+static bool flirt_stream_skip_leaf(ParseStatus *b) {
+	ut8 flags = 0;
+	do {
+		if (!skip_bytes(b, 3)) {
+			return false;
+		}
+		do {
+			if (!flirt_stream_skip_module(b, &flags)) {
+				return false;
+			}
+		} while (flags & IDASIG_PARSE_MORE_MODULES_WITH_SAME_CRC);
+	} while (flags & IDASIG_PARSE_MORE_MODULES);
+	return true;
+}
+
+static bool flirt_stream_skip_tree(ParseStatus *b, ut32 depth) {
+	if (depth > FLIRT_MAX_TREE_DEPTH) {
+		RZ_LOG_ERROR("FLIRT: signature tree exceeds maximum depth.\n");
+		return false;
+	}
+	ut32 tree_nodes = read_multiple_bytes(b);
+	if (is_status_err_or_eof(b)) {
+		RZ_LOG_ERROR("FLIRT: failed to read tree node number because EOF.\n");
+		return false;
+	}
+	if (tree_nodes == 0) {
+		return flirt_stream_skip_leaf(b);
+	}
+	for (ut32 i = 0; i < tree_nodes; i++) {
+		ut8 len = read_byte(b);
+		if (is_status_err_or_eof(b) || len > 0x40) {
+			RZ_LOG_ERROR("FLIRT: failed to read pattern mask length (length %u).\n", len);
+			return false;
+		}
+		ut64 variant_mask = 0;
+		if (!flirt_read_raw_variant_mask(b, len, &variant_mask)) {
+			RZ_LOG_ERROR("FLIRT: failed to read variant mask.\n");
+			return false;
+		}
+		ut32 non_var = flirt_count_non_variant(len, variant_mask);
+		if (!skip_bytes(b, non_var)) {
+			RZ_LOG_ERROR("FLIRT: failed to read pattern.\n");
+			return false;
+		}
+		if (!flirt_stream_skip_tree(b, depth + 1)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool flirt_stream_parse_public_functions(ParseStatus *b, RzVector /*<FlirtMatchedPubFunc>*/ *out, ut8 *flags_out) {
+	rz_vector_clear(out);
+	ut32 offset = 0;
+	ut8 flags = 0;
+	do {
+		offset += read_ver_varint(b);
+		ut8 cur = read_byte(b);
+		if (is_status_err_or_eof(b)) {
+			return false;
+		}
+		bool is_local = false;
+		if (cur < 0x20) {
+			if (cur & IDASIG_FUNCTION_LOCAL) {
+				is_local = true;
+			}
+			cur = read_byte(b);
+			if (is_status_err_or_eof(b)) {
+				return false;
+			}
+		}
+		const size_t name_start = b->pos - 1;
+		size_t i = 0;
+		const ut8 *data = b->data;
+		size_t pos = b->pos;
+		const size_t size = b->size;
+		while (cur >= 0x20) {
+			if (pos >= size) {
+				b->pos = pos;
+				b->eof = true;
+				return false;
+			}
+			cur = data[pos++];
+			i++;
+		}
+		b->pos = pos;
+		size_t name_len = i;
+		if (i >= RZ_FLIRT_NAME_MAX) {
+			RZ_LOG_WARN("FLIRT: public function name is too long\n");
+			name_len = RZ_FLIRT_NAME_MAX - 1;
+		}
+		FlirtMatchedPubFunc pf = {
+			.offset = offset,
+			.name = (const char *)(data + name_start),
+			.name_len = name_len,
+			.is_local = is_local,
+		};
+		if (!rz_vector_push(out, &pf)) {
+			return false;
+		}
+		flags = cur;
+	} while (flags & IDASIG_PARSE_MORE_PUBLIC_NAMES);
+	*flags_out = flags;
+	return true;
+}
+
+static bool flirt_stream_parse_tail_bytes(ParseStatus *b, RzVector /*<FlirtStreamTailByte>*/ *out) {
+	rz_vector_clear(out);
+	ut32 n_tail = read_ver_count(b);
+	if (is_status_err_or_eof(b)) {
+		return false;
+	}
+	for (ut32 i = 0; i < n_tail; i++) {
+		FlirtStreamTailByte tb = { 0 };
+		tb.offset = read_ver_varint(b);
+		tb.value = read_byte(b);
+		if (is_status_err_or_eof(b)) {
+			return false;
+		}
+		if (!rz_vector_push(out, &tb)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool flirt_stream_match_leaf(FlirtStreamCtx *ctx, ParseStatus *b, size_t pool_start, size_t pool_count) {
+	ut8 flags = 0;
+	do {
+		ut8 crc_length = read_byte(b);
+		ut16 crc16 = read_short(b);
+		if (is_status_err_or_eof(b)) {
+			RZ_LOG_ERROR("FLIRT: failed to read crc16.\n");
+			return false;
+		}
+
+		const size_t crc_top = ctx->idx_pool_len;
+		for (size_t k = 0; k < pool_count; k++) {
+			ut32 ci = ctx->idx_pool[pool_start + k];
+			FlirtCandidate *cand = &ctx->cands[ci];
+			if (cand->has_match) {
+				continue;
+			}
+			if (crc_length == 0) {
+				if (!flirt_stream_pool_push(ctx, ci)) {
+					return false;
+				}
+				continue;
+			}
+			ut16 cand_crc;
+			if (cand->cached_crc_len == crc_length) {
+				cand_crc = cand->cached_crc16;
+			} else {
+				if (cand->buf_size < RZ_FLIRT_MAX_PRELUDE_SIZE ||
+					(cand->buf_size - RZ_FLIRT_MAX_PRELUDE_SIZE) < crc_length) {
+					continue;
+				}
+				const ut8 *cbuf = flirt_candidate_ensure_bytes(ctx, cand, RZ_FLIRT_MAX_PRELUDE_SIZE + crc_length);
+				if (!cbuf) {
+					if (ctx->io_error) {
+						return false;
+					}
+					continue;
+				}
+				cand_crc = flirt_crc16(cbuf + RZ_FLIRT_MAX_PRELUDE_SIZE, crc_length);
+				cand->cached_crc_len = crc_length;
+				cand->cached_crc16 = cand_crc;
+			}
+			if (cand_crc == crc16) {
+				if (!flirt_stream_pool_push(ctx, ci)) {
+					return false;
+				}
+			}
+		}
+		const size_t n_crc = ctx->idx_pool_len - crc_top;
+		size_t remaining = n_crc;
+
+		do {
+			if (remaining == 0) {
+				if (!flirt_stream_skip_module(b, &flags)) {
+					return false;
+				}
+				continue;
+			}
+			ut32 module_length = read_ver_varint(b);
+			if (is_status_err_or_eof(b)) {
+				RZ_LOG_ERROR("FLIRT: failed to read module length because EOF.\n");
+				return false;
+			}
+			if (!flirt_stream_parse_public_functions(b, &ctx->tmp_pub_funcs, &flags)) {
+				return false;
+			}
+			rz_vector_clear(&ctx->tmp_tail_bytes);
+			if (flags & IDASIG_PARSE_READ_TAIL_BYTES) {
+				if (!flirt_stream_parse_tail_bytes(b, &ctx->tmp_tail_bytes)) {
+					return false;
+				}
+			}
+			if (flags & IDASIG_PARSE_READ_REFERENCED_FUNCTIONS) {
+				if (!flirt_stream_skip_referenced_functions(b)) {
+					return false;
+				}
+			}
+
+			const ut32 begin = RZ_FLIRT_MAX_PRELUDE_SIZE + crc_length;
+			for (size_t k = 0; k < n_crc; k++) {
+				ut32 ci = ctx->idx_pool[crc_top + k];
+				FlirtCandidate *cand = &ctx->cands[ci];
+				if (cand->has_match) {
+					continue;
+				}
+				bool tail_ok = true;
+				FlirtStreamTailByte *tb;
+				rz_vector_foreach (&ctx->tmp_tail_bytes, tb) {
+					if (cand->buf_size > 0 && tb->offset < cand->buf_size && begin <= cand->buf_size - 1 - tb->offset) {
+						ut8 actual = 0;
+						if (!flirt_candidate_read_byte(ctx, cand, begin + tb->offset, &actual) ||
+							actual != tb->value) {
+							tail_ok = false;
+							break;
+						}
+					}
+				}
+				if (!tail_ok) {
+					continue;
+				}
+				cand->has_match = true;
+				cand->match_module_len = module_length;
+				rz_vector_clear(&cand->match_funcs);
+				FlirtMatchedPubFunc *pf;
+				rz_vector_foreach (&ctx->tmp_pub_funcs, pf) {
+					if (!rz_vector_push(&cand->match_funcs, pf)) {
+						return false;
+					}
+				}
+				remaining--;
+			}
+		} while (flags & IDASIG_PARSE_MORE_MODULES_WITH_SAME_CRC);
+		ctx->idx_pool_len = crc_top;
+	} while (flags & IDASIG_PARSE_MORE_MODULES);
+	return true;
+}
+
+static bool flirt_stream_match_tree(FlirtStreamCtx *ctx, ParseStatus *b, ut32 buf_idx, size_t pool_start, size_t pool_count, ut32 depth) {
+	if (depth > FLIRT_MAX_TREE_DEPTH) {
+		RZ_LOG_ERROR("FLIRT: signature tree exceeds maximum depth.\n");
+		return false;
+	}
+	ut32 tree_nodes = read_multiple_bytes(b);
+	if (is_status_err_or_eof(b)) {
+		RZ_LOG_ERROR("FLIRT: failed to read tree node number because EOF.\n");
+		return false;
+	}
+	if (tree_nodes == 0) {
+		if (depth == 0) {
+			return flirt_stream_skip_leaf(b);
+		}
+		return flirt_stream_match_leaf(ctx, b, pool_start, pool_count);
+	}
+
+	ut8 pat[0x40];
+	ut8 mask[0x40];
+	for (ut32 i = 0; i < tree_nodes; i++) {
+		ut8 len = read_byte(b);
+		if (is_status_err_or_eof(b) || len > 0x40) {
+			RZ_LOG_ERROR("FLIRT: failed to read pattern mask length (length %u).\n", len);
+			return false;
+		}
+		ut64 variant_mask = 0;
+		if (!flirt_read_raw_variant_mask(b, len, &variant_mask)) {
+			RZ_LOG_ERROR("FLIRT: failed to read variant mask.\n");
+			return false;
+		}
+		if (len > 0) {
+			ut64 bit = 1ULL << (len - 1);
+			for (ut8 j = 0; j < len; j++, bit >>= 1) {
+				if (variant_mask & bit) {
+					pat[j] = 0;
+					mask[j] = 0;
+				} else {
+					pat[j] = read_byte(b);
+					mask[j] = 0xFF;
+					if (is_status_err_or_eof(b)) {
+						RZ_LOG_ERROR("FLIRT: failed to read pattern.\n");
+						return false;
+					}
+				}
+			}
+		}
+
+		const size_t saved_top = ctx->idx_pool_len;
+		if (depth == 0 && len > 0 && mask[0] == 0xFF) {
+			const ut32 b_start = ctx->bucket_start[pat[0]];
+			const ut32 b_cnt = ctx->bucket_count[pat[0]];
+			for (ut32 k = 0; k < b_cnt; k++) {
+				ut32 ci = ctx->bucket_order[b_start + k];
+				FlirtCandidate *cand = &ctx->cands[ci];
+				if (cand->has_match || len > cand->buf_size) {
+					continue;
+				}
+				if (is_pattern_matching(len, pat, mask, cand->prefix, len)) {
+					if (!flirt_stream_pool_push(ctx, ci)) {
+						return false;
+					}
+				}
+			}
+		} else if (depth == 0) {
+			for (size_t ci = 0; ci < ctx->n_cands; ci++) {
+				FlirtCandidate *cand = &ctx->cands[ci];
+				if (cand->has_match || len > cand->buf_size) {
+					continue;
+				}
+				if (is_pattern_matching(len, pat, mask, cand->prefix, len)) {
+					if (!flirt_stream_pool_push(ctx, (ut32)ci)) {
+						return false;
+					}
+				}
+			}
+		} else {
+			for (size_t k = 0; k < pool_count; k++) {
+				ut32 ci = ctx->idx_pool[pool_start + k];
+				FlirtCandidate *cand = &ctx->cands[ci];
+				if (cand->has_match || len > cand->buf_size || buf_idx > cand->buf_size - len) {
+					continue;
+				}
+				const ut8 *cbuf = flirt_candidate_ensure_bytes(ctx, cand, buf_idx + len);
+				if (!cbuf) {
+					if (ctx->io_error) {
+						return false;
+					}
+					continue;
+				}
+				if (is_pattern_matching(len, pat, mask, cbuf + buf_idx, len)) {
+					if (!flirt_stream_pool_push(ctx, ci)) {
+						return false;
+					}
+				}
+			}
+		}
+
+		const size_t n_matched = ctx->idx_pool_len - saved_top;
+		bool ok;
+		if (n_matched == 0) {
+			ok = flirt_stream_skip_tree(b, depth + 1);
+		} else {
+			ok = flirt_stream_match_tree(ctx, b, buf_idx + len, saved_top, n_matched, depth + 1);
+		}
+		ctx->idx_pool_len = saved_top;
+		if (!ok) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool flirt_apply_matched_candidate(RzAnalysis *analysis, const FlirtCandidate *cand, RZ_NULLABLE const char *lib_name) {
+	RzAnalysisFunction *next_module_function = NULL;
+	ut32 name_index = 0;
+	char raw_name[RZ_FLIRT_NAME_MAX];
+
+	FlirtMatchedPubFunc *flirt_func;
+	rz_vector_foreach (&cand->match_funcs, flirt_func) {
+		if (UT64_ADD_OVFCHK(cand->addr, flirt_func->offset)) {
+			continue;
+		}
+		ut64 target_addr = cand->addr + flirt_func->offset;
+		if (next_module_function && target_addr == next_module_function->addr) {
+			break;
+		}
+		next_module_function = rz_analysis_get_function_at(analysis, target_addr);
+		if (!next_module_function || next_module_function->is_lib ||
+			(next_module_function->name && rz_str_startswith(next_module_function->name, "flirt."))) {
+			continue;
+		}
+		ut64 flirt_fcn_size = cand->match_module_len > flirt_func->offset ? cand->match_module_len - flirt_func->offset : 0;
+		FlirtMatchedPubFunc *next_flirt_func;
+		rz_vector_foreach (&cand->match_funcs, next_flirt_func) {
+			if (!next_flirt_func->is_local && next_flirt_func->offset > flirt_func->offset) {
+				ut64 delta = next_flirt_func->offset - flirt_func->offset;
+				if (!flirt_fcn_size || delta < flirt_fcn_size) {
+					flirt_fcn_size = delta;
+				}
+			}
+		}
+		size_t copy_len = RZ_MIN(flirt_func->name_len, sizeof(raw_name) - 1);
+		memcpy(raw_name, flirt_func->name, copy_len);
+		raw_name[copy_len] = '\0';
+		if (!flirt_apply_single_func(analysis, next_module_function, flirt_fcn_size, raw_name, &name_index, lib_name)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+typedef struct flirt_sig_header_info_t {
+	ut8 version;
+	ut8 arch;
+	ut16 features;
+	size_t body_size;
+} FlirtSigHeaderInfo;
+
+static bool flirt_read_sig_header(RZ_NONNULL RzBuffer *flirt_buf, ut8 expected_arch,
+	RZ_OUT FlirtSigHeaderInfo *hdr_out, RZ_OUT RZ_NULLABLE char **lib_name_out) {
+	ZERO_FILL(*hdr_out);
+	if (lib_name_out) {
+		*lib_name_out = NULL;
+	}
+
+	ut8 version = flirt_parse_version(flirt_buf);
+	if (!version) {
+		return false;
+	}
+	if (version < 5 || version > 10) {
+		RZ_LOG_ERROR("FLIRT: Unsupported flirt signature version\n");
+		return false;
+	}
+
+	idasig_v5_t header = { 0 };
+	if (!parse_v5_header(flirt_buf, &header)) {
+		return false;
+	}
+	if (expected_arch != RZ_FLIRT_SIG_ARCH_ANY && header.arch != expected_arch) {
+		RZ_LOG_ERROR("FLIRT: the binary architecture did not match the .sig one.\n");
+		return false;
+	}
+	if (version >= 6) {
+		idasig_v6_v7_t v6_v7 = { 0 };
+		if (!parse_v6_v7_header(flirt_buf, &v6_v7)) {
+			return false;
+		}
+		if (version >= 8) {
+			idasig_v8_v9_t v8_v9 = { 0 };
+			if (!parse_v8_v9_header(flirt_buf, &v8_v9)) {
+				return false;
+			}
+			if (version >= 10) {
+				idasig_v10_t v10 = { 0 };
+				if (!parse_v10_header(flirt_buf, &v10)) {
+					return false;
+				}
+			}
+		}
+	}
+
+	ut8 name_buf[RZ_FLIRT_LIBRARY_NAME_MAX + 1];
+	if (header.library_name_len > 0 &&
+		rz_buf_read(flirt_buf, name_buf, header.library_name_len) != header.library_name_len) {
+		RZ_LOG_ERROR("FLIRT: failed to read library name\n");
+		return false;
+	}
+	name_buf[header.library_name_len] = '\0';
+
+	ut64 total_size = rz_buf_size(flirt_buf);
+	ut64 cur_pos = rz_buf_tell(flirt_buf);
+	if (total_size == UT64_MAX || cur_pos > total_size || (total_size - cur_pos) > INT_MAX) {
+		RZ_LOG_ERROR("FLIRT: invalid signature body size\n");
+		return false;
+	}
+	size_t body_size = (size_t)(total_size - cur_pos);
+	if ((header.features & IDASIG_FEATURE_COMPRESSED) && body_size == 0) {
+		RZ_LOG_ERROR("FLIRT: empty compressed signature body.\n");
+		return false;
+	}
+
+	if (lib_name_out) {
+		*lib_name_out = rz_str_dup((const char *)name_buf);
+		if (!*lib_name_out) {
+			return false;
+		}
+	}
+	hdr_out->version = version;
+	hdr_out->arch = header.arch;
+	hdr_out->features = header.features;
+	hdr_out->body_size = body_size;
+	return true;
+}
+
+static bool flirt_read_sig_body(RZ_NONNULL RzBuffer *flirt_buf, RZ_NONNULL const FlirtSigHeaderInfo *hdr,
+	RZ_OUT ut8 **payload_out, RZ_OUT size_t *payload_size_out) {
+	*payload_out = NULL;
+	*payload_size_out = 0;
+
+	size_t size = hdr->body_size;
+	ut8 *buf = size ? malloc(size) : NULL;
+	if (size && !buf) {
+		RZ_LOG_ERROR("FLIRT: failed to allocate buffer for signature body\n");
+		return false;
+	}
+	if (size && rz_buf_read(flirt_buf, buf, size) != (st64)size) {
+		RZ_LOG_ERROR("FLIRT: failed to read signature body\n");
+		free(buf);
+		return false;
+	}
+
+	if (hdr->features & IDASIG_FEATURE_COMPRESSED) {
+		int decompressed_size = 0;
+		ut8 *decompressed_buf = NULL;
+		if (hdr->version >= 5 && hdr->version < 7) {
+			decompressed_buf = rz_inflate_ignore_header(buf, (int)size, NULL, &decompressed_size);
+		} else {
+			decompressed_buf = rz_inflate(buf, (int)size, NULL, &decompressed_size);
+		}
+		free(buf);
+		if (!decompressed_buf || decompressed_size < 0) {
+			RZ_LOG_ERROR("FLIRT: Failed to decompress buffer.\n");
+			free(decompressed_buf);
+			return false;
+		}
+		buf = decompressed_buf;
+		size = (size_t)decompressed_size;
+	}
+
+	*payload_out = buf;
+	*payload_size_out = size;
+	return true;
+}
+
+static bool flirt_read_sig_payload(RZ_NONNULL RzBuffer *flirt_buf, ut8 expected_arch,
+	RZ_OUT ut8 **payload_out, RZ_OUT size_t *payload_size_out,
+	RZ_OUT ut8 *version_out, RZ_OUT RZ_NULLABLE ut8 *arch_out,
+	RZ_OUT RZ_NULLABLE char **lib_name_out) {
+	*payload_out = NULL;
+	*payload_size_out = 0;
+	*version_out = 0;
+	if (arch_out) {
+		*arch_out = 0;
+	}
+	if (lib_name_out) {
+		*lib_name_out = NULL;
+	}
+	FlirtSigHeaderInfo hdr;
+	char *lib_name = NULL;
+	if (!flirt_read_sig_header(flirt_buf, expected_arch, &hdr, lib_name_out ? &lib_name : NULL)) {
+		return false;
+	}
+	if (!flirt_read_sig_body(flirt_buf, &hdr, payload_out, payload_size_out)) {
+		free(lib_name);
+		return false;
+	}
+	*version_out = hdr.version;
+	if (arch_out) {
+		*arch_out = hdr.arch;
+	}
+	if (lib_name_out) {
+		*lib_name_out = lib_name;
+	}
+	return true;
+}
+
+static bool flirt_apply_compressed(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL RzBuffer *flirt_buf, ut8 expected_arch, RZ_NULLABLE const char *lib_name) {
+	RzList *fcns = rz_analysis_function_list(analysis);
+	RzIOBind *iob = rz_analysis_get_io_bind(analysis);
+	RzFlagBind *flb = rz_analysis_get_flag_bind(analysis);
+
+	size_t n_cands = 0;
+	RzListIter *it_func = NULL;
+	RzAnalysisFunction *func = NULL;
+	rz_list_foreach (fcns, it_func, func) {
+		if (func->is_lib || (func->name && rz_str_startswith(func->name, "flirt."))) {
+			continue;
+		}
+		n_cands++;
+	}
+
+	FlirtSigHeaderInfo hdr;
+	if (!flirt_read_sig_header(flirt_buf, expected_arch, &hdr, NULL)) {
+		return false;
+	}
+	if (n_cands == 0) {
+		return true;
+	}
+
+	ut8 *payload = NULL;
+	size_t payload_size = 0;
+	if (!flirt_read_sig_body(flirt_buf, &hdr, &payload, &payload_size)) {
+		return false;
+	}
+	ut8 version = hdr.version;
+
+	bool ret = false;
+	FlirtStreamCtx ctx = { 0 };
+	ctx.analysis = analysis;
+	ctx.iob = iob;
+	rz_vector_init(&ctx.tmp_pub_funcs, sizeof(FlirtMatchedPubFunc), NULL, NULL);
+	rz_vector_init(&ctx.tmp_tail_bytes, sizeof(FlirtStreamTailByte), NULL, NULL);
+	ctx.cands = RZ_NEWS0(FlirtCandidate, n_cands);
+	ctx.bucket_order = RZ_NEWS(ut32, n_cands);
+	if (!ctx.cands || !ctx.bucket_order) {
+		goto exit;
+	}
+
+	size_t idx = 0;
+	rz_list_foreach (fcns, it_func, func) {
+		if (func->is_lib || (func->name && rz_str_startswith(func->name, "flirt."))) {
+			continue;
+		}
+		ut64 func_size = rz_analysis_function_linear_size(func);
+		if (func_size > INT_MAX) {
+			RZ_LOG_WARN("FLIRT: Skipping oversized function %s at 0x%" PFMT64x "\n", func->name, func->addr);
+			continue;
+		}
+		FlirtCandidate *cand = &ctx.cands[idx];
+		ut32 prefix_read = (ut32)RZ_MIN(func_size, FLIRT_PREFIX_CACHE_SIZE);
+		if (prefix_read > 0 && !iob->read_at(iob->io, func->addr, cand->prefix, (int)prefix_read)) {
+			RZ_LOG_WARN("FLIRT: Skipping unreadable function %s at 0x%" PFMT64x "\n", func->name, func->addr);
+			memset(cand->prefix, 0, sizeof(cand->prefix));
+			continue;
+		}
+		cand->addr = func->addr;
+		cand->func_size = func_size;
+		cand->buf_size = (ut32)RZ_MAX(func_size, RZ_FLIRT_MAX_PRELUDE_SIZE);
+		cand->max_readable_len = cand->buf_size;
+		rz_vector_init(&cand->match_funcs, sizeof(FlirtMatchedPubFunc), NULL, NULL);
+		ctx.bucket_count[cand->prefix[0]]++;
+		idx++;
+	}
+	ctx.n_cands = idx;
+	if (ctx.n_cands == 0) {
+		ret = true;
+		goto exit;
+	}
+
+	ut32 running = 0;
+	ut32 bucket_cursor[256];
+	for (ut32 b = 0; b < 256; b++) {
+		ctx.bucket_start[b] = running;
+		bucket_cursor[b] = running;
+		running += ctx.bucket_count[b];
+	}
+	for (size_t i = 0; i < ctx.n_cands; i++) {
+		ut8 b0 = ctx.cands[i].prefix[0];
+		ctx.bucket_order[bucket_cursor[b0]++] = (ut32)i;
+	}
+
+	ParseStatus ps = {
+		.data = payload,
+		.size = payload_size,
+		.pos = 0,
+		.eof = false,
+		.error = false,
+		.version = version,
+	};
+	if (!flirt_stream_match_tree(&ctx, &ps, 0, 0, ctx.n_cands, 0)) {
+		goto exit;
+	}
+
+	flb->push_fs(flb->f, "flirt");
+	ret = true;
+	for (size_t i = 0; i < ctx.n_cands; i++) {
+		FlirtCandidate *cand = &ctx.cands[i];
+		if (!cand->has_match) {
+			continue;
+		}
+		RzAnalysisFunction *cur = rz_analysis_get_function_at(analysis, cand->addr);
+		if (!cur || cur->is_lib || (cur->name && rz_str_startswith(cur->name, "flirt."))) {
+			continue;
+		}
+		if (!flirt_apply_matched_candidate(analysis, cand, lib_name)) {
+			ret = false;
+			break;
+		}
+	}
+	flb->pop_fs(flb->f);
+
+exit:
+	flirt_stream_ctx_fini(&ctx);
+	free(payload);
+	return ret;
+}
+
 /**
  * \brief Parses the RzBuffer containing a FLIRT structure and returns an RzFlirtNode
  *
@@ -1200,117 +2192,26 @@ exit:
 RZ_API RZ_OWN RzFlirtNode *rz_sign_flirt_parse_compressed_pattern_from_buffer(RZ_NONNULL RzBuffer *flirt_buf, ut8 expected_arch, RZ_NULLABLE RzFlirtInfo *info) {
 	rz_return_val_if_fail(flirt_buf && expected_arch <= RZ_FLIRT_SIG_ARCH_ANY, NULL);
 
-	ut8 *name = NULL;
-	ut8 *buf = NULL, *decompressed_buf = NULL;
-	RzBuffer *rz_buf = NULL;
-	int size, decompressed_size;
+	char *name = NULL;
+	ut8 *buf = NULL;
+	size_t size = 0;
+	ut8 version = 0;
+	ut8 arch = 0;
 	RzFlirtNode *node = NULL;
 	RzFlirtNode *ret = NULL;
-	idasig_v5_t *header = NULL;
-	idasig_v6_v7_t *v6_v7 = NULL;
-	idasig_v8_v9_t *v8_v9 = NULL;
-	idasig_v10_t *v10 = NULL;
 
-	ParseStatus ps = { 0 };
-
-	if (!(ps.version = flirt_parse_version(flirt_buf))) {
+	if (!flirt_read_sig_payload(flirt_buf, expected_arch, &buf, &size, &version, &arch, info ? &name : NULL)) {
 		goto exit;
 	}
 
-	if (ps.version < 5 || ps.version > 10) {
-		RZ_LOG_ERROR("FLIRT: Unsupported flirt signature version\n");
-		goto exit;
-	}
-
-	if (!(header = RZ_NEW0(idasig_v5_t))) {
-		goto exit;
-	}
-
-	parse_v5_header(flirt_buf, header);
-
-	if (expected_arch != RZ_FLIRT_SIG_ARCH_ANY && header->arch != expected_arch) {
-		RZ_LOG_ERROR("FLIRT: the binary architecture did not match the .sig one.\n");
-		goto exit;
-	}
-
-	if (ps.version >= 6) {
-		if (!(v6_v7 = RZ_NEW0(idasig_v6_v7_t))) {
-			goto exit;
-		}
-		if (!parse_v6_v7_header(flirt_buf, v6_v7)) {
-			goto exit;
-		}
-
-		if (ps.version >= 8) {
-			if (!(v8_v9 = RZ_NEW0(idasig_v8_v9_t))) {
-				goto exit;
-			}
-			if (!parse_v8_v9_header(flirt_buf, v8_v9)) {
-				goto exit;
-			}
-
-			if (ps.version >= 10) {
-				if (!(v10 = RZ_NEW0(idasig_v10_t))) {
-					goto exit;
-				}
-				if (!parse_v10_header(flirt_buf, v10)) {
-					goto exit;
-				}
-			}
-		}
-	}
-
-	name = malloc(header->library_name_len + 1);
-	if (!name) {
-		RZ_LOG_ERROR("FLIRT: failed to allocate library name\n");
-		goto exit;
-	}
-
-	if (rz_buf_read(flirt_buf, name, header->library_name_len) != header->library_name_len) {
-		RZ_LOG_ERROR("FLIRT: failed to read library name\n");
-		goto exit;
-	}
-
-	name[header->library_name_len] = '\0';
-
-	size = rz_buf_size(flirt_buf) - rz_buf_tell(flirt_buf);
-	buf = malloc(size);
-	if (!buf) {
-		RZ_LOG_ERROR("FLIRT: failed to allocate buffer for signature body\n");
-		goto exit;
-	}
-
-	if (rz_buf_read(flirt_buf, buf, size) != size) {
-		RZ_LOG_ERROR("FLIRT: failed to read signature body\n");
-		goto exit;
-	}
-
-	if (header->features & IDASIG_FEATURE_COMPRESSED) {
-		if (ps.version >= 5 && ps.version < 7) {
-			if (!(decompressed_buf = rz_inflate_ignore_header(buf, size, NULL, &decompressed_size))) {
-				RZ_LOG_ERROR("FLIRT: Failed to decompress buffer.\n");
-				goto exit;
-			}
-		} else if (ps.version >= 7) {
-			if (!(decompressed_buf = rz_inflate(buf, size, NULL, &decompressed_size))) {
-				RZ_LOG_ERROR("FLIRT: Failed to decompress buffer.\n");
-				goto exit;
-			}
-		} else {
-			RZ_LOG_ERROR("FLIRT: Sorry we do not support compressed signatures with version %d.\n", ps.version);
-			goto exit;
-		}
-
-		RZ_FREE(buf);
-		buf = decompressed_buf;
-		size = decompressed_size;
-	}
-	rz_buf = rz_buf_new_with_pointers(buf, size, false);
-	if (!rz_buf) {
-		RZ_LOG_ERROR("FLIRT: failed to allocate new RzBuffer\n");
-		goto exit;
-	}
-	ps.buffer = rz_buf;
+	ParseStatus ps = {
+		.data = buf,
+		.size = size,
+		.pos = 0,
+		.eof = false,
+		.error = false,
+		.version = version,
+	};
 
 	if (!(node = RZ_NEW0(RzFlirtNode))) {
 		RZ_LOG_ERROR("FLIRT: failed to allocate root RzFlirtNode\n");
@@ -1325,20 +2226,15 @@ RZ_API RZ_OWN RzFlirtNode *rz_sign_flirt_parse_compressed_pattern_from_buffer(RZ
 
 	if (info && ret) {
 		info->type = RZ_FLIRT_FILE_TYPE_SIG;
-		info->u.sig.version = ps.version;
-		info->u.sig.architecture = header->arch;
+		info->u.sig.version = version;
+		info->u.sig.architecture = arch;
 		info->u.sig.n_modules = rz_sign_flirt_node_count_nodes(ret);
-		info->u.sig.name = (char *)name;
+		info->u.sig.name = name;
 		name = NULL;
 	}
 
 exit:
 	free(buf);
-	rz_buf_free(rz_buf);
-	free(header);
-	free(v6_v7);
-	free(v8_v9);
-	free(v10);
 	free(name);
 	return ret;
 }
@@ -1380,12 +2276,18 @@ RZ_API bool rz_sign_flirt_apply(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL cons
 		return false;
 	}
 
-	if (!strcmp(extension, ".pat")) {
-		node = rz_sign_flirt_parse_string_pattern_from_buffer(flirt_buf, RZ_FLIRT_NODE_OPTIMIZE_NONE, NULL);
-	} else {
-		node = rz_sign_flirt_parse_compressed_pattern_from_buffer(flirt_buf, expected_arch, NULL);
+	if (!strcmp(extension, ".sig")) {
+		char *lib_name = flirt_lib_name_from_path(flirt_file);
+		bool ok = flirt_apply_compressed(analysis, flirt_buf, expected_arch, lib_name);
+		free(lib_name);
+		rz_buf_free(flirt_buf);
+		if (!ok) {
+			RZ_LOG_ERROR("FLIRT: We encountered an error while parsing the file %s. Sorry.\n", flirt_file);
+		}
+		return ok;
 	}
 
+	node = rz_sign_flirt_parse_string_pattern_from_buffer(flirt_buf, RZ_FLIRT_NODE_OPTIMIZE_NONE, NULL);
 	rz_buf_free(flirt_buf);
 	if (node) {
 		char *lib_name = flirt_lib_name_from_path(flirt_file);
