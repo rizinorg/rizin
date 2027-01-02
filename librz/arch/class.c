@@ -1402,6 +1402,461 @@ rz_analysis_class_get_inheritance_graph_by_name(
 	return graph;
 }
 
+static RZ_OWN char *class_sanitize_c_ident(const char *name) {
+	if (RZ_STR_ISEMPTY(name)) {
+		return rz_str_dup("_anon");
+	}
+	RzStrBuf *sb = rz_strbuf_new(NULL);
+	if (!sb) {
+		return NULL;
+	}
+	if (IS_DIGIT(name[0])) {
+		rz_strbuf_append(sb, "_");
+	}
+	for (const char *p = name; *p; p++) {
+		char c = *p;
+		if (IS_ALPHANUM(c) || c == '_') {
+			rz_strbuf_append_n(sb, &c, 1);
+		} else {
+			rz_strbuf_append(sb, "_");
+		}
+	}
+	return rz_strbuf_drain(sb);
+}
+
+static RZ_OWN RzType *class_make_void_ptr_type(void) {
+	RzType *void_t = RZ_NEW0(RzType);
+	if (!void_t) {
+		return NULL;
+	}
+	void_t->kind = RZ_TYPE_KIND_IDENTIFIER;
+	void_t->identifier.kind = RZ_TYPE_IDENTIFIER_KIND_UNSPECIFIED;
+	void_t->identifier.name = rz_str_dup("void");
+	RzType *ptr_t = RZ_NEW0(RzType);
+	if (!ptr_t) {
+		rz_type_free(void_t);
+		return NULL;
+	}
+	ptr_t->kind = RZ_TYPE_KIND_POINTER;
+	ptr_t->pointer.type = void_t;
+	return ptr_t;
+}
+
+static int struct_member_offset_cmp(const void *a, const void *b) {
+	const RzTypeStructMember *ma = a;
+	const RzTypeStructMember *mb = b;
+	if (ma->offset < mb->offset) {
+		return -1;
+	}
+	if (ma->offset > mb->offset) {
+		return 1;
+	}
+	return 0;
+}
+
+static void class_save_or_replace_struct(RzTypeDB *typedb, RZ_OWN RzBaseType *bt) {
+	rz_type_db_update_base_type(typedb, bt);
+}
+
+#define CLASS_VTABLE_MAX_SLOTS 4096
+
+static ut64 class_saturating_add(ut64 a, ut64 b) {
+	return UT64_ADD_OVFCHK(a, b) ? UT64_MAX : a + b;
+}
+
+static ut64 class_bytes_to_bits(ut64 bytes) {
+	return UT64_MUL_OVFCHK(bytes, 8) ? UT64_MAX : bytes * 8;
+}
+
+static RZ_OWN char *class_build_vtable_struct(RzAnalysis *analysis, const char *class_name, const char *cls_ident, const RzAnalysisVTable *vt, RzVector /*<RzAnalysisMethod>*/ *methods) {
+	RzTypeDB *typedb = rz_analysis_get_type_db(analysis);
+	if (!typedb) {
+		return NULL;
+	}
+	ut64 ptr_sz = analysis->bits > 0 ? (ut64)(analysis->bits / 8) : 8;
+	char *vt_name = vt->offset > 0
+		? rz_str_newf("%s_vtable_0x%" PFMT64x, cls_ident, vt->offset)
+		: rz_str_newf("%s_vtable", cls_ident);
+	if (!vt_name) {
+		return NULL;
+	}
+
+	RzBaseType *vbt = rz_type_base_type_new(RZ_BASE_TYPE_KIND_STRUCT);
+	if (!vbt) {
+		free(vt_name);
+		return NULL;
+	}
+	vbt->name = rz_str_dup(vt_name);
+	if (!vbt->name) {
+		rz_type_base_type_free(vbt);
+		free(vt_name);
+		return NULL;
+	}
+
+	RzSetU *used_offsets = rz_set_u_new();
+	RzSetS *used_names = rz_set_s_new(HT_STR_DUP);
+	ut64 max_end = vt->size;
+
+	if (vt->offset == 0 && methods) {
+		RzAnalysisMethod *m;
+		rz_vector_foreach (methods, m) {
+			if (m->vtable_offset < 0) {
+				continue;
+			}
+			ut64 off = (ut64)m->vtable_offset;
+			if ((ut64)(size_t)off != off) {
+				continue;
+			}
+			if (used_offsets && rz_set_u_contains(used_offsets, off)) {
+				continue;
+			}
+			if (used_offsets) {
+				rz_set_u_add(used_offsets, off);
+			}
+			char *raw_m = class_sanitize_c_ident(RZ_STR_ISNOTEMPTY(m->real_name) ? m->real_name : m->name);
+			char *mname = raw_m;
+			if (used_names && mname && rz_set_s_contains(used_names, mname)) {
+				mname = rz_str_newf("%s_0x%" PFMT64x, raw_m, off);
+				free(raw_m);
+			}
+			if (used_names && mname) {
+				rz_set_s_add(used_names, mname);
+			}
+			RzTypeStructMember memb = {
+				.name = mname,
+				.type = class_make_void_ptr_type(),
+				.offset = (size_t)off,
+				.size = 0,
+			};
+			if (memb.name && memb.type) {
+				rz_vector_push(&vbt->struct_data.members, &memb);
+			} else {
+				free(memb.name);
+				rz_type_free(memb.type);
+			}
+			ut64 end = class_saturating_add(off, ptr_sz);
+			if (end > max_end) {
+				max_end = end;
+			}
+		}
+	}
+
+	// Fill any remaining vtable slots by byte stride so empty/secondary vtables still expose typed slots
+	if (vt->size > 0 && ptr_sz > 0) {
+		ut64 max_slots = vt->size / ptr_sz;
+		if (vt->size % ptr_sz != 0 && max_slots < CLASS_VTABLE_MAX_SLOTS) {
+			max_slots++;
+		}
+		if (max_slots > CLASS_VTABLE_MAX_SLOTS) {
+			max_slots = CLASS_VTABLE_MAX_SLOTS;
+		}
+		for (ut64 slot = 0; slot < max_slots; slot++) {
+			ut64 off = slot * ptr_sz;
+			if (used_offsets && rz_set_u_contains(used_offsets, off)) {
+				continue;
+			}
+			RzTypeStructMember memb = {
+				.name = rz_str_newf("slot_0x%" PFMT64x, off),
+				.type = class_make_void_ptr_type(),
+				.offset = (size_t)off,
+				.size = 0,
+			};
+			if (memb.name && memb.type) {
+				rz_vector_push(&vbt->struct_data.members, &memb);
+			} else {
+				free(memb.name);
+				rz_type_free(memb.type);
+			}
+		}
+	}
+
+	rz_set_u_free(used_offsets);
+	rz_set_s_free(used_names);
+	if (rz_vector_len(&vbt->struct_data.members) > 1) {
+		qsort(vbt->struct_data.members.a, rz_vector_len(&vbt->struct_data.members),
+			sizeof(RzTypeStructMember), struct_member_offset_cmp);
+	}
+	vbt->size = class_bytes_to_bits(max_end > 0 ? max_end : ptr_sz);
+	class_save_or_replace_struct(typedb, vbt);
+	(void)class_name;
+	return vt_name;
+}
+
+static bool class_to_type_recursive(RzAnalysis *analysis, const char *class_name, RzSetS *visited, RzSetS *in_stack) {
+	RzTypeDB *typedb = rz_analysis_get_type_db(analysis);
+	if (!typedb || !rz_analysis_class_exists(analysis, class_name)) {
+		return false;
+	}
+	if (rz_set_s_contains(visited, class_name)) {
+		return true;
+	}
+	rz_set_s_add(visited, class_name);
+	rz_set_s_add(in_stack, class_name);
+
+	char *cls_ident = class_sanitize_c_ident(class_name);
+	if (!cls_ident) {
+		rz_set_s_delete(in_stack, class_name);
+		return false;
+	}
+	ut64 ptr_sz = analysis->bits > 0 ? (ut64)(analysis->bits / 8) : 8;
+
+	// 1. Materialize direct base classes first so nested base structs exist
+	RzVector *bases = rz_analysis_class_base_get_all(analysis, class_name);
+	if (bases) {
+		RzAnalysisBaseClass *b;
+		rz_vector_foreach (bases, b) {
+			if (RZ_STR_ISNOTEMPTY(b->class_name) && !rz_set_s_contains(in_stack, b->class_name)) {
+				class_to_type_recursive(analysis, b->class_name, visited, in_stack);
+			}
+		}
+	}
+
+	// 2. Materialize vtable structs for this class
+	RzVector *vtables = rz_analysis_class_vtable_get_all(analysis, class_name);
+	RzVector *methods = rz_analysis_class_method_get_all(analysis, class_name);
+
+	RzBaseType *bt = rz_type_base_type_new(RZ_BASE_TYPE_KIND_STRUCT);
+	if (!bt) {
+		free(cls_ident);
+		rz_vector_free(bases);
+		rz_vector_free(vtables);
+		rz_vector_free(methods);
+		rz_set_s_delete(in_stack, class_name);
+		return false;
+	}
+	bt->name = rz_str_dup(cls_ident);
+	if (!bt->name) {
+		rz_type_base_type_free(bt);
+		free(cls_ident);
+		rz_vector_free(bases);
+		rz_vector_free(vtables);
+		rz_vector_free(methods);
+		rz_set_s_delete(in_stack, class_name);
+		return false;
+	}
+
+	RzSetU *used_offsets = rz_set_u_new();
+	ut64 max_end = 0;
+
+	// Embed direct base class structs at their offsets
+	if (bases) {
+		RzAnalysisBaseClass *b;
+		rz_vector_foreach (bases, b) {
+			if (RZ_STR_ISEMPTY(b->class_name) || rz_set_s_contains(in_stack, b->class_name)) {
+				continue;
+			}
+			if ((ut64)(size_t)b->offset != b->offset) {
+				continue;
+			}
+			char *base_ident = class_sanitize_c_ident(b->class_name);
+			if (!base_ident) {
+				continue;
+			}
+			if (RZ_STR_EQ(base_ident, cls_ident)) {
+				free(base_ident);
+				continue;
+			}
+			RzBaseType *base_bt = rz_type_db_get_struct(typedb, base_ident);
+			if (base_bt && (!used_offsets || !rz_set_u_contains(used_offsets, b->offset))) {
+				if (used_offsets) {
+					rz_set_u_add(used_offsets, b->offset);
+				}
+				RzType *btype = rz_type_identifier_of_base_type(typedb, base_bt, false);
+				RzTypeStructMember memb = {
+					.name = rz_str_newf("base_%s", base_ident),
+					.type = btype,
+					.offset = (size_t)b->offset,
+					.size = 0,
+				};
+				if (memb.name && memb.type) {
+					rz_vector_push(&bt->struct_data.members, &memb);
+					ut64 bsz = base_bt->size >= 8 ? (base_bt->size / 8) : ptr_sz;
+					ut64 end = class_saturating_add(b->offset, bsz);
+					if (end > max_end) {
+						max_end = end;
+					}
+				} else {
+					free(memb.name);
+					rz_type_free(memb.type);
+				}
+			}
+			free(base_ident);
+		}
+	}
+
+	// Build vtable structs and add vptr fields at offsets not already covered by an embedded base
+	if (vtables) {
+		RzAnalysisVTable *vt;
+		rz_vector_foreach (vtables, vt) {
+			char *vt_name = class_build_vtable_struct(analysis, class_name, cls_ident, vt, methods);
+			if (!vt_name) {
+				continue;
+			}
+			if ((ut64)(size_t)vt->offset == vt->offset && (!used_offsets || !rz_set_u_contains(used_offsets, vt->offset))) {
+				if (used_offsets) {
+					rz_set_u_add(used_offsets, vt->offset);
+				}
+				RzBaseType *vbt = rz_type_db_get_struct(typedb, vt_name);
+				RzType *vptr_t = vbt ? rz_type_pointer_of_base_type(typedb, vbt, false) : class_make_void_ptr_type();
+				RzTypeStructMember memb = {
+					.name = vt->offset > 0 ? rz_str_newf("vptr_0x%" PFMT64x, vt->offset) : rz_str_dup("vptr"),
+					.type = vptr_t,
+					.offset = (size_t)vt->offset,
+					.size = 0,
+				};
+				if (memb.name && memb.type) {
+					rz_vector_push(&bt->struct_data.members, &memb);
+					ut64 end = class_saturating_add(vt->offset, ptr_sz);
+					if (end > max_end) {
+						max_end = end;
+					}
+				} else {
+					free(memb.name);
+					rz_type_free(memb.type);
+				}
+			}
+			free(vt_name);
+		}
+	}
+
+	if (rz_vector_len(&bt->struct_data.members) > 1) {
+		qsort(bt->struct_data.members.a, rz_vector_len(&bt->struct_data.members),
+			sizeof(RzTypeStructMember), struct_member_offset_cmp);
+	}
+	bt->size = class_bytes_to_bits(max_end > 0 ? max_end : ptr_sz);
+	class_save_or_replace_struct(typedb, bt);
+
+	rz_set_u_free(used_offsets);
+	rz_vector_free(bases);
+	rz_vector_free(vtables);
+	rz_vector_free(methods);
+	free(cls_ident);
+	rz_set_s_delete(in_stack, class_name);
+	return true;
+}
+
+/**
+ * \brief Synthesize C struct types for \p class_name (and its vtables and direct base classes)
+ *        into RzTypeDB so disasm, type commands, and decompilers can inspect class layouts.
+ */
+RZ_API bool rz_analysis_class_to_type(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const char *class_name) {
+	rz_return_val_if_fail(analysis && class_name, false);
+	RzSetS *visited = rz_set_s_new(HT_STR_DUP);
+	RzSetS *in_stack = rz_set_s_new(HT_STR_DUP);
+	if (!visited || !in_stack) {
+		rz_set_s_free(visited);
+		rz_set_s_free(in_stack);
+		return false;
+	}
+	bool ok = class_to_type_recursive(analysis, class_name, visited, in_stack);
+	rz_set_s_free(visited);
+	rz_set_s_free(in_stack);
+	return ok;
+}
+
+static RZ_BORROW RzAnalysisVar *class_function_find_arg0(RzAnalysis *analysis, RzAnalysisFunction *fcn) {
+	const char *arg0_loc = fcn->cc ? rz_analysis_cc_arg(analysis, fcn->cc, 0) : NULL;
+	const bool expect_reg = RZ_STR_ISNOTEMPTY(arg0_loc) && !rz_str_startswith(arg0_loc, "stack");
+	RzAnalysisVar *first_other = NULL;
+	void **it;
+	rz_pvector_foreach (&fcn->vars, it) {
+		RzAnalysisVar *var = *it;
+		if (var->storage.type == RZ_ANALYSIS_VAR_STORAGE_REG) {
+			// Match cc arg0 register directly as well so conventions missing cc.<name>.maxargs
+			// (such as x86-32 cdecl-thiscall-ms) still locate their existing register arg0.
+			if ((expect_reg && RZ_STR_EQ(var->storage.reg, arg0_loc)) ||
+				(rz_analysis_var_is_arg(var) && rz_analysis_var_get_argnum(var) == 0)) {
+				return var;
+			}
+		} else if (!expect_reg && !first_other && rz_analysis_var_is_arg(var)) {
+			first_other = var;
+		}
+	}
+	return first_other;
+}
+
+/**
+ * \brief Synthesize class/vtable structs for \p class_name and type the `this`/`self` argument
+ *        (arg0) of all recovered member functions, constructors, and destructors.
+ * \return Number of functions whose `this`/`self` argument was typed.
+ */
+RZ_API ut64 rz_analysis_class_apply_method_types(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const char *class_name) {
+	rz_return_val_if_fail(analysis && class_name, 0);
+	if (!rz_analysis_class_to_type(analysis, class_name)) {
+		return 0;
+	}
+	RzTypeDB *typedb = rz_analysis_get_type_db(analysis);
+	char *cls_ident = class_sanitize_c_ident(class_name);
+	if (!typedb || !cls_ident) {
+		free(cls_ident);
+		return 0;
+	}
+	RzBaseType *cls_bt = rz_type_db_get_struct(typedb, cls_ident);
+	free(cls_ident);
+	if (!cls_bt) {
+		return 0;
+	}
+
+	RzBinObject *bin_obj = analysis->binb.bin ? rz_bin_cur_object(analysis->binb.bin) : NULL;
+	const bool use_self = bin_obj && (bin_obj->lang == RZ_BIN_LANGUAGE_OBJC || bin_obj->lang == RZ_BIN_LANGUAGE_SWIFT);
+	const char *this_name = use_self ? "self" : "this";
+
+	RzVector *methods = rz_analysis_class_method_get_all(analysis, class_name);
+	if (!methods) {
+		return 0;
+	}
+	ut64 typed = 0;
+	RzAnalysisMethod *meth;
+	rz_vector_foreach (methods, meth) {
+		if (!meth->addr || meth->addr == UT64_MAX) {
+			continue;
+		}
+		RzAnalysisFunction *fcn = rz_analysis_get_function_at(analysis, meth->addr);
+		if (!fcn) {
+			continue;
+		}
+		if (analysis->bits == 32 && analysis->cpp_abi == RZ_ANALYSIS_CPP_ABI_MSVC &&
+			(!fcn->cc || RZ_STR_EQ(fcn->cc, "cdecl")) &&
+			rz_analysis_cc_exist(analysis, "cdecl-thiscall-ms")) {
+			fcn->cc = rz_str_constpool_get(&analysis->constpool, "cdecl-thiscall-ms");
+		}
+		RzAnalysisVar *arg0 = class_function_find_arg0(analysis, fcn);
+		if (!arg0 && fcn->cc) {
+			const char *reg_name = rz_analysis_cc_arg(analysis, fcn->cc, 0);
+			if (RZ_STR_ISNOTEMPTY(reg_name) && !rz_str_startswith(reg_name, "stack") &&
+				analysis->reg && rz_reg_get(analysis->reg, reg_name, -1)) {
+				RzAnalysisVarStorage sto = {
+					.type = RZ_ANALYSIS_VAR_STORAGE_REG,
+					.reg = reg_name,
+				};
+				RzType *this_t = rz_type_pointer_of_base_type(typedb, cls_bt, false);
+				if (this_t) {
+					arg0 = rz_analysis_function_set_var(fcn, &sto, this_t, 0, this_name);
+					rz_type_free(this_t);
+					if (arg0) {
+						arg0->kind = RZ_ANALYSIS_VAR_KIND_FORMAL_PARAMETER;
+						typed++;
+					}
+				}
+				continue;
+			}
+		}
+		if (!arg0) {
+			continue;
+		}
+		RzType *this_t = rz_type_pointer_of_base_type(typedb, cls_bt, false);
+		if (this_t) {
+			rz_analysis_var_set_type(arg0, this_t, true);
+			if (arg0->name && rz_str_startswith(arg0->name, "arg")) {
+				rz_analysis_var_rename(arg0, this_name, false);
+			}
+			typed++;
+		}
+	}
+	rz_vector_free(methods);
+	return typed;
+}
+
 RZ_API void rz_analysis_class_recover_all(RzAnalysis *analysis) {
 	rz_analysis_class_recover_from_rzbin(analysis);
 	rz_analysis_rtti_recover_all(analysis);
