@@ -529,6 +529,36 @@ static bool test_dwarf_variable_by_offset_reallocation(void) {
 	mu_end;
 }
 
+static bool test_dwarf_addr_get(void) {
+	ut8 d[24] = { 0 };
+	rz_write_le32(d, 20); // unit_length
+	rz_write_le16(d + 4, 5); // DWARF version
+	d[6] = 8; // address_size
+	rz_write_le64(d + 8, 0x1111111111111111ULL); // entry 0
+	rz_write_le64(d + 16, 0x2222222222222222ULL); // entry 1
+
+	RzBinDwarfAddr *a = rz_bin_dwarf_addr_new(
+		RzBinEndianReader_new(d, sizeof(d), false, false, NULL));
+	mu_assert_notnull(a, "addr");
+	ut64 v = 0;
+
+	mu_assert_true(rz_bin_dwarf_addr_get(a, &v, 8, 8, 0), "index 0");
+	mu_assert_eq(v, 0x1111111111111111ULL, "entry 0");
+	mu_assert_false(rz_bin_dwarf_addr_get(a, &v, 8, 8, 0x1000000000000000ULL), "negative seek offset");
+	mu_assert_true(rz_bin_dwarf_addr_get(a, &v, 8, 8, 1), "index 1");
+	mu_assert_eq(v, 0x2222222222222222ULL, "entry 1");
+
+	mu_assert_false(rz_bin_dwarf_addr_get(a, &v, 8, 8, 2), "just past end");
+	mu_assert_false(rz_bin_dwarf_addr_get(a, &v, 8, 8, 0x1fffffffffffffffULL), "wraps to header");
+	mu_assert_false(rz_bin_dwarf_addr_get(a, &v, 8, 8, 0x2000000000000000ULL), "wraps to entry 0");
+	mu_assert_false(rz_bin_dwarf_addr_get(a, &v, 0, 8, 0), "zero address size");
+	mu_assert_false(rz_bin_dwarf_addr_get(a, &v, 8, 25, 0), "base past end");
+	mu_assert_false(rz_bin_dwarf_addr_get(a, &v, 8, 20, 0), "partial entry");
+
+	rz_bin_dwarf_addr_free(a);
+	mu_end;
+}
+
 static bool all_tests(void) {
 	mu_run_test(test_dwarf_endian_reader_overflow);
 	mu_run_test(test_dwarf_endian_reader_cstring);
@@ -536,6 +566,7 @@ static bool all_tests(void) {
 	mu_run_test(test_dwarf_cross_cu_sibling);
 	mu_run_test(test_dwarf_cyclic_subroutine_type);
 	mu_run_test(test_dwarf_variable_by_offset_reallocation);
+	mu_run_test(test_dwarf_addr_get);
 	return tests_passed != tests_run;
 }
 
