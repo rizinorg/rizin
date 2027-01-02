@@ -943,25 +943,32 @@ static bool read_node_length(RzFlirtNode *node, ParseStatus *b) {
 	return true;
 }
 
+static inline bool flirt_read_raw_variant_mask(ParseStatus *b, ut32 len, ut64 *mask_out) {
+	ut64 mask = 0;
+	if (len < 0x10) {
+		mask = read_max_2_bytes(b);
+	} else if (len <= 0x20) {
+		mask = read_multiple_bytes(b);
+	} else if (len <= 0x40) {
+		ut64 hi = read_multiple_bytes(b);
+		ut64 lo = read_multiple_bytes(b);
+		mask = (hi << 32) + lo;
+	} else {
+		return false;
+	}
+	if (is_status_err_or_eof(b)) {
+		return false;
+	}
+	*mask_out = mask;
+	return true;
+}
+
 static bool read_node_variant_mask(RzFlirtNode *node, ParseStatus *b) {
 	/* Reads and sets a node's variant bytes mask. This mask is then used to */
 	/* read the non-variant bytes following. */
 	/* returns false on parsing error */
-	if (node->length < 0x10) {
-		node->variant_mask = read_max_2_bytes(b);
-		if (is_status_err_or_eof(b)) {
-			return false;
-		}
-	} else if (node->length <= 0x20) {
-		node->variant_mask = read_multiple_bytes(b);
-		if (is_status_err_or_eof(b)) {
-			return false;
-		}
-	} else if (node->length <= 0x40) { // it shouldn't be more than 64 bytes
-		node->variant_mask = ((ut64)read_multiple_bytes(b) << 32) + read_multiple_bytes(b);
-		if (is_status_err_or_eof(b)) {
-			return false;
-		}
+	if (!flirt_read_raw_variant_mask(b, node->length, &node->variant_mask)) {
+		return false;
 	}
 
 	sig_dbg("dbg: variant_mask %08" PFMT64x "\n", node->variant_mask);
@@ -1248,12 +1255,15 @@ typedef struct flirt_candidate_t {
 	ut64 addr;
 	ut64 func_size;
 	ut32 buf_size;
+	ut32 max_readable_len; ///< Contiguous prefix length upper bound still considered readable
 	ut8 prefix[FLIRT_PREFIX_CACHE_SIZE];
 	ut8 *window_buf;
 	ut32 window_len; ///< Materialized prefix bytes in window_buf (zero-padded past func_size up to buf_size)
-	bool unreadable;
-	bool has_match;
+	ut32 window_cap; ///< Allocated capacity of window_buf in bytes
 	ut32 match_module_len;
+	ut16 cached_crc16;
+	ut8 cached_crc_len; ///< Last non-zero crc_length cached in cached_crc16 (0 = uncached)
+	bool has_match;
 	RzVector /*<FlirtMatchedPubFunc>*/ match_funcs;
 } FlirtCandidate;
 
@@ -1313,7 +1323,7 @@ static bool flirt_stream_pool_push(FlirtStreamCtx *ctx, ut32 val) {
 }
 
 static const ut8 *flirt_candidate_ensure_bytes(FlirtStreamCtx *ctx, FlirtCandidate *cand, ut32 need_len) {
-	if (cand->unreadable || need_len > cand->buf_size) {
+	if (need_len > cand->max_readable_len) {
 		return NULL;
 	}
 	if (need_len <= FLIRT_PREFIX_CACHE_SIZE) {
@@ -1322,36 +1332,53 @@ static const ut8 *flirt_candidate_ensure_bytes(FlirtStreamCtx *ctx, FlirtCandida
 	if (cand->window_buf && need_len <= cand->window_len) {
 		return cand->window_buf;
 	}
-	ut32 target_len = RZ_MIN(cand->buf_size, RZ_MAX(need_len, (ut32)FLIRT_WINDOW_MIN_SIZE));
-	ut32 old_len = cand->window_len;
-	ut8 *new_buf = realloc(cand->window_buf, target_len);
-	if (!new_buf) {
-		ctx->io_error = true;
-		return NULL;
-	}
-	memset(new_buf + old_len, 0, target_len - old_len);
-	cand->window_buf = new_buf;
-	if (old_len == 0) {
-		memcpy(new_buf, cand->prefix, FLIRT_PREFIX_CACHE_SIZE);
-		old_len = FLIRT_PREFIX_CACHE_SIZE;
-	}
-	ut32 read_end = (ut32)RZ_MIN(cand->func_size, (ut64)target_len);
-	if (read_end > old_len) {
-		if (UT64_ADD_OVFCHK(cand->addr, (ut64)old_len) ||
-			!ctx->iob->read_at(ctx->iob->io, cand->addr + old_len, new_buf + old_len, (int)(read_end - old_len))) {
-			RZ_LOG_WARN("FLIRT: Skipping unreadable function body at 0x%" PFMT64x "\n", cand->addr);
-			RZ_FREE(cand->window_buf);
-			cand->window_len = 0;
-			cand->unreadable = true;
+	ut32 target_len = RZ_MIN(cand->max_readable_len, RZ_MAX(need_len, (ut32)FLIRT_WINDOW_MIN_SIZE));
+	if (target_len > cand->window_cap) {
+		ut8 *new_buf = realloc(cand->window_buf, target_len);
+		if (!new_buf) {
+			ctx->io_error = true;
 			return NULL;
 		}
+		cand->window_buf = new_buf;
+		cand->window_cap = target_len;
 	}
-	cand->window_len = target_len;
-	return cand->window_buf;
+	if (cand->window_len == 0) {
+		memcpy(cand->window_buf, cand->prefix, FLIRT_PREFIX_CACHE_SIZE);
+		cand->window_len = FLIRT_PREFIX_CACHE_SIZE;
+	}
+	ut32 old_len = cand->window_len;
+	memset(cand->window_buf + old_len, 0, target_len - old_len);
+	ut32 read_end = (ut32)RZ_MIN(cand->func_size, (ut64)target_len);
+	bool spec_ok = true;
+	if (read_end > old_len) {
+		spec_ok = !UT64_ADD_OVFCHK(cand->addr, (ut64)old_len) &&
+			ctx->iob->read_at(ctx->iob->io, cand->addr + old_len, cand->window_buf + old_len, (int)(read_end - old_len));
+	}
+	if (spec_ok) {
+		cand->window_len = target_len;
+		return cand->window_buf;
+	}
+	if (target_len > need_len) {
+		cand->max_readable_len = RZ_MIN(cand->max_readable_len, target_len - 1);
+		memset(cand->window_buf + old_len, 0, need_len - old_len);
+		ut32 exact_read_end = (ut32)RZ_MIN(cand->func_size, (ut64)need_len);
+		bool exact_ok = true;
+		if (exact_read_end > old_len) {
+			exact_ok = !UT64_ADD_OVFCHK(cand->addr, (ut64)old_len) &&
+				ctx->iob->read_at(ctx->iob->io, cand->addr + old_len, cand->window_buf + old_len, (int)(exact_read_end - old_len));
+		}
+		if (exact_ok) {
+			cand->window_len = need_len;
+			return cand->window_buf;
+		}
+	}
+	RZ_LOG_WARN("FLIRT: Skipping unreadable range (%u bytes) for function at 0x%" PFMT64x "\n", need_len, cand->addr);
+	cand->max_readable_len = RZ_MIN(cand->max_readable_len, need_len - 1);
+	return NULL;
 }
 
 static bool flirt_candidate_read_byte(FlirtStreamCtx *ctx, FlirtCandidate *cand, ut32 offset, ut8 *out) {
-	if (cand->unreadable || offset >= cand->buf_size) {
+	if (offset >= cand->buf_size) {
 		return false;
 	}
 	if (offset < FLIRT_PREFIX_CACHE_SIZE) {
@@ -1385,26 +1412,6 @@ static inline ut32 flirt_count_non_variant(ut8 len, ut64 variant_mask) {
 		ones++;
 	}
 	return len - ones;
-}
-
-static inline bool flirt_read_raw_variant_mask(ParseStatus *b, ut8 len, ut64 *mask_out) {
-	ut64 mask = 0;
-	if (len < 0x10) {
-		mask = read_max_2_bytes(b);
-	} else if (len <= 0x20) {
-		mask = read_multiple_bytes(b);
-	} else if (len <= 0x40) {
-		ut64 hi = read_multiple_bytes(b);
-		ut64 lo = read_multiple_bytes(b);
-		mask = (hi << 32) + lo;
-	} else {
-		return false;
-	}
-	if (is_status_err_or_eof(b)) {
-		return false;
-	}
-	*mask_out = mask;
-	return true;
 }
 
 static bool flirt_stream_skip_public_functions(ParseStatus *b, ut8 *flags_out) {
@@ -1650,18 +1657,26 @@ static bool flirt_stream_match_leaf(FlirtStreamCtx *ctx, ParseStatus *b, size_t 
 				}
 				continue;
 			}
-			if (cand->buf_size < RZ_FLIRT_MAX_PRELUDE_SIZE ||
-				(cand->buf_size - RZ_FLIRT_MAX_PRELUDE_SIZE) < crc_length) {
-				continue;
-			}
-			const ut8 *cbuf = flirt_candidate_ensure_bytes(ctx, cand, RZ_FLIRT_MAX_PRELUDE_SIZE + crc_length);
-			if (!cbuf) {
-				if (ctx->io_error) {
-					return false;
+			ut16 cand_crc;
+			if (cand->cached_crc_len == crc_length) {
+				cand_crc = cand->cached_crc16;
+			} else {
+				if (cand->buf_size < RZ_FLIRT_MAX_PRELUDE_SIZE ||
+					(cand->buf_size - RZ_FLIRT_MAX_PRELUDE_SIZE) < crc_length) {
+					continue;
 				}
-				continue;
+				const ut8 *cbuf = flirt_candidate_ensure_bytes(ctx, cand, RZ_FLIRT_MAX_PRELUDE_SIZE + crc_length);
+				if (!cbuf) {
+					if (ctx->io_error) {
+						return false;
+					}
+					continue;
+				}
+				cand_crc = flirt_crc16(cbuf + RZ_FLIRT_MAX_PRELUDE_SIZE, crc_length);
+				cand->cached_crc_len = crc_length;
+				cand->cached_crc16 = cand_crc;
 			}
-			if (flirt_crc16(cbuf + RZ_FLIRT_MAX_PRELUDE_SIZE, crc_length) == crc16) {
+			if (cand_crc == crc16) {
 				if (!flirt_stream_pool_push(ctx, ci)) {
 					return false;
 				}
@@ -1747,6 +1762,9 @@ static bool flirt_stream_match_tree(FlirtStreamCtx *ctx, ParseStatus *b, ut32 bu
 		return false;
 	}
 	if (tree_nodes == 0) {
+		if (depth == 0) {
+			return flirt_stream_skip_leaf(b);
+		}
 		return flirt_stream_match_leaf(ctx, b, pool_start, pool_count);
 	}
 
@@ -1790,14 +1808,7 @@ static bool flirt_stream_match_tree(FlirtStreamCtx *ctx, ParseStatus *b, ut32 bu
 				if (cand->has_match || len > cand->buf_size) {
 					continue;
 				}
-				const ut8 *cbuf = flirt_candidate_ensure_bytes(ctx, cand, len);
-				if (!cbuf) {
-					if (ctx->io_error) {
-						return false;
-					}
-					continue;
-				}
-				if (is_pattern_matching(len, pat, mask, cbuf, len)) {
+				if (is_pattern_matching(len, pat, mask, cand->prefix, len)) {
 					if (!flirt_stream_pool_push(ctx, ci)) {
 						return false;
 					}
@@ -1809,14 +1820,7 @@ static bool flirt_stream_match_tree(FlirtStreamCtx *ctx, ParseStatus *b, ut32 bu
 				if (cand->has_match || len > cand->buf_size) {
 					continue;
 				}
-				const ut8 *cbuf = flirt_candidate_ensure_bytes(ctx, cand, len);
-				if (!cbuf) {
-					if (ctx->io_error) {
-						return false;
-					}
-					continue;
-				}
-				if (is_pattern_matching(len, pat, mask, cbuf, len)) {
+				if (is_pattern_matching(len, pat, mask, cand->prefix, len)) {
 					if (!flirt_stream_pool_push(ctx, (ut32)ci)) {
 						return false;
 					}
@@ -2115,6 +2119,7 @@ static bool flirt_apply_compressed(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL R
 		cand->addr = func->addr;
 		cand->func_size = func_size;
 		cand->buf_size = (ut32)RZ_MAX(func_size, RZ_FLIRT_MAX_PRELUDE_SIZE);
+		cand->max_readable_len = cand->buf_size;
 		rz_vector_init(&cand->match_funcs, sizeof(FlirtMatchedPubFunc), NULL, NULL);
 		ctx.bucket_count[cand->prefix[0]]++;
 		idx++;
