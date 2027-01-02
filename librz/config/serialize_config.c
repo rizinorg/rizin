@@ -5,7 +5,11 @@
 #include <rz_util/rz_serialize.h>
 #include "config_internal.h"
 
-static RzSetS *build_exclude_set(const char **strings) {
+/**
+ * \brief Copy a NULL-terminated array of strings into a set.
+ * \return Set to free with rz_set_s_free(), or NULL if \p strings is NULL or on allocation failure.
+ */
+static RZ_OWN RzSetS *build_exclude_set(RZ_BORROW RZ_NULLABLE const char **strings) {
 	if (!strings) {
 		return NULL;
 	}

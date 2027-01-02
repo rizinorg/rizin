@@ -103,10 +103,10 @@ static void config_hold_value_fini(void *e, void *user) {
 /**
  * \brief Create an opaque object to save/restore some configuration options
  *
- * \param cfg RzConfig reference
- * \return RzConfigHold allocated object
+ * \param cfg RzConfig reference, which must outlive the returned object
+ * \return Object to free with rz_config_hold_free(), or NULL on allocation failure
  */
-RZ_API RzConfigHold *rz_config_hold_new(RZ_NONNULL RzConfig *cfg) {
+RZ_API RZ_OWN RzConfigHold *rz_config_hold_new(RZ_BORROW RZ_NONNULL RzConfig *cfg) {
 	rz_return_val_if_fail(cfg, NULL);
 
 	RzConfigHold *hold = RZ_NEW0(RzConfigHold);
@@ -121,11 +121,11 @@ RZ_API RzConfigHold *rz_config_hold_new(RZ_NONNULL RzConfig *cfg) {
 /**
  * \brief Create an opaque object to save/restore some configuration options and saves the given variables.
  *
- * \param cfg RzConfig reference
+ * \param cfg RzConfig reference, which must outlive the returned object
  * \param ...   List of config variables to save, terminated by NULL.
- * \return RzConfigHold allocated object
+ * \return Object to free with rz_config_hold_free(), or NULL if no variable was saved
  */
-RZ_API RzConfigHold *rz_config_hold_new2(RZ_NONNULL RzConfig *cfg, ...) {
+RZ_API RZ_OWN RzConfigHold *rz_config_hold_new2(RZ_BORROW RZ_NONNULL RzConfig *cfg, ...) {
 	rz_return_val_if_fail(cfg, NULL);
 	RzConfigHold *hold = rz_config_hold_new(cfg);
 	if (!hold) {
