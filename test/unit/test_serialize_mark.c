@@ -102,9 +102,21 @@ static bool test_load(Sdb *db, RzMark *ref) {
 TEST_CALL(test_mark_0_save, test_save(ref_0_mark(), ref_0_db()));
 TEST_CALL(test_mark_0_load, test_load(ref_0_db(), ref_0_mark()));
 
+bool test_mark_load_non_object_json(void) {
+	Sdb *db = sdb_new0();
+	Sdb *marks_db = sdb_ns(db, "marks", true);
+	sdb_set(marks_db, "bad", "[1,2,3]");
+	RzMark *mark = rz_mark_new();
+	mu_assert_false(rz_serialize_mark_load(db, mark, NULL), "non-object json fails without leak");
+	rz_mark_free(mark);
+	sdb_free(db);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_mark_0_save);
 	mu_run_test(test_mark_0_load);
+	mu_run_test(test_mark_load_non_object_json);
 	return tests_passed != tests_run;
 }
 
