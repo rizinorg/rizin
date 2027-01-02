@@ -203,6 +203,10 @@ static bool rz_golang_is_noreturn_symbol(const char *name) {
 	return false;
 }
 
+static bool is_golang_non_func_symbol(const char *name) {
+	return RZ_STR_EQ(name, "go:buildid") || RZ_STR_EQ(name, "go.buildid");
+}
+
 static void add_new_func_symbol(RzCore *core, const char *name, ut64 vaddr) {
 	RzBinFile *bf = rz_bin_cur(core->bin);
 	if (!bf || !bf->o || !bf->o->symbols) {
@@ -215,11 +219,12 @@ static void add_new_func_symbol(RzCore *core, const char *name, ut64 vaddr) {
 		return;
 	}
 
-	symbol->bind = RZ_BIN_BIND_GLOBAL_STR;
-	symbol->type = RZ_BIN_TYPE_FUNC_STR;
+	symbol->bind = RZ_BIN_BIND_LOCAL_STR;
+	symbol->type = is_golang_non_func_symbol(name) ? RZ_BIN_TYPE_OBJECT_STR : RZ_BIN_TYPE_FUNC_STR;
 	if (!rz_pvector_push(bf->o->symbols, symbol)) {
 		RZ_LOG_ERROR("Failed append new go symbol to symbols list\n");
 		rz_bin_symbol_free(symbol);
+		return;
 	}
 
 	if (!strcmp(name, "main.main")) {
@@ -690,6 +695,11 @@ typedef struct {
 static bool analyse_golang_symgo_function(RzFlagItem *fi, void *user) {
 	GolangAnalyseCtx *ctx = (GolangAnalyseCtx *)user;
 	RzCore *core = ctx->core;
+
+	if (RZ_STR_EQ(fi->name, "sym.go.go:buildid") || RZ_STR_EQ(fi->name, "sym.go.go_buildid") ||
+		RZ_STR_EQ(fi->name, "sym.go.go.buildid")) {
+		return true;
+	}
 
 	rz_core_analysis_fcn(core, fi->offset, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 1);
 
