@@ -8,8 +8,10 @@
 // XXX: this is a random number, no idea how long it should be.
 #define COMMENTS_SIZE 32
 
-#define MDMP_SIZEOF_HEADER    32 ///< size of MINIDUMP_HEADER in the file
-#define MDMP_SIZEOF_DIRECTORY 12 ///< size of MINIDUMP_DIRECTORY in the file
+#define MDMP_SIZEOF_HEADER           32 ///< size of MINIDUMP_HEADER in the file
+#define MDMP_SIZEOF_DIRECTORY        12 ///< size of MINIDUMP_DIRECTORY in the file
+#define MDMP_SIZEOF_MEMORY_INFO_LIST 16 ///< size of MINIDUMP_MEMORY_INFO_LIST in the file
+#define MDMP_SIZEOF_MEMORY_INFO      48 ///< size of MINIDUMP_MEMORY_INFO in the file
 
 /**
  * \brief Returns the offset in the file of the memory that starts at a virtual address
@@ -662,7 +664,8 @@ static bool mdmp_init_directory_entry(RZ_NONNULL MiniDmpObj *obj, RZ_BORROW RZ_N
 
 	/* We could confirm data sizes but a malcious MDMP will always get around
 	** this! But we can ensure that the data is not outside of the file */
-	if ((ut64)entry->location.rva + entry->location.data_size > rz_buf_size(buf)) {
+	const ut64 stream_end = (ut64)entry->location.rva + entry->location.data_size;
+	if (stream_end > rz_buf_size(buf)) {
 		RZ_LOG_ERROR("mdmp: the stream is larger than the file\n");
 		return false;
 	}
@@ -939,9 +942,17 @@ static bool mdmp_init_directory_entry(RZ_NONNULL MiniDmpObj *obj, RZ_BORROW RZ_N
 							  "ProcessorCurrentIdleState");
 
 		break;
-	case MEMORY_INFO_LIST_STREAM:
-		if (!mdmp_read_memory_info_list(buf, &offset, &memory_info_list)) {
+	case MEMORY_INFO_LIST_STREAM: {
+		if (entry->location.data_size < MDMP_SIZEOF_MEMORY_INFO_LIST ||
+			!mdmp_read_memory_info_list(buf, &offset, &memory_info_list)) {
 			break;
+		}
+
+		ut64 bytes_left = offset < stream_end ? stream_end - offset : 0;
+		ut64 max_entries = RZ_MIN(memory_info_list.number_of_entries, bytes_left / MDMP_SIZEOF_MEMORY_INFO);
+		if (max_entries < memory_info_list.number_of_entries) {
+			RZ_LOG_WARN("mdmp: memory info list exceeds stream boundary (%" PFMT64u " of %" PFMT64u " entries fit)\n",
+				max_entries, memory_info_list.number_of_entries);
 		}
 
 		sdb_set(obj->kv, "mdmp_memory_info.format",
@@ -952,11 +963,11 @@ static bool mdmp_init_directory_entry(RZ_NONNULL MiniDmpObj *obj, RZ_BORROW RZ_N
 		sdb_num_set(obj->kv, "mdmp_memory_info_list.offset",
 			entry->location.rva);
 		sdb_set(obj->kv, "mdmp_memory_info_list.format",
-			rz_strf(tmpbuf, "ddq[%" PFMT64d "]? SizeOfHeader SizeOfEntry "
+			rz_strf(tmpbuf, "ddq[%" PFMT64u "]? SizeOfHeader SizeOfEntry "
 					"NumberOfEntries (mdmp_memory_info)MemoryInfo",
-				memory_info_list.number_of_entries));
+				max_entries));
 
-		for (ut64 i = 0; i < memory_info_list.number_of_entries; i++) {
+		for (ut64 i = 0; i < max_entries; i++) {
 			MiniDmpMemInfo *info = RZ_NEW(MiniDmpMemInfo);
 			if (!info ||
 				!mdmp_read_memory_info(buf, &offset, info) ||
@@ -966,6 +977,7 @@ static bool mdmp_init_directory_entry(RZ_NONNULL MiniDmpObj *obj, RZ_BORROW RZ_N
 			}
 		}
 		break;
+	}
 	case THREAD_INFO_LIST_STREAM:
 		/* TODO: Not yet fully parsed or utilised */
 		if (!mdmp_read_thread_info_list(buf, &offset, &thread_info_list)) {
