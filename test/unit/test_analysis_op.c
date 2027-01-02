@@ -515,6 +515,43 @@ bool test_rz_core_il_print_rzil() {
 	mu_end;
 }
 
+/** \brief Type matching must preserve an existing ESIL trace and its rewind state. */
+static bool test_type_match_preserves_trace(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "create core");
+	mu_assert_true(rz_core_arch_configure(core, "x86", 64, NULL, NULL, NULL), "configure x86-64");
+	rz_config_set_b(core->config, "cfg.bigendian", false);
+	const ut64 base = 0x1000;
+	const ut8 code[] = { 0xb8, 42, 0, 0, 0, 0xc3 }; // mov eax, 42; ret
+	RzIODesc *desc = rz_io_open_at(core->io, "malloc://128", RZ_PERM_RWX, 0644, base, NULL);
+	mu_assert_notnull(desc, "map code");
+	mu_assert_true(rz_io_write_at(core->io, base, code, sizeof(code)), "write code");
+	mu_assert_true(rz_core_analysis_fcn(core, base, UT64_MAX, RZ_ANALYSIS_XREF_TYPE_NULL, 1),
+		"analyze function");
+	RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, base);
+	mu_assert_notnull(fcn, "function");
+
+	rz_core_analysis_esil_init_mem(core, NULL, 0x100000, 4096);
+	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
+	mu_assert_notnull(esil, "initialize ESIL");
+	RzReg *reg = rz_analysis_get_reg(core->analysis);
+	rz_reg_setv(reg, "rax", 13);
+	RzAnalysisEsilTrace *saved = rz_analysis_esil_trace_new(esil);
+	mu_assert_notnull(saved, "create reversible trace");
+	esil->trace = saved;
+	rz_analysis_esil_trace_op(esil, 0x20, "7,rax,=");
+	mu_assert_eq(rz_reg_getv(reg, "rax"), 7, "record a register write");
+
+	rz_core_analysis_type_match(core, fcn, NULL);
+	mu_assert_eq(rz_reg_getv(reg, "rax"), 42, "type matching executed the function");
+	mu_assert_ptreq(esil->trace, saved, "original trace restored");
+	mu_assert_eq(rz_pvector_len(saved->instructions), 1, "original trace length");
+	mu_assert_eq(rz_core_esil_step_back(core), 1, "rewind the original trace");
+	mu_assert_eq(rz_reg_getv(reg, "rax"), 13, "restore the original register snapshot");
+	rz_core_free(core);
+	mu_end;
+}
+
 static bool test_analysis_read_cache() {
 	RzCore *core = rz_core_new();
 	mu_assert_notnull(core, "core");
@@ -1021,6 +1058,7 @@ int all_tests() {
 	mu_run_test(test_x86_zydis_semantic_prefixes);
 	mu_run_test(test_analysis_optype_names);
 	mu_run_test(test_analysis_read_cache);
+	mu_run_test(test_type_match_preserves_trace);
 	mu_run_test(test_dalvik_switch_offsets);
 	mu_run_test(test_dalvik_switch_payload_bounds);
 	mu_run_test(test_dalvik_switch_blocks);

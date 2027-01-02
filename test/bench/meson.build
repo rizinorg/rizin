@@ -32,10 +32,11 @@ if get_option('enable_benchmarks')
 
   # Create benchmark executables
   foreach bench : benchmarks
+    analysis_deps = bench == 'core_analysis' ? [rz_arch_dep, rz_io_dep] : []
     exe = executable('bench_@0@'.format(bench),
       'bench_@0@.c'.format(bench),
       include_directories: [platform_inc, '.'],
-      dependencies: [
+      dependencies: analysis_deps + [
         bench_utils_dep,
         rz_util_dep,
         rz_diff_dep,
