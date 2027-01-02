@@ -14,6 +14,7 @@ rz_egg_sources = [
   'egg_c_compile.c',
   'egg_lang.c',
   'emit/arm.c',
+  'emit/arm64.c',
   'emit/trace.c',
   'emit/x64.c',
   'emit/x86.c',
