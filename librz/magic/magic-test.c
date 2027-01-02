@@ -912,11 +912,11 @@ static int magic_test_type_udate(RzMagicLine *ml, RzMagicState *ms) {
 
 	if (magic_copy_from(ms, -1, &value, sizeof value) != 0)
 		return (0);
-	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_BEDATE) ||
-		ml->type == magic_reverse_type(ms, MAGIC_TYPE_BELDATE))
+	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_UBEDATE) ||
+		ml->type == magic_reverse_type(ms, MAGIC_TYPE_UBELDATE))
 		value = rz_read_be32(&value);
-	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_LEDATE) ||
-		ml->type == magic_reverse_type(ms, MAGIC_TYPE_LELDATE))
+	if (ml->type == magic_reverse_type(ms, MAGIC_TYPE_ULEDATE) ||
+		ml->type == magic_reverse_type(ms, MAGIC_TYPE_ULELDATE))
 		value = rz_read_le32(&value);
 
 	if (ml->type_operator == '&')
@@ -930,9 +930,9 @@ static int magic_test_type_udate(RzMagicLine *ml, RzMagicState *ms) {
 
 	result = magic_test_unsigned(ml, value, (uint32_t)ml->test_unsigned);
 	if (result == !ml->test_not && ml->result != NULL) {
-		bool is_local = ml->type == MAGIC_TYPE_LDATE ||
-			ml->type == MAGIC_TYPE_LELDATE ||
-			ml->type == MAGIC_TYPE_BELDATE;
+		bool is_local = ml->type == MAGIC_TYPE_ULDATE ||
+			ml->type == MAGIC_TYPE_ULELDATE ||
+			ml->type == MAGIC_TYPE_UBELDATE;
 		if (!magic_format_date_unsigned(value, is_local, s, sizeof(s))) {
 			return (0);
 		}
