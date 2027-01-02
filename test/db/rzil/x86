@@ -1494,3 +1494,150 @@ rax = 0x0000000000003042
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=x86-64 shifts preserve flags for masked zero counts and still write EAX
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+# SHL RAX,CL four times, then SHR RAX,CL, SAR RAX,CL and SHL EAX,CL.
+# 0x8d5 sets CF, PF, AF, ZF, SF and OF.
+wx 48d3e048d3e048d3e048d3e048d3e848d3f8d3e0 @ 0
+aezi
+ar rip=0
+ar rax=1
+ar rcx=0
+ar rflags=0x8d5
+aezs
+ar rax
+ar rflags
+ar rcx=64
+ar rflags=0x8d5
+aezs
+ar rax
+ar rflags
+ar rflags=0x8d4
+aezs
+ar rflags
+ar rflags=0xd5
+aezs
+ar rflags
+ar rflags=0x8d5
+aezs
+ar rflags
+ar rflags=0x8d5
+aezs
+ar rflags
+ar rax=0xdeadbeef00000001
+ar rcx=32
+ar rflags=0x8d5
+aezs
+ar rax
+ar rflags
+EOF
+EXPECT=<<EOF
+rax = 0x0000000000000001
+rflags = 0x00000000000008d5
+rax = 0x0000000000000001
+rflags = 0x00000000000008d5
+rflags = 0x00000000000008d4
+rflags = 0x00000000000000d5
+rflags = 0x00000000000008d5
+rflags = 0x00000000000008d5
+rax = 0x0000000000000001
+rflags = 0x00000000000008d5
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64 ROR ignores incoming CF while RCR rotates it into AL
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+# ROR AL,1 with both incoming CF values and with both high result bits set.
+# RCR AL,1 uses the incoming CF for both the result and OF.
+wx d0c8d0c8d0c8d0d8d0d8 @ 0
+aezi
+ar rip=0
+ar rax=1
+ar rflags=0
+aezs
+ar rax
+ar rflags
+ar rax=1
+ar rflags=1
+aezs
+ar rax
+ar rflags
+ar rax=0x81
+ar rflags=0
+aezs
+ar rax
+ar rflags
+ar rax=1
+ar rflags=0
+aezs
+ar rax
+ar rflags
+ar rax=1
+ar rflags=1
+aezs
+ar rax
+ar rflags
+EOF
+EXPECT=<<EOF
+rax = 0x0000000000000080
+rflags = 0x0000000000000801
+rax = 0x0000000000000080
+rflags = 0x0000000000000801
+rax = 0x00000000000000c0
+rflags = 0x0000000000000001
+rax = 0x0000000000000000
+rflags = 0x0000000000000001
+rax = 0x0000000000000080
+rflags = 0x0000000000000801
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=x86-64 ROL, ROR, RCL and RCR preserve flags for masked zero counts
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e analysis.arch=x86
+e analysis.bits=64
+# ROL, ROR, RCL and RCR AL,CL with CF clear and OF set.
+wx d2c0d2c8d2d0d2d8 @ 0
+aezi
+ar rip=0
+ar rax=0
+ar rcx=32
+ar rflags=0x8d4
+aezs
+ar rflags
+ar rflags=0x8d4
+aezs
+ar rflags
+ar rflags=0x8d4
+aezs
+ar rflags
+ar rflags=0x8d4
+aezs
+ar rflags
+ar rax
+EOF
+EXPECT=<<EOF
+rflags = 0x00000000000008d4
+rflags = 0x00000000000008d4
+rflags = 0x00000000000008d4
+rflags = 0x00000000000008d4
+rax = 0x0000000000000000
+EOF
+EXPECT_ERR=
+RUN
