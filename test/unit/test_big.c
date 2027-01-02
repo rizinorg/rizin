@@ -865,6 +865,53 @@ static bool test_rz_big_decimal_to_ut64_double(void) {
 	mu_end;
 }
 
+static bool test_rz_big_decimal_to_ut64_scale(void) {
+	static const struct {
+		const char *str;
+		ut64 expected;
+	} tests[] = {
+		// 10^1233 is the largest power of ten that fits into the default RzNumBig.
+		{ "0e-1", 0 },
+		{ "0e-1234", 0 },
+		{ "0e-4096", 0 },
+		{ "0e-999999", 0 },
+		{ "1e-1233", 0 },
+		{ "1e-1234", 0 },
+		{ "-1e-4096", 0 },
+		{ "123456789e-4096", 0 },
+		// around |mantissa| == 10^scale
+		{ "99999e-5", 0 },
+		{ "100000e-5", 1 },
+		{ "-99999e-5", 0 },
+		{ "-100000e-5", UT64_MAX },
+		{ "-42.9", (ut64)-42 },
+		{ "18446744073709551615.9", UT64_MAX },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(tests); i++) {
+		RzBigDecimal *d = rz_big_decimal_new_from_str(tests[i].str);
+		mu_assert_notnull(d, tests[i].str);
+		mu_assert_eq(rz_big_decimal_to_ut64(d), tests[i].expected, tests[i].str);
+		rz_big_decimal_free(d);
+	}
+
+	// 10^1233 / 10^1233 uses the largest power that fits.
+	char str[2048];
+	rz_strf(str, "1.%01233d", 0);
+	RzBigDecimal *d = rz_big_decimal_new_from_str(str);
+	mu_assert_notnull(d, "1 with 1233 zeros after the point");
+	mu_assert_eq(rz_big_decimal_to_ut64(d), 1, "largest power that fits");
+	rz_big_decimal_free(d);
+
+	// (10^1233 - 1) / 10^1234. The wrapped power is smaller than this mantissa.
+	memset(str, '9', 1233);
+	rz_str_cpy(str + 1233, "e-1234");
+	d = rz_big_decimal_new_from_str(str);
+	mu_assert_notnull(d, "1233 nines with the exponent -1234");
+	mu_assert_eq(rz_big_decimal_to_ut64(d), 0, "smallest power that does not fit");
+	rz_big_decimal_free(d);
+	mu_end;
+}
+
 static int all_tests(void) {
 	mu_run_test(test_rz_big_from_to_int);
 	mu_run_test(test_rz_big_from_to_hexstr);
@@ -898,6 +945,7 @@ static int all_tests(void) {
 	mu_run_test(test_rz_big_decimal_neg);
 	mu_run_test(test_rz_big_decimal_cmp_and_zero);
 	mu_run_test(test_rz_big_decimal_to_ut64_double);
+	mu_run_test(test_rz_big_decimal_to_ut64_scale);
 	return tests_passed != tests_run;
 }
 
