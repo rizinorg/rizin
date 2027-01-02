@@ -1039,10 +1039,14 @@ static int magic_test_type_regex(RzMagicLine *ml, RzMagicState *ms) {
 	}
 	if (res == !ml->test_not) {
 		RzRegexMatch *match = NULL;
-		if (ml->result != NULL && res) {
-			match = rz_pvector_at(matches, 0);
-			magic_add_string(ms, ml, ms->base + match->start,
-				match->len);
+		if (ml->result != NULL) {
+			if (res) {
+				match = rz_pvector_at(matches, 0);
+				magic_add_string(ms, ml, ms->base + match->start,
+					match->len);
+			} else {
+				magic_add_result(ms, ml, "%s", "");
+			}
 		}
 		if (res && match) {
 			if (sflag)
@@ -1145,8 +1149,12 @@ static int magic_test_type_search(RzMagicLine *ml, RzMagicState *ms) {
 	result = (found != NULL);
 
 	if (result == !ml->test_not) {
-		if (found != NULL && ml->result != NULL) {
-			magic_add_string(ms, ml, found, ms->size - (size_t)(found - ms->base));
+		if (ml->result != NULL) {
+			if (found != NULL) {
+				magic_add_string(ms, ml, found, ms->size - (size_t)(found - ms->base));
+			} else {
+				magic_add_result(ms, ml, "%s", "");
+			}
 		}
 		if (result && found != NULL && ml->test_operator == '=') {
 			ms->offset = (found + size) - ms->base;
