@@ -22,6 +22,7 @@ static const struct {
 	{ "rc6", RZ_CRYPTO_RC6 },
 	{ "aes-ecb", RZ_CRYPTO_AES_ECB },
 	{ "aes-cbc", RZ_CRYPTO_AES_CBC },
+	{ "aes-ctr", RZ_CRYPTO_AES_CTR },
 	{ "ror", RZ_CRYPTO_ROR },
 	{ "rol", RZ_CRYPTO_ROL },
 	{ "rot", RZ_CRYPTO_ROT },
