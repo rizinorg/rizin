@@ -512,15 +512,28 @@ static inline bool is_auto_named(char *func_name, size_t slen) {
 	return slen > 4 && (rz_str_startswith(func_name, "fcn.") || rz_str_startswith(func_name, "loc."));
 }
 
-static inline bool has_rz_prefixes(char *func_name, int offset, size_t slen) {
+static inline bool has_rz_prefixes(const char *func_name, size_t offset, size_t slen) {
 	return slen > 4 && (offset + 3 < slen) && func_name[offset + 3] == '.';
 }
 
-static char *strip_rz_prefixes(char *func_name, size_t slen) {
-	// strip rizin prefixes (sym, sym.imp, etc')
-	int offset = 0;
-	while (has_rz_prefixes(func_name, offset, slen)) {
-		offset += 4;
+static inline bool has_flirt_prefix(const char *func_name, size_t offset, size_t slen) {
+	return offset + 6 < slen && rz_str_startswith(func_name + offset, "flirt.");
+}
+
+static char *strip_rz_prefixes(char *func_name, size_t slen, bool *stripped_flirt) {
+	// strip rizin prefixes (sym, sym.imp, flirt, etc')
+	size_t offset = 0;
+	while (true) {
+		if (has_rz_prefixes(func_name, offset, slen)) {
+			offset += 4;
+		} else if (has_flirt_prefix(func_name, offset, slen)) {
+			offset += 6;
+			if (stripped_flirt) {
+				*stripped_flirt = true;
+			}
+		} else {
+			break;
+		}
 	}
 	return func_name + offset;
 }
@@ -558,7 +571,8 @@ static void clean_function_name(char *func_name) {
  */
 RZ_API bool rz_analysis_function_is_autonamed(RZ_NONNULL char *name) {
 	size_t len = strlen(name);
-	return (len >= MIN_MATCH_LEN) && (is_auto_named(name, len) || has_rz_prefixes(name, 0, len));
+	return (len >= MIN_MATCH_LEN) &&
+		(is_auto_named(name, len) || has_rz_prefixes(name, 0, len) || has_flirt_prefix(name, 0, len));
 }
 
 /**
@@ -581,7 +595,9 @@ RZ_API RZ_OWN char *rz_analysis_function_name_guess(RzTypeDB *typedb, RZ_NONNULL
 		return NULL;
 	}
 
-	str = strip_rz_prefixes(str, slen);
+	bool stripped_flirt = false;
+	const bool is_sub = rz_str_startswith(name, "sub.");
+	str = strip_rz_prefixes(str, slen, &stripped_flirt);
 	str = strip_common_prefixes_stdlib(str);
 	str = strip_dll_prefix(str);
 
@@ -590,7 +606,15 @@ RZ_API RZ_OWN char *rz_analysis_function_name_guess(RzTypeDB *typedb, RZ_NONNULL
 	}
 
 	str = rz_str_dup(str);
+	if (!str) {
+		return NULL;
+	}
 	clean_function_name(str);
+
+	if (!is_sub && stripped_flirt && (result = function_name_try_guess(typedb, str))) {
+		free(str);
+		return result;
+	}
 
 	if (*str == '_' && (result = function_name_try_guess(typedb, str + 1))) {
 		free(str);

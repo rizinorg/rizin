@@ -1183,21 +1183,24 @@ static bool rz_analysis_is_noreturn(RzAnalysis *analysis, const char *name) {
 }
 
 static bool rz_analysis_noreturn_at_name(RzAnalysis *analysis, const char *name) {
-	if (rz_analysis_is_noreturn(analysis, name)) {
-		return true;
-	}
-	char *tmp = rz_analysis_function_name_guess(analysis->typedb, (char *)name);
-	if (tmp) {
-		if (rz_analysis_is_noreturn(analysis, tmp)) {
-			free(tmp);
+	while (true) {
+		if (rz_analysis_is_noreturn(analysis, name)) {
 			return true;
 		}
-		free(tmp);
+		char *tmp = rz_analysis_function_name_guess(analysis->typedb, (char *)name);
+		if (tmp) {
+			if (rz_analysis_is_noreturn(analysis, tmp)) {
+				free(tmp);
+				return true;
+			}
+			free(tmp);
+		}
+		if (rz_str_startswith(name, "reloc.") || rz_str_startswith(name, "flirt.")) {
+			name += 6;
+			continue;
+		}
+		return false;
 	}
-	if (rz_str_startswith(name, "reloc.")) {
-		return rz_analysis_noreturn_at_name(analysis, name + 6);
-	}
-	return false;
 }
 
 RZ_API bool rz_analysis_noreturn_at_addr(RzAnalysis *analysis, ut64 addr) {
@@ -1254,7 +1257,7 @@ RZ_API bool rz_analysis_noreturn_at(RzAnalysis *analysis, ut64 addr) {
 			return true;
 		}
 	}
-	RzFlagItem *fi = analysis->cb.flag_get(analysis->flb.f, addr);
+	RzFlagItem *fi = analysis->cb.flag_get ? analysis->cb.flag_get(analysis->flb.f, addr) : NULL;
 	if (fi) {
 		if (rz_analysis_noreturn_at_name(analysis, fi->realname ? fi->realname : fi->name)) {
 			return true;
