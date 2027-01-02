@@ -313,6 +313,7 @@ static const AssemblerTest syntax_tests[] = {
 	{ "literal too big for 32 bits", "ldr r0, =0x100000000", NULL, "ERROR: assembler: line 1: the literal 0x100000000 does not fit in 32 bits", "arm", 32 },
 	{ "negative 32-bit literal", "ldr r0, =-0x80000000", "04001fe500000080", NULL, "arm", 32 },
 	{ "conditional literal load", "ldreq r0, =0x1234; ldrhs r2, =0x10", "00009f0500209f253412000010000000", NULL, "arm", 32 },
+	{ "thumb ldm writeback of a loaded base", "ldm r0!, {r0, r1}", NULL, "ERROR: assembler: line 1: cannot assemble 'ldm r0!, {r0, r1}': invalid instruction", "arm", 16 },
 };
 
 bool test_assembler_syntax(void) {

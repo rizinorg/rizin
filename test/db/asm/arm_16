@@ -301,7 +301,7 @@ a "ldmea r9!, {r0, r6-r8, r11, r15}" 39e9c189
 d "ldm r6!, {r1, r3, r4, r5}" 3ace
 a "ldm r6!, {r1, r3-r5}" 3ace
 d "ldm r3, {r0, r1, r2, r3, r7}" 8fcb
-a "ldm r3, {r0-r2, r7}" 8fcb
+a "ldm r3, {r0-r2, r7}" 93e88700
 d "ldm.w r8, {sb, sl, ip}" 98e80016
 a "ldm r8, {r9-r10, r12}" 98e80016
 d "ldm.w r2!, {r3, r4, r5, r6, r7, r8, sb, sl, ip}" b2e8f817
@@ -852,6 +852,9 @@ a "stmdb r9, {r1-r9, r14}" 09e9fe43
 d "stmdb r2!, {r3, r6, r7, r8, fp}" 22e9c809
 a "stmfd r2!, {r3, r6-r8, r11}" 22e9c809
 ad "stm r2!, {r3, r7}" 88c2
+a "stm r8!, {r1, r2}" a8e80600
+a "ldm r0, {r0, r1}" 03c8
+a "ldm r0, {r1, r2}" 90e80600
 d "stm.w sb, {r2, r5, r6, r7, r8, sb, sl}" 89e8e407
 a "stmia r9, {r2, r5-r10}" 89e8e407
 d "stm.w r2!, {r3, r4, r5}" a2e83800
