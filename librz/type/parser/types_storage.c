@@ -916,7 +916,12 @@ RZ_OWN char *c_parser_new_anonymous_enum_name(CParserState *state) {
 }
 
 RZ_OWN char *c_parser_new_anonymous_callable_name(CParserState *state) {
-	char *name = rz_str_newf("anonymous function %zu", state->anon.callables);
-	state->anon.enums++;
-	return name;
+	while (true) {
+		char *name = rz_str_newf("anonymous function %zu", state->anon.callables);
+		state->anon.callables++;
+		if (!name || !c_parser_callable_type_exists(state, name)) {
+			return name;
+		}
+		free(name);
+	}
 }

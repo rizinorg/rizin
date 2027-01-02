@@ -80,7 +80,8 @@ void parser_warning(CParserState *state, const char *fmt, ...) {
 static bool is_abstract_declarator(const char *declarator) {
 	return !strcmp(declarator, "abstract_pointer_declarator") ||
 		!strcmp(declarator, "abstract_array_declarator") ||
-		!strcmp(declarator, "abstract_function_declarator");
+		!strcmp(declarator, "abstract_function_declarator") ||
+		!strcmp(declarator, "abstract_parenthesized_declarator");
 }
 
 static bool is_declarator(const char *declarator) {
@@ -1413,6 +1414,9 @@ int parse_parameter_list(CParserState *state, TSNode paramlist, const char *text
 	return 0;
 }
 
+static void parser_unwind_failed_callable(CParserState *state, ParserTypePair *tpair,
+	RzType *naked_callable, RzType *orig_type, char **identifier);
+
 // Parses abstract declarator node - i.e. the type without the identifier
 int parse_type_abstract_declarator_node(CParserState *state, TSNode node, const char *text, ParserTypePair **tpair) {
 	rz_return_val_if_fail(state && text && tpair, -1);
@@ -1551,23 +1555,19 @@ int parse_type_abstract_declarator_node(CParserState *state, TSNode node, const 
 			result = 0;
 		}
 	} else if (!strcmp(node_type, "abstract_function_declarator")) {
-		// It can only contain two nodes:
-		// - abstract_parenthesized_declarator (usually empty)
-		// - parameter_list
+		// Contains optional _abstract_declarator ("declarator") and parameter_list ("parameters")
 		int function_node_child_count = ts_node_named_child_count(node);
-		if (function_node_child_count != 1) {
+		if (function_node_child_count < 1 || function_node_child_count > 2) {
 			node_malformed_error(state, node, text, "abstract_function_declarator");
 			return -1;
 		}
-		TSNode parenthesized_declarator = ts_node_child_by_field_name(node, "declarator", 10);
-		if (ts_node_is_null(parenthesized_declarator) || !ts_node_is_named(parenthesized_declarator)) {
-			node_malformed_error(state, parenthesized_declarator, text, "parenthesized_declarator");
-			return -1;
-		}
-		const char *declarator_type = ts_node_type(parenthesized_declarator);
-		if (strcmp(declarator_type, "parenthesized_declarator")) {
-			node_malformed_error(state, parenthesized_declarator, text, "parenthesized_declarator");
-			return -1;
+		TSNode declarator = ts_node_child_by_field_name(node, "declarator", 10);
+		if (!ts_node_is_null(declarator)) {
+			const char *declarator_type = ts_node_is_named(declarator) ? ts_node_type(declarator) : NULL;
+			if (!declarator_type || !is_abstract_declarator(declarator_type)) {
+				node_malformed_error(state, declarator, text, "abstract_declarator");
+				return -1;
+			}
 		}
 		// Parsing parameters list
 		TSNode parameter_list = ts_node_child_by_field_name(node, "parameters", 10);
@@ -1580,27 +1580,59 @@ int parse_type_abstract_declarator_node(CParserState *state, TSNode node, const 
 			node_malformed_error(state, parameter_list, text, "parameter_list");
 			return -1;
 		}
-		// Generate a sequential function type name if it's not specified
-		const char *name = c_parser_new_anonymous_callable_name(state);
-		RzType *parent_type = (*tpair)->type;
-		(*tpair)->type = c_parser_new_callable(state, name);
-		if (!(*tpair)->type) {
-			parser_error(state, "ERROR: creating new callable type: \"%s\"\n", name);
-			return -1;
-		}
-
-		result = parse_parameter_list(state, parameter_list, text, tpair);
-		if (result) {
-			parser_error(state, "ERROR: parsing parameters for callable type: \"%s\"\n", name);
+		RzType *orig_type = (*tpair)->type;
+		RzType *naked_callable = c_parser_new_naked_callable(state);
+		if (!naked_callable) {
+			parser_error(state, "ERROR: creating naked callable type\n");
 			return -1;
 		}
 		// The previously fetched type in this case is the callable return type
-		(*tpair)->type->callable->ret = parent_type;
-		if (!c_parser_callable_type_store(state, name, (*tpair)->type)) {
+		naked_callable->callable->ret = orig_type;
+		(*tpair)->type = naked_callable;
+		if (!ts_node_is_null(declarator) && parse_type_abstract_declarator_node(state, declarator, text, tpair)) {
+			parser_error(state, "ERROR: parsing abstract function declarator\n");
+			goto abs_fn_fail;
+		}
+		// Preserve the outer wrapped type while parsing parameters onto naked_callable
+		RzType *parent_type = (*tpair)->type;
+		(*tpair)->type = naked_callable;
+		result = parse_parameter_list(state, parameter_list, text, tpair);
+		(*tpair)->type = parent_type;
+		if (result) {
+			parser_error(state, "ERROR: parsing parameters for abstract callable type\n");
+			goto abs_fn_fail;
+		}
+		// Generate a unique sequential function type name if it's not specified
+		char *name = c_parser_new_anonymous_callable_name(state);
+		if (!name) {
+			parser_error(state, "ERROR: allocating anonymous callable name\n");
+			goto abs_fn_fail;
+		}
+		naked_callable->callable->name = name;
+		if (!c_parser_callable_type_store(state, name, naked_callable)) {
 			parser_error(state, "ERROR: storing the new callable type: \"%s\"\n", name);
+		abs_fn_fail:
+			parser_unwind_failed_callable(state, *tpair, naked_callable, orig_type, NULL);
 			return -1;
 		}
 		result = 0;
+	} else if (!strcmp(node_type, "abstract_parenthesized_declarator")) {
+		uint32_t child_count = ts_node_named_child_count(node);
+		TSNode declarator = { 0 };
+		for (uint32_t i = 0; i < child_count; i++) {
+			TSNode child = ts_node_named_child(node, i);
+			const char *child_type = ts_node_is_null(child) ? NULL : ts_node_type(child);
+			if (child_type && strcmp(child_type, "ms_call_modifier")) {
+				declarator = child;
+				break;
+			}
+		}
+		if (ts_node_is_null(declarator)) {
+			parser_error(state, "ERROR: Abstract parenthesized declarator AST should contain at least one inner declarator!\n");
+			node_malformed_error(state, node, text, "abstract parenthesized declarator");
+			return -1;
+		}
+		result = parse_type_abstract_declarator_node(state, declarator, text, tpair);
 	}
 	return result;
 }
