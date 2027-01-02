@@ -385,6 +385,72 @@ static bool test_cons_visual_write_carriage_return(void) {
 	mu_end;
 }
 
+static bool test_cons_maxbuf(void) {
+	RzCons *cons = rz_cons_new();
+	mu_assert_notnull(cons, "create console");
+
+	// Unlimited by default
+	mu_assert_eq(rz_cons_get_max_buffer_size(cons), 0, "default maxbuf is unlimited");
+	mu_assert_false(rz_cons_is_truncated(cons), "not truncated initially");
+	rz_cons_set_max_buffer_size(cons, -5);
+	mu_assert_eq(rz_cons_get_max_buffer_size(cons), 0, "negative maxbuf clamps to 0");
+
+	// Exact fit does not truncate
+	rz_cons_set_max_buffer_size(cons, 10);
+	mu_assert_eq(rz_cons_get_max_buffer_size(cons), 10, "maxbuf set to 10");
+	rz_cons_print(cons, "0123456789");
+	mu_assert_false(rz_cons_is_truncated(cons), "exact fit is not truncated");
+	mu_assert_streq(rz_cons_get_buffer(cons), "0123456789", "exact fit content");
+
+	// Exceeding limit appends truncation marker once and drops subsequent writes
+	rz_cons_print(cons, "overflow");
+	mu_assert_true(rz_cons_is_truncated(cons), "overflow marks truncated");
+	const char *expected = "0123456789\n... [truncated: scr.maxbuf limit reached]\n";
+	mu_assert_streq(rz_cons_get_buffer(cons), expected, "truncation marker appended once");
+	rz_cons_print(cons, "more-dropped");
+	rz_cons_printf(cons, "fmt-%d", 42);
+	rz_cons_memset(cons, 'x', 20);
+	mu_assert_streq(rz_cons_get_buffer(cons), expected, "subsequent writes dropped after truncation");
+
+	// Reset clears truncation state while keeping maxbuf limit
+	rz_cons_reset(cons);
+	mu_assert_false(rz_cons_is_truncated(cons), "reset clears truncated flag");
+	mu_assert_eq(rz_cons_get_max_buffer_size(cons), 10, "reset keeps maxbuf");
+
+	// rz_cons_printf and rz_cons_memset honor maxbuf
+	rz_cons_printf(cons, "num=%d!", 123456789);
+	mu_assert_true(rz_cons_is_truncated(cons), "printf exceeding maxbuf truncates");
+	mu_assert_streq(rz_cons_get_buffer(cons), "num=123456\n... [truncated: scr.maxbuf limit reached]\n", "printf truncated at 10 bytes");
+
+	rz_cons_reset(cons);
+	rz_cons_memset(cons, 'A', 15);
+	mu_assert_true(rz_cons_is_truncated(cons), "memset exceeding maxbuf truncates");
+	mu_assert_streq(rz_cons_get_buffer(cons), "AAAAAAAAAA\n... [truncated: scr.maxbuf limit reached]\n", "memset truncated at 10 bytes");
+
+	// Push/pop isolates truncation state across nested captures
+	rz_cons_push(cons);
+	mu_assert_false(rz_cons_is_truncated(cons), "push starts clean truncation state");
+	rz_cons_print(cons, "short");
+	mu_assert_false(rz_cons_is_truncated(cons), "nested write within limit");
+	mu_assert_streq(rz_cons_get_buffer(cons), "short", "nested buffer content");
+	rz_cons_pop(cons);
+	mu_assert_true(rz_cons_is_truncated(cons), "pop restores outer truncation state");
+
+	// Child context inherits buffer_max
+	RzConsContext *child = rz_cons_context_new(cons->context);
+	mu_assert_notnull(child, "child context");
+	mu_assert_eq(child->buffer_max, 10, "child inherits buffer_max");
+	mu_assert_false(child->buffer_truncated, "child starts untruncated");
+	rz_cons_context_free(child);
+
+	// Non-interactive rz_cons_any_key returns immediately without blocking
+	rz_cons_set_interactive(cons, false);
+	mu_assert_eq(rz_cons_any_key(cons, "ignored"), 0, "any_key returns 0 in non-interactive mode");
+
+	rz_cons_free(cons);
+	mu_end;
+}
+
 bool all_tests() {
 	mu_run_test(test_rz_cons);
 	mu_run_test(test_cons_justify);
@@ -395,6 +461,7 @@ bool all_tests() {
 	mu_run_test(test_cons_last_capture);
 	mu_run_test(test_cons_last_sizes);
 	mu_run_test(test_cons_visual_write_carriage_return);
+	mu_run_test(test_cons_maxbuf);
 	return tests_passed != tests_run;
 }
 

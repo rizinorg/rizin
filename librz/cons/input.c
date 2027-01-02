@@ -364,6 +364,9 @@ beach:
 }
 
 RZ_API int rz_cons_any_key(RZ_NONNULL RZ_BORROW RzCons *cons, const char *msg) {
+	if (!rz_cons_is_interactive(cons)) {
+		return 0;
+	}
 	if (msg && *msg) {
 		rz_cons_printf(cons, "\n-- %s --\n", msg);
 	} else {
