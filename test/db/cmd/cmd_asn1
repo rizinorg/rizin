@@ -1474,3 +1474,63 @@ signature: |
 
 EOF
 RUN
+
+NAME=pFa and pFas respect configurable asn1.depth
+FILE=malloc://32
+CMDS=<<EOF
+wx 300b3009300730053003020142
+b 13
+e asn1.depth
+e asn1.depth=0
+_s
+e asn1.depth=0x100000000
+_s
+e asn1.depth
+echo ---
+e asn1.depth=2
+pFa
+echo ---
+pFasq
+echo ---
+e asn1.depth=6
+pFa
+echo ---
+pFasq
+EOF
+EXPECT=<<EOF
+128
+ERROR
+ERROR
+128
+---
+   0    11: 0: cons SEQUENCE            : 
+   2     9: 1: cons SEQUENCE            : 30 07 30 05 30 03 02 01 42                      |0.0.0...B       |
+---
+type: "SEQUENCE"
+value:
+  - type: "SEQUENCE"
+    value: "30 07 30 05 30 03 02 01 42                      0.0.0...B"
+
+---
+   0    11: 0: cons SEQUENCE            : 
+   2     9: 1: cons SEQUENCE            : 
+   4     7: 2: cons SEQUENCE            : 
+   6     5: 3: cons SEQUENCE            : 
+   8     3: 4: cons SEQUENCE            : 
+  10     1: 5: prim INTEGER             : 42
+---
+type: "SEQUENCE"
+value:
+  - type: "SEQUENCE"
+    value:
+      - type: "SEQUENCE"
+        value:
+          - type: "SEQUENCE"
+            value:
+              - type: "SEQUENCE"
+                value:
+                  - type: "INTEGER"
+                    value: "42"
+
+EOF
+RUN

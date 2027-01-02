@@ -2849,6 +2849,11 @@ static bool var_validator_int_positive(void *user, const void *value) {
 	return (st64)val > 0;
 }
 
+static bool var_validator_int_positive_u32(void *user, const void *value) {
+	ut64 val = *(const ut64 *)value;
+	return val > 0 && val <= UT32_MAX;
+}
+
 #include "config/cconfig_pdb.c"
 #include "config/cconfig_elf.c"
 #include "config/cconfig_esil.c"
@@ -3777,6 +3782,10 @@ RZ_API int rz_core_config_init(RzCore *core) {
 	SETB("flirt.sigdb.load.system", true, "Load signatures from the system path");
 	SETB("flirt.sigdb.load.extra", true, "Load signatures from the extra path");
 	SETB("flirt.sigdb.load.home", true, "Load signatures from the home path");
+
+	/* ASN.1 config */
+	rz_config_add_integer(cfg, "asn1.depth", "Maximum recursion depth when parsing and formatting ASN.1 data", RZ_ASN1_DEFAULT_MAX_DEPTH);
+	rz_config_set_validator(cfg, "asn1.depth", var_validator_int_positive_u32, NULL);
 
 	/* Inquiry. All of these are experimental and not stored in projects. */
 	rz_config_add_bool(cfg, "inquiry.comment", "Experimental: Write comments at each address describing the state during abstract interpretation for debugging", false);

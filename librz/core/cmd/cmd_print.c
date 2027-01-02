@@ -3648,12 +3648,13 @@ RZ_IPI RzCmdStatus rz_print_byte_bitstream_handler(RzCore *core, int argc, const
 }
 
 RZ_IPI RzCmdStatus rz_cmd_print_asn1_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
-	RzASN1Object *asn1 = rz_asn1_object_parse(core->block, core->blocksize);
+	ut32 max_depth = (ut32)rz_config_get_integer(core->config, "asn1.depth");
+	RzASN1Object *asn1 = rz_asn1_object_parse(core->block, core->blocksize, max_depth);
 	if (!asn1) {
 		RZ_LOG_ERROR("core: Malformed object: did you supply enough data?\ntry to change the block size (see b? or @!<size>)\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	char *res = rz_asn1_to_string(asn1);
+	char *res = rz_asn1_to_string(asn1, max_depth);
 	rz_asn1_object_free(asn1);
 	if (!res) {
 		return RZ_CMD_STATUS_ERROR;
@@ -3664,12 +3665,13 @@ RZ_IPI RzCmdStatus rz_cmd_print_asn1_handler(RzCore *core, int argc, const char 
 }
 
 RZ_IPI RzCmdStatus rz_cmd_print_asn1_structure_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	RzASN1Object *asn1 = rz_asn1_object_parse(core->block, core->blocksize);
+	ut32 max_depth = (ut32)rz_config_get_integer(core->config, "asn1.depth");
+	RzASN1Object *asn1 = rz_asn1_object_parse(core->block, core->blocksize, max_depth);
 	if (!asn1) {
 		RZ_LOG_ERROR("core: Malformed object: did you supply enough data?\ntry to change the block size (see b? or @!<size>)\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	RzStructuredData *sd = rz_asn1_to_structure(asn1, state->mode == RZ_OUTPUT_MODE_QUIET);
+	RzStructuredData *sd = rz_asn1_to_structure(asn1, state->mode == RZ_OUTPUT_MODE_QUIET, max_depth);
 	rz_asn1_object_free(asn1);
 	if (!sd) {
 		RZ_LOG_ERROR("core: failed to create RzStructuredData from ASN1 data.\n");

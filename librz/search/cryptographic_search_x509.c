@@ -38,7 +38,7 @@ static RzSearchHit *x509_find(ut64 address, const ut8 *buffer, size_t buffer_siz
 		return NULL;
 	}
 
-	RzASN1Object *asn1 = rz_asn1_object_parse_header(buffer, buffer_size);
+	RzASN1Object *asn1 = rz_asn1_object_parse_header(buffer, buffer_size, RZ_ASN1_DEFAULT_MAX_DEPTH);
 	if (!asn1) {
 		return NULL;
 	}
