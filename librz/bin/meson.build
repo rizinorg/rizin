@@ -65,6 +65,7 @@ bin_plugins_list = [
 
 bin_xtr_plugins_list = [
   'cart',
+  'dotnet_apphost',
   'fatmach0',
   'sep64',
   # this was never built.
@@ -168,6 +169,7 @@ rz_bin_sources = [
   'p/bin_xbe.c',
   'p/bin_xnu_kernelcache.c',
   'p/bin_xtr_cart.c',
+  'p/bin_xtr_dotnet_apphost.c',
   'p/bin_xtr_fatmach0.c',
   # this was never built.
   # 'p/bin_xtr_pemixed.c',
@@ -317,6 +319,7 @@ rz_bin_sources = [
   'format/pyc/pyc.c',
   'format/pyc/pyc_magic.c',
   'format/cart/cart.c',
+  'format/dotnet_apphost/apphost.c',
   'format/te/te.c',
   'format/wasm/wasm.c',
   'format/wasm/wasm_create.c',
@@ -355,27 +358,32 @@ rz_bin_sources = [
 
 rz_bin_inc = [platform_inc, include_directories('format')]
 
+rz_bin_deps = [
+  lz4_dep,
+  libzstd_dep,
+  yxml_dep,
+  rz_util_dep,
+  rz_demangler_dep,
+  rz_socket_dep,
+  rz_magic_dep,
+  rz_hash_dep,
+  rz_syscall_dep,
+  rz_search_dep,
+  rz_cons_dep,
+  rz_io_dep,
+  rz_crypto_dep,
+  rz_type_dep,
+  libmspack_dep,
+  mth,
+]
+if zlib_dep.found()
+  rz_bin_deps += [zlib_dep]
+endif
+
 rz_bin = library('rz_bin', rz_bin_sources,
   include_directories: rz_bin_inc,
   c_args: ['-DRZ_API_BIN_ONLY=1'],
-  dependencies: [
-    lz4_dep,
-    libzstd_dep,
-    yxml_dep,
-    rz_util_dep,
-    rz_demangler_dep,
-    rz_socket_dep,
-    rz_magic_dep,
-    rz_hash_dep,
-    rz_syscall_dep,
-    rz_search_dep,
-    rz_cons_dep,
-    rz_io_dep,
-    rz_crypto_dep,
-    rz_type_dep,
-    libmspack_dep,
-    mth,
-  ],
+  dependencies: rz_bin_deps,
   install: true,
   implicit_include_directories: false,
   install_rpath: rpath_lib,
