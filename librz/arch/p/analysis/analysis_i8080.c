@@ -116,36 +116,58 @@ static int i8080_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 	case 0x7f:
 		op->type = RZ_ANALYSIS_OP_TYPE_TRAP; // HALT
 		break;
+	case 0xc3: // jmp
+		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
+		if (len >= 3) {
+			op->jump = rz_read_le16(data + 1);
+		}
+		break;
+	case 0xc2: // jnz
+	case 0xca: // jz
+	case 0xd2: // jnc
+	case 0xda: // jc
+	case 0xe2: // jpo
+	case 0xea: // jpe
+	case 0xf2: // jp
+	case 0xfa: // jm
+		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
+		if (len >= 3) {
+			op->jump = rz_read_le16(data + 1);
+			op->fail = addr + ilen;
+		}
+		break;
 	case 0x10:
 	case 0x18:
 	case 0x20:
 	case 0x28:
 	case 0x30:
 	case 0x38:
-	case 0xc2:
-	case 0xc3:
-	case 0xca:
-	case 0xd2:
-	case 0xda:
-	case 0xe2:
-	case 0xe9:
-	case 0xea:
-	case 0xf2:
-	case 0xfa:
-		op->type = RZ_ANALYSIS_OP_TYPE_JMP; // jmpz
+	case 0xe9: // pchl
+		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
 		break;
-
-	case 0xc4:
-	case 0xcc:
-	case 0xcd:
-	case 0xd4:
-	case 0xdc:
+	case 0xcd: // call
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
+		if (len >= 3) {
+			op->jump = rz_read_le16(data + 1);
+			op->fail = addr + ilen;
+		}
+		break;
+	case 0xc4: // cnz
+	case 0xcc: // cz
+	case 0xd4: // cnc
+	case 0xdc: // cc
+	case 0xe4: // cpo
+	case 0xec: // cpe
+	case 0xf4: // cp
+	case 0xfc: // cm
+		op->type = RZ_ANALYSIS_OP_TYPE_CCALL;
+		if (len >= 3) {
+			op->jump = rz_read_le16(data + 1);
+			op->fail = addr + ilen;
+		}
+		break;
 	case 0xdd:
-	case 0xe4:
-	case 0xec:
 	case 0xed:
-	case 0xf4:
-	case 0xfc:
 	case 0xfd:
 		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		break;
