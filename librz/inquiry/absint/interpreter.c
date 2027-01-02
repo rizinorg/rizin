@@ -227,7 +227,8 @@ static void report_yield_xref(
 	ut64 from,
 	const RzAbsIntVal *to,
 	RzAnalysisXRefType type) {
-	if (!interp_is_analyzing(ctx) || !(ctx->res_dimen & RZ_ABSINT_RESULT_DIMEN_XREFS)) {
+	if (!interp_is_analyzing(ctx) || !(ctx->res_dimen & RZ_ABSINT_RESULT_DIMEN_XREFS) ||
+		val_domain(ctx->inst)->is_top(to)) {
 		return;
 	}
 	RzBitVector to_bv;
@@ -398,6 +399,9 @@ static bool set_abstr_pc(RzAbsIntInstance *inst, RzAbsIntState *state, RzAbsIntV
  * https://web.archive.org/web/20250904202421/https://hexhive.epfl.ch/publications/files/17CC.pdf
  */
 static bool value_indicates_ret_addr_write(RzAbsIntRunContext *ctx, RzAbsIntVal *val) {
+	if (val_domain(ctx->inst)->is_top(val)) {
+		return false;
+	}
 	RzBitVector bv;
 	rz_bv_init(&bv, 64);
 	// Hint: pc addrs coming from the lifters are currently just opaque bitvectors.
@@ -710,19 +714,19 @@ map_to_top:
 #undef EVAL_SUB_OR_RETURN
 }
 
+static bool eval_call_set_top_cb(void *user, const ut64 k, const void *v) {
+	const RzAbsIntValueDomain *dom = user;
+	if (v) {
+		dom->set_top((RzAbsIntVal *)v);
+	}
+	return true;
+}
+
 static void eval_call(RzAbsIntRunContext *ctx) {
 	// For calls, assume control flow will continue like fallthrough.
 	// But any data that may be modified by the callee must be set to top.
 	// TODO: this should depend on the ABI, some data may be preserved.
-	RzIterator it = (RzIterator){ 0 };
-	if (!ht_up_as_iter(ctx->astate->globals, &it)) {
-		return;
-	}
-	RzAbsIntVal **av;
-	rz_iterator_foreach(&it, av) {
-		val_domain(ctx->inst)->set_top(*av);
-	}
-	rz_iterator_fini(&it);
+	ht_up_foreach(ctx->astate->globals, eval_call_set_top_cb, (void *)val_domain(ctx->inst));
 }
 
 // Set every variable \p effect may write to top. Returns false when \p effect
@@ -735,13 +739,18 @@ static bool set_written_vars_to_top(RzAbsIntRunContext *ctx, const RzILOpEffect 
 	bool all = true;
 	switch (effect->code) {
 	case RZ_IL_OP_SET: {
-		RzAbsIntVal *top = val_domain(ctx->inst)->val_new_top();
-		if (!top) {
-			break;
+		HtUP *ht_vals = effect->op.set.is_local ? ctx->astate->locals : ctx->astate->globals;
+		RzAbsIntVal *av = ht_up_find(ht_vals, effect->op.set.hash, NULL);
+		if (av) {
+			val_domain(ctx->inst)->set_top(av);
+		} else if (effect->op.set.is_local) {
+			av = val_domain(ctx->inst)->val_new_top();
+			if (av && !ht_up_insert(ht_vals, effect->op.set.hash, av)) {
+				val_domain(ctx->inst)->val_free(av);
+			}
+		} else {
+			RZ_LOG_WARN("New global variable created: 0x%" PFMT64x "\n", effect->op.set.hash)
 		}
-		RzILVarKind kind = effect->op.set.is_local ? RZ_IL_VAR_KIND_LOCAL : RZ_IL_VAR_KIND_GLOBAL;
-		write_var_to_state(ctx->inst, ctx->astate, kind, effect->op.set.hash, top);
-		val_domain(ctx->inst)->val_free(top);
 		break;
 	}
 	case RZ_IL_OP_SEQ:
