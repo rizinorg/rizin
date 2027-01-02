@@ -1,90 +1,91 @@
-name: Cancel stale merge queue runs
-
-# The merge queue deletes a group's temporary branch when the group is rebuilt
-# or its pull request leaves the queue, but the workflow runs started for it
-# keep going and hold runners that the live groups are waiting for. The
-# concurrency groups of the other workflows do not help, as every merge group
-# has a ref of its own.
+name: Cancel stale PR and merge queue runs
 
 on:
   merge_group:
     types: [checks_requested]
   pull_request_target:
-    types: [dequeued]
+    types: [closed, dequeued]
+  delete:
   workflow_dispatch:
 
 permissions:
   actions: write
   contents: read
+  pull-requests: read
 
+# A burst of merges must not replace another PR's pending close event.
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.event.action == 'closed' && github.event.number || 'queue' }}
   cancel-in-progress: false
 
 jobs:
   cancel-stale-runs:
-    name: Cancel runs of deleted merge groups
-    if: >-
-      github.event_name != 'pull_request_target' ||
-      (!github.event.pull_request.merged &&
-       github.event.reason != 'MERGE' &&
-       github.event.reason != 'merged')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    if: >-
+      github.event_name != 'delete' ||
+      (github.event.ref_type == 'branch' && startsWith(github.event.ref, 'gh-readonly-queue/'))
     steps:
       - name: Cancel stale runs
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          ACTION: ${{ github.event.action }}
+          HEAD_LABEL: ${{ github.event.pull_request.head.label }}
         run: |
-          # List the runs first and the branches second, so that a group created
-          # in between is never taken for a deleted one.
-          runs=""
+          # Never check out PR code in this write-enabled workflow.
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+
+          # Snapshot runs before checking refs and open PRs. A run can move
+          # between statuses during pagination, so deduplicate before cancelling.
           for status in queued in_progress waiting pending requested; do
-            runs+=$(gh api --paginate \
-              "repos/$REPO/actions/runs?event=merge_group&status=$status&per_page=100" \
-              --jq '.workflow_runs[] | "\(.id) \(.head_sha) \(.head_branch)"')$'\n'
+            gh api --paginate "repos/$REPO/actions/runs?status=$status&per_page=100" \
+              --jq '.workflow_runs[] |
+                select(.event == "merge_group" or .event == "pull_request" or .event == "pull_request_target") |
+                {id, event, path, head_branch, head_sha, repo: .head_repository.id, prs: [.pull_requests[].number]}' \
+              >> "$work/runs"
           done
-          live=$(gh api --paginate \
-            "repos/$REPO/git/matching-refs/heads/gh-readonly-queue/" --jq '.[].ref')
+          gh api --paginate "repos/$REPO/git/matching-refs/heads/gh-readonly-queue/" \
+            --jq '.[] | {ref}' > "$work/refs"
 
-          declare -A seen_runs=()
-          declare -A relations=()
-          err_file=$(mktemp)
-          trap 'rm -f "$err_file"' EXIT
+          # The PR may have reopened, or another PR may use the same source branch.
+          closed=null
+          if [[ "$ACTION" == closed ]]; then
+            open=$(gh api --paginate -X GET "repos/$REPO/pulls" \
+              -f state=open -f "head=$HEAD_LABEL" -F per_page=100 --jq '.[].number')
+            if [[ -z "$open" ]]; then
+              closed=$(jq -c '.pull_request | {number, repo: .head.repo.id, ref: .head.ref, sha: .head.sha}' "$GITHUB_EVENT_PATH")
+            fi
+          fi
 
-          while read -r id sha branch; do
-            if [[ -z "$id" || "$id" == "$GITHUB_RUN_ID" || -n "${seen_runs[$id]:-}" ]]; then
-              continue
-            fi
-            seen_runs[$id]=1
-            if [[ "$branch" != gh-readonly-queue/*/pr-* ]] || \
-              grep -qxF "refs/heads/$branch" <<< "$live"; then
-              continue
-            fi
-            # Merged groups lose their branch too. Their commit is now on the
-            # target branch, so leave their checks alone.
-            base=${branch#gh-readonly-queue/}
-            base=${base%/pr-*}
-            key="$base:$sha"
-            if [[ -z "${relations[$key]+x}" ]]; then
-              if relation=$(gh api "repos/$REPO/compare/$base...$sha" \
-                --jq .status 2>"$err_file"); then
-                relations[$key]=$relation
-              elif grep -q "HTTP 404" "$err_file"; then
-                relations[$key]="not_found"
+          jq -sr --slurpfile refs "$work/refs" --argjson pr "$closed" '
+            unique_by(.id)[] |
+            select(.path != ".github/workflows/merge-queue-cleanup.yml") |
+            if .event == "merge_group" then
+              .head_branch as $branch |
+              select(($branch // "") | test("^gh-readonly-queue/.+/pr-[0-9]+-")) |
+              select(all($refs[]; .ref != ("refs/heads/" + $branch)))
+            else
+              select($pr != null) |
+              # GitHub can omit PR associations for forks and deleted branches.
+              if .prs == [] then
+                select($pr.repo != null and .repo == $pr.repo and
+                       .head_branch == $pr.ref and .head_sha == $pr.sha)
               else
-                echo "Could not compare $base...$sha: $(tr '\n' ' ' < "$err_file")" >&2
-                relations[$key]="error"
+                select(.prs == [$pr.number])
+              end
+            end | .id' "$work/runs" > "$work/cancel"
+
+          failed=0
+          while read -r id; do
+            echo "Cancelling stale run $id"
+            if ! gh api -X POST "repos/$REPO/actions/runs/$id/cancel" --silent; then
+              # A run can finish between the snapshot and the cancellation.
+              if [[ $(gh api "repos/$REPO/actions/runs/$id" --jq '.status') != completed ]]; then
+                failed=1
               fi
             fi
-            relation=${relations[$key]}
-            if [[ "$relation" == "behind" || "$relation" == "identical" || \
-              "$relation" == "error" ]]; then
-              continue
-            fi
-            echo "Cancelling run $id of deleted merge group $branch"
-            gh api -X POST "repos/$REPO/actions/runs/$id/cancel" --silent || \
-              echo "Could not cancel run $id"
-          done <<< "$runs"
+          done < "$work/cancel"
+          exit "$failed"

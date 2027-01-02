@@ -29,11 +29,14 @@ concurrency:
 jobs:
   changes:
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     outputs:
-      edited: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && (github.ref == 'refs/heads/stable' || contains(github.ref, 'release-') || contains(github.ref, 'docker-special-'))) || steps.filter.outputs.edited }}
-      riscv: ${{ github.event_name != 'merge_group' && (github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && (github.ref == 'refs/heads/stable' || contains(github.ref, 'release-') || contains(github.ref, 'docker-special-'))) || steps.filter.outputs.edited == 'true' || steps.filter.outputs.riscv_extra == 'true') }}
-      docker: ${{ github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'push' && (github.ref == 'refs/heads/stable' || contains(github.ref, 'release-') || contains(github.ref, 'docker-special-'))) || steps.filter.outputs.edited == 'true' || steps.filter.outputs.docker_extra == 'true' }}
+      edited: ${{ steps.filter.outcome == 'skipped' || steps.filter.outputs.edited }}
+      riscv: ${{ github.event_name != 'merge_group' && (steps.filter.outcome == 'skipped' || steps.filter.outputs.edited == 'true' || steps.filter.outputs.riscv_extra == 'true') }}
+      docker: ${{ steps.filter.outcome == 'skipped' || steps.filter.outputs.edited == 'true' || steps.filter.outputs.docker_extra == 'true' }}
       concurrency_ref: ${{ steps.concurrency.outputs.ref }}
     steps:
       - name: Compute concurrency ref
@@ -47,13 +50,18 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
+      - uses: ./.github/actions/push-base
+        id: push
+        if: github.event_name == 'push'
       - uses: dorny/paths-filter@v4
         id: filter
-        if: github.event_name != 'schedule' && !startsWith(github.ref, 'refs/tags/')
+        if: >-
+          steps.push.outputs.full != 'true' && github.event_name != 'schedule' && !startsWith(github.ref, 'refs/tags/') &&
+          !(github.event_name == 'push' && (github.ref == 'refs/heads/stable' || contains(github.ref, 'release-') || contains(github.ref, 'docker-special-')))
         with:
           # Empty token forces complete local git diff instead of the PR files REST API.
           token: ''
-          base: ${{ github.event_name == 'push' && github.ref || '' }}
+          base: ${{ steps.push.outputs.base }}
           filters: |
             edited:
               - '**.c'
@@ -85,6 +93,7 @@ jobs:
               - 'sys/version.py'
               - '.github/subproject_test/**'
               - '.github/actions/meson-build-test/**'
+              - '.github/actions/push-base/**'
               - '.github/workflows/ci.yml'
               - 'test/**'
             riscv_extra:
