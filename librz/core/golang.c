@@ -44,6 +44,57 @@ typedef struct go_pc_line_table_t {
 	ut64 functab;
 } GoPcLnTab;
 
+#define GO_BB_MAX_STACK_SLOTS     64
+#define GO_BB_MAX_RECOVERED_XREFS 64
+#define GO_BB_MAX_REGS            32
+#define GO_BASE_ABS               (-2)
+
+typedef enum {
+	GO_BB_TRACK_NONE = 0,
+	GO_BB_TRACK_X86_32,
+	GO_BB_TRACK_X86_64,
+	GO_BB_TRACK_ARM32,
+	GO_BB_TRACK_ARM64,
+	GO_BB_TRACK_RISCV64,
+	GO_BB_TRACK_PPC64,
+} GoBbTrackMode;
+
+typedef enum {
+	GO_VAL_NONE = 0,
+	GO_VAL_PTR,
+	GO_VAL_IMM,
+	GO_VAL_ADRP,
+	GO_VAL_LUI,
+	GO_VAL_MOVW,
+} GoValKind;
+
+typedef struct go_tracked_val_t {
+	GoValKind kind;
+	ut64 val; ///< pointer address, ADRP page base, or string length
+	ut64 xref_pc; ///< instruction address for string xref
+} GoTrackedVal;
+
+typedef struct go_stack_slot_t {
+	int base_reg; ///< canonical base register id, or GO_BASE_ABS
+	st64 disp;
+	GoTrackedVal val;
+} GoStackSlot;
+
+typedef struct go_recovered_xref_t {
+	ut64 xref_pc;
+	ut64 addr;
+	ut64 size;
+	bool from_table;
+} GoRecoveredXref;
+
+typedef struct go_bb_str_state_t {
+	GoTrackedVal regs[GO_BB_MAX_REGS];
+	GoStackSlot slots[GO_BB_MAX_STACK_SLOTS];
+	size_t n_slots;
+	GoRecoveredXref recovered[GO_BB_MAX_RECOVERED_XREFS];
+	size_t n_recovered;
+} GoBbStrState;
+
 typedef struct go_string_recover_t {
 	RzCore *core;
 	ut64 pc;
@@ -54,6 +105,8 @@ typedef struct go_string_recover_t {
 	char *raw_buf;
 	char *flag_buf;
 	size_t buf_cap;
+	GoBbTrackMode track_mode;
+	GoBbStrState *bb_state;
 } GoStrRecover;
 
 typedef struct go_string_info_t {
@@ -1166,6 +1219,44 @@ static ut32 decode_one_opcode_size(GoStrRecover *ctx) {
 	return size > 0 ? size : 0;
 }
 
+static void go_bb_mark_recovered(GoBbStrState *st, ut64 xref_pc, ut64 addr, ut64 size, bool from_table) {
+	for (size_t i = 0; i < st->n_recovered; i++) {
+		if (st->recovered[i].xref_pc == xref_pc &&
+			st->recovered[i].addr == addr &&
+			st->recovered[i].size == size) {
+			if (from_table) {
+				st->recovered[i].from_table = true;
+			}
+			return;
+		}
+	}
+	if (st->n_recovered < GO_BB_MAX_RECOVERED_XREFS) {
+		st->recovered[st->n_recovered++] = (GoRecoveredXref){
+			.xref_pc = xref_pc,
+			.addr = addr,
+			.size = size,
+			.from_table = from_table,
+		};
+	}
+}
+
+static bool go_bb_has_recovered(const GoBbStrState *st, ut64 xref_pc, ut64 addr, ut64 size) {
+	for (size_t i = 0; i < st->n_recovered; i++) {
+		if (st->recovered[i].xref_pc == xref_pc) {
+			return true;
+		}
+		// Collapse ADRP/AUIPC/LIS (+4) ADD/ADDI pairs where the table placed the
+		// xref on the page-load instruction and the tracker placed it on the ADD.
+		if (st->recovered[i].from_table &&
+			st->recovered[i].addr == addr && st->recovered[i].size == size &&
+			st->recovered[i].xref_pc <= UT64_MAX - 4 &&
+			st->recovered[i].xref_pc + 4 == xref_pc) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static ut32 golang_recover_string_with_table(GoStrRecover *ctx, const GoSignatureTable *table, size_t n_table, ut32 fixed_op_size) {
 	ut32 oplen = fixed_op_size ? fixed_op_size : (ctx->op_size ? ctx->op_size : decode_one_opcode_size(ctx));
 	GoStrInfo info = { 0 };
@@ -1173,6 +1264,9 @@ static ut32 golang_recover_string_with_table(GoStrRecover *ctx, const GoSignatur
 		if (go_is_sign_match(ctx, &info, table[i].sigs, table[i].n_sigs)) {
 			if (recover_string_at(ctx, info.addr, info.size)) {
 				rz_analysis_xrefs_set(ctx->core->analysis, info.xref, info.addr, RZ_ANALYSIS_XREF_TYPE_STRING);
+				if (ctx->bb_state) {
+					go_bb_mark_recovered(ctx->bb_state, info.xref, info.addr, info.size, true);
+				}
 			}
 			break;
 		}
@@ -2149,6 +2243,1940 @@ end:
 	rz_core_notify_done(core, "Recovering go strings from bin maps");
 }
 
+enum {
+	GO_X86_RAX = 0,
+	GO_X86_RBX,
+	GO_X86_RCX,
+	GO_X86_RDX,
+	GO_X86_RSI,
+	GO_X86_RDI,
+	GO_X86_RBP,
+	GO_X86_RSP,
+	GO_X86_R8,
+	GO_X86_R9,
+	GO_X86_R10,
+	GO_X86_R11,
+	GO_X86_R12,
+	GO_X86_R13,
+	GO_X86_R14,
+	GO_X86_R15,
+};
+
+// Go ABIInternal integer argument register order on amd64.
+static const int go_x64_abi_arg_regs[] = {
+	GO_X86_RAX,
+	GO_X86_RBX,
+	GO_X86_RCX,
+	GO_X86_RDI,
+	GO_X86_RSI,
+	GO_X86_R8,
+	GO_X86_R9,
+	GO_X86_R10,
+	GO_X86_R11,
+};
+
+// Go ABIInternal integer argument register order on arm64 (x0..x15).
+static const int go_arm64_abi_arg_regs[] = {
+	0, 1, 2, 3, 4, 5, 6, 7,
+	8, 9, 10, 11, 12, 13, 14, 15
+};
+
+// Go ABIInternal integer argument register order on riscv64 (a0..a7, s0..s7).
+static const int go_riscv64_abi_arg_regs[] = {
+	10, 11, 12, 13, 14, 15, 16, 17,
+	8, 9, 18, 19, 20, 21, 22, 23
+};
+
+// Go ABIInternal integer argument register order on ppc64/ppc64le (r3..r10, r14..r17).
+static const int go_ppc64_abi_arg_regs[] = {
+	3, 4, 5, 6, 7, 8, 9, 10,
+	14, 15, 16, 17
+};
+
+typedef struct go_x86_reg_map_t {
+	const char *name;
+	ut8 id;
+	ut8 bits;
+} GoX86RegMap;
+
+static const GoX86RegMap go_x86_reg_map[] = {
+	{ "rax", GO_X86_RAX, 64 },
+	{ "rbx", GO_X86_RBX, 64 },
+	{ "rcx", GO_X86_RCX, 64 },
+	{ "rdx", GO_X86_RDX, 64 },
+	{ "rsi", GO_X86_RSI, 64 },
+	{ "rdi", GO_X86_RDI, 64 },
+	{ "rbp", GO_X86_RBP, 64 },
+	{ "rsp", GO_X86_RSP, 64 },
+	{ "r8", GO_X86_R8, 64 },
+	{ "r9", GO_X86_R9, 64 },
+	{ "r10", GO_X86_R10, 64 },
+	{ "r11", GO_X86_R11, 64 },
+	{ "r12", GO_X86_R12, 64 },
+	{ "r13", GO_X86_R13, 64 },
+	{ "r14", GO_X86_R14, 64 },
+	{ "r15", GO_X86_R15, 64 },
+	{ "eax", GO_X86_RAX, 32 },
+	{ "ebx", GO_X86_RBX, 32 },
+	{ "ecx", GO_X86_RCX, 32 },
+	{ "edx", GO_X86_RDX, 32 },
+	{ "esi", GO_X86_RSI, 32 },
+	{ "edi", GO_X86_RDI, 32 },
+	{ "ebp", GO_X86_RBP, 32 },
+	{ "esp", GO_X86_RSP, 32 },
+	{ "r8d", GO_X86_R8, 32 },
+	{ "r9d", GO_X86_R9, 32 },
+	{ "r10d", GO_X86_R10, 32 },
+	{ "r11d", GO_X86_R11, 32 },
+	{ "r12d", GO_X86_R12, 32 },
+	{ "r13d", GO_X86_R13, 32 },
+	{ "r14d", GO_X86_R14, 32 },
+	{ "r15d", GO_X86_R15, 32 },
+	{ "ax", GO_X86_RAX, 16 },
+	{ "bx", GO_X86_RBX, 16 },
+	{ "cx", GO_X86_RCX, 16 },
+	{ "dx", GO_X86_RDX, 16 },
+	{ "si", GO_X86_RSI, 16 },
+	{ "di", GO_X86_RDI, 16 },
+	{ "bp", GO_X86_RBP, 16 },
+	{ "sp", GO_X86_RSP, 16 },
+	{ "r8w", GO_X86_R8, 16 },
+	{ "r9w", GO_X86_R9, 16 },
+	{ "r10w", GO_X86_R10, 16 },
+	{ "r11w", GO_X86_R11, 16 },
+	{ "r12w", GO_X86_R12, 16 },
+	{ "r13w", GO_X86_R13, 16 },
+	{ "r14w", GO_X86_R14, 16 },
+	{ "r15w", GO_X86_R15, 16 },
+	{ "al", GO_X86_RAX, 8 },
+	{ "ah", GO_X86_RAX, 8 },
+	{ "bl", GO_X86_RBX, 8 },
+	{ "bh", GO_X86_RBX, 8 },
+	{ "cl", GO_X86_RCX, 8 },
+	{ "ch", GO_X86_RCX, 8 },
+	{ "dl", GO_X86_RDX, 8 },
+	{ "dh", GO_X86_RDX, 8 },
+	{ "sil", GO_X86_RSI, 8 },
+	{ "dil", GO_X86_RDI, 8 },
+	{ "bpl", GO_X86_RBP, 8 },
+	{ "spl", GO_X86_RSP, 8 },
+	{ "r8b", GO_X86_R8, 8 },
+	{ "r9b", GO_X86_R9, 8 },
+	{ "r10b", GO_X86_R10, 8 },
+	{ "r11b", GO_X86_R11, 8 },
+	{ "r12b", GO_X86_R12, 8 },
+	{ "r13b", GO_X86_R13, 8 },
+	{ "r14b", GO_X86_R14, 8 },
+	{ "r15b", GO_X86_R15, 8 },
+};
+
+static int go_x86_reg_id(const char *name, ut32 *out_bits) {
+	if (RZ_STR_ISEMPTY(name)) {
+		return -1;
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(go_x86_reg_map); i++) {
+		if (name[0] == go_x86_reg_map[i].name[0] && !strcmp(name, go_x86_reg_map[i].name)) {
+			if (out_bits) {
+				*out_bits = go_x86_reg_map[i].bits;
+			}
+			return go_x86_reg_map[i].id;
+		}
+	}
+	return -1;
+}
+
+static void go_bb_clear_all(GoBbStrState *st) {
+	memset(st->regs, 0, sizeof(st->regs));
+	st->n_slots = 0;
+}
+
+static void go_bb_invalidate_base_slots(GoBbStrState *st, int base_reg) {
+	size_t i = 0;
+	while (i < st->n_slots) {
+		if (st->slots[i].base_reg == base_reg) {
+			st->slots[i] = st->slots[--st->n_slots];
+		} else {
+			i++;
+		}
+	}
+}
+
+static void go_bb_invalidate_slot_range(GoBbStrState *st, int base_reg, st64 disp, ut32 width, ut32 ptrsize) {
+	if (disp > ST64_MAX - (st64)width) {
+		go_bb_invalidate_base_slots(st, base_reg);
+		return;
+	}
+	st64 store_end = disp + (st64)width;
+	size_t i = 0;
+	while (i < st->n_slots) {
+		if (st->slots[i].base_reg == base_reg) {
+			st64 sdisp = st->slots[i].disp;
+			bool overlaps = (sdisp > ST64_MAX - (st64)ptrsize) ||
+				(sdisp < store_end && disp < sdisp + (st64)ptrsize);
+			if (overlaps) {
+				st->slots[i] = st->slots[--st->n_slots];
+				continue;
+			}
+		}
+		i++;
+	}
+}
+
+static void go_bb_clear_reg(GoBbStrState *st, int reg_id) {
+	if (reg_id >= 0 && reg_id < GO_BB_MAX_REGS) {
+		st->regs[reg_id].kind = GO_VAL_NONE;
+		go_bb_invalidate_base_slots(st, reg_id);
+	}
+}
+
+static bool go_bb_try_recover(GoStrRecover *ctx, GoBbStrState *st, ut64 addr, ut64 size, ut64 xref_pc) {
+	if (size < 2 || size > GO_MAX_STRING_SIZE || addr < 1 || addr == UT64_MAX) {
+		return false;
+	}
+	if (go_bb_has_recovered(st, xref_pc, addr, size)) {
+		return false;
+	}
+	if (!recover_string_at(ctx, addr, size)) {
+		return false;
+	}
+	rz_analysis_xrefs_set(ctx->core->analysis, xref_pc, addr, RZ_ANALYSIS_XREF_TYPE_STRING);
+	go_bb_mark_recovered(st, xref_pc, addr, size, false);
+	return true;
+}
+
+static ssize_t go_bb_find_slot(const GoBbStrState *st, int base_reg, st64 disp) {
+	for (size_t i = 0; i < st->n_slots; i++) {
+		if (st->slots[i].base_reg == base_reg && st->slots[i].disp == disp) {
+			return (ssize_t)i;
+		}
+	}
+	return -1;
+}
+
+static void go_bb_remove_slot(GoBbStrState *st, size_t idx) {
+	if (idx < st->n_slots) {
+		st->slots[idx] = st->slots[--st->n_slots];
+	}
+}
+
+static void go_bb_store_slot(GoStrRecover *ctx, GoBbStrState *st, int base_reg, st64 disp, GoTrackedVal val, ut32 ptrsize) {
+	ssize_t idx = go_bb_find_slot(st, base_reg, disp);
+	if (val.kind != GO_VAL_PTR && val.kind != GO_VAL_IMM) {
+		if (idx >= 0) {
+			go_bb_remove_slot(st, (size_t)idx);
+		}
+		return;
+	}
+	if (idx >= 0) {
+		st->slots[idx].val = val;
+	} else {
+		if (st->n_slots >= GO_BB_MAX_STACK_SLOTS) {
+			memmove(&st->slots[0], &st->slots[1], (GO_BB_MAX_STACK_SLOTS - 1) * sizeof(st->slots[0]));
+			st->n_slots = GO_BB_MAX_STACK_SLOTS - 1;
+		}
+		idx = (ssize_t)st->n_slots;
+		st->slots[st->n_slots++] = (GoStackSlot){
+			.base_reg = base_reg,
+			.disp = disp,
+			.val = val,
+		};
+	}
+
+	if (val.kind == GO_VAL_PTR) {
+		if (disp <= ST64_MAX - (st64)ptrsize) {
+			ssize_t len_idx = go_bb_find_slot(st, base_reg, disp + (st64)ptrsize);
+			if (len_idx >= 0 && st->slots[len_idx].val.kind == GO_VAL_IMM) {
+				if (go_bb_try_recover(ctx, st, val.val, st->slots[len_idx].val.val, val.xref_pc)) {
+					size_t hi = (size_t)RZ_MAX(idx, len_idx);
+					size_t lo = (size_t)RZ_MIN(idx, len_idx);
+					go_bb_remove_slot(st, hi);
+					go_bb_remove_slot(st, lo);
+				}
+			}
+		}
+	} else if (val.kind == GO_VAL_IMM) {
+		if (disp >= ST64_MIN + (st64)ptrsize) {
+			ssize_t ptr_idx = go_bb_find_slot(st, base_reg, disp - (st64)ptrsize);
+			if (ptr_idx >= 0 && st->slots[ptr_idx].val.kind == GO_VAL_PTR) {
+				GoTrackedVal pval = st->slots[ptr_idx].val;
+				if (go_bb_try_recover(ctx, st, pval.val, val.val, pval.xref_pc)) {
+					size_t hi = (size_t)RZ_MAX(idx, ptr_idx);
+					size_t lo = (size_t)RZ_MIN(idx, ptr_idx);
+					go_bb_remove_slot(st, hi);
+					go_bb_remove_slot(st, lo);
+				}
+			}
+		}
+	}
+}
+
+static void go_bb_check_abi_pairs(GoStrRecover *ctx, GoBbStrState *st, const int *abi_regs, size_t n_abi_regs) {
+	for (size_t i = 0; i + 1 < n_abi_regs; i++) {
+		const GoTrackedVal *ptr_v = &st->regs[abi_regs[i]];
+		const GoTrackedVal *len_v = &st->regs[abi_regs[i + 1]];
+		if (ptr_v->kind == GO_VAL_PTR && len_v->kind == GO_VAL_IMM) {
+			go_bb_try_recover(ctx, st, ptr_v->val, len_v->val, ptr_v->xref_pc);
+		}
+	}
+}
+
+static bool go_x86_mem_slot_base(const RzAnalysisOp *aop, const RzAnalysisValue *mem, ut32 bits, int *out_base, st64 *out_disp) {
+	if (!mem || mem->type != RZ_ANALYSIS_VAL_MEM || mem->regdelta) {
+		return false;
+	}
+	if (mem->seg && mem->seg->name &&
+		!RZ_STR_EQ(mem->seg->name, "ds") && !RZ_STR_EQ(mem->seg->name, "ss")) {
+		return false;
+	}
+	if (mem->reg && mem->reg->name) {
+		if (RZ_STR_EQ(mem->reg->name, "rip")) {
+			if ((ut64)aop->ptr == UT64_MAX) {
+				return false;
+			}
+			*out_base = GO_BASE_ABS;
+			*out_disp = (st64)aop->ptr;
+			return true;
+		}
+		ut32 base_bits = 0;
+		int bid = go_x86_reg_id(mem->reg->name, &base_bits);
+		if (bid < 0 || base_bits != bits) {
+			return false;
+		}
+		*out_base = bid;
+		*out_disp = mem->delta;
+		return true;
+	}
+	*out_base = GO_BASE_ABS;
+	*out_disp = mem->delta;
+	return true;
+}
+
+static void go_bb_step_x86(GoStrRecover *ctx, RzAnalysisFunction *func, GoBbStrState *st,
+	const RzAnalysisOp *aop, ut64 pc, ut32 bits, bool check_reg_abi) {
+	const ut32 ptrsize = bits / 8;
+	const ut32 base_type = aop->type & RZ_ANALYSIS_OP_TYPE_MASK;
+
+	switch (base_type) {
+	case RZ_ANALYSIS_OP_TYPE_CALL:
+	case RZ_ANALYSIS_OP_TYPE_UCALL:
+		if (check_reg_abi) {
+			go_bb_check_abi_pairs(ctx, st, go_x64_abi_arg_regs, RZ_ARRAY_SIZE(go_x64_abi_arg_regs));
+		}
+		go_bb_clear_all(st);
+		return;
+	case RZ_ANALYSIS_OP_TYPE_JMP:
+	case RZ_ANALYSIS_OP_TYPE_UJMP:
+		if (check_reg_abi &&
+			(base_type == RZ_ANALYSIS_OP_TYPE_UJMP || aop->jump == UT64_MAX ||
+				!rz_analysis_function_contains(func, aop->jump))) {
+			go_bb_check_abi_pairs(ctx, st, go_x64_abi_arg_regs, RZ_ARRAY_SIZE(go_x64_abi_arg_regs));
+		}
+		go_bb_clear_all(st);
+		return;
+	case RZ_ANALYSIS_OP_TYPE_NOP:
+	case RZ_ANALYSIS_OP_TYPE_CMP:
+	case RZ_ANALYSIS_OP_TYPE_ACMP:
+	case RZ_ANALYSIS_OP_TYPE_CJMP:
+	case RZ_ANALYSIS_OP_TYPE_RET:
+	case RZ_ANALYSIS_OP_TYPE_CRET:
+	case RZ_ANALYSIS_OP_TYPE_TRAP:
+		return;
+	case RZ_ANALYSIS_OP_TYPE_PUSH:
+	case RZ_ANALYSIS_OP_TYPE_UPUSH:
+		go_bb_clear_reg(st, GO_X86_RSP);
+		return;
+	case RZ_ANALYSIS_OP_TYPE_LEA:
+		if (aop->dst && aop->dst->type == RZ_ANALYSIS_VAL_REG && aop->dst->reg) {
+			ut32 dst_bits = 0;
+			int dst_id = go_x86_reg_id(aop->dst->reg->name, &dst_bits);
+			if (dst_id >= 0) {
+				go_bb_invalidate_base_slots(st, dst_id);
+				bool is_pc_or_abs = aop->src[0] && aop->src[0]->type == RZ_ANALYSIS_VAL_MEM &&
+					!aop->src[0]->regdelta &&
+					(!aop->src[0]->reg || RZ_STR_EQ(aop->src[0]->reg->name, "rip"));
+				if (dst_bits == bits && is_pc_or_abs && (ut64)aop->ptr > 0 && (ut64)aop->ptr != UT64_MAX) {
+					st->regs[dst_id] = (GoTrackedVal){
+						.kind = GO_VAL_PTR,
+						.val = (ut64)aop->ptr,
+						.xref_pc = pc,
+					};
+				} else {
+					st->regs[dst_id].kind = GO_VAL_NONE;
+				}
+			}
+		}
+		return;
+	case RZ_ANALYSIS_OP_TYPE_MOV:
+		if (aop->dst && aop->dst->type == RZ_ANALYSIS_VAL_REG && aop->dst->reg) {
+			ut32 dst_bits = 0;
+			int dst_id = go_x86_reg_id(aop->dst->reg->name, &dst_bits);
+			if (dst_id < 0) {
+				return;
+			}
+			go_bb_invalidate_base_slots(st, dst_id);
+			if (aop->src[0] && aop->src[0]->type == RZ_ANALYSIS_VAL_IMM) {
+				bool full_or_zext = (dst_bits == bits) || (bits == 64 && dst_bits == 32);
+				ut64 imm = (ut64)aop->src[0]->imm;
+				if (full_or_zext && imm >= 2 && imm <= GO_MAX_STRING_SIZE) {
+					st->regs[dst_id] = (GoTrackedVal){
+						.kind = GO_VAL_IMM,
+						.val = imm,
+						.xref_pc = pc,
+					};
+				} else {
+					st->regs[dst_id].kind = GO_VAL_NONE;
+				}
+			} else if (aop->src[0] && aop->src[0]->type == RZ_ANALYSIS_VAL_REG && aop->src[0]->reg) {
+				ut32 src_bits = 0;
+				int src_id = go_x86_reg_id(aop->src[0]->reg->name, &src_bits);
+				if (src_id >= 0 && dst_bits == src_bits &&
+					(dst_bits == bits || (bits == 64 && dst_bits == 32 && st->regs[src_id].kind == GO_VAL_IMM))) {
+					st->regs[dst_id] = st->regs[src_id];
+				} else {
+					st->regs[dst_id].kind = GO_VAL_NONE;
+				}
+			} else {
+				st->regs[dst_id].kind = GO_VAL_NONE;
+			}
+			return;
+		}
+		if (aop->dst && aop->dst->type == RZ_ANALYSIS_VAL_MEM) {
+			if (aop->src[0] && aop->src[0]->type == RZ_ANALYSIS_VAL_MEM) {
+				go_bb_clear_reg(st, GO_X86_RSI);
+				go_bb_clear_reg(st, GO_X86_RDI);
+				go_bb_clear_reg(st, GO_X86_RCX);
+				return;
+			}
+			int base_id = -1;
+			st64 disp = 0;
+			if (!go_x86_mem_slot_base(aop, aop->dst, bits, &base_id, &disp)) {
+				return;
+			}
+			if (aop->dst->memref != (int)ptrsize) {
+				ut32 width = aop->dst->memref > 0 ? (ut32)aop->dst->memref : ptrsize;
+				go_bb_invalidate_slot_range(st, base_id, disp, width, ptrsize);
+				return;
+			}
+			GoTrackedVal sval = { 0 };
+			if (aop->src[0] && aop->src[0]->type == RZ_ANALYSIS_VAL_IMM) {
+				ut64 imm = (ut64)aop->src[0]->imm;
+				if (imm >= 2 && imm <= GO_MAX_STRING_SIZE) {
+					sval = (GoTrackedVal){
+						.kind = GO_VAL_IMM,
+						.val = imm,
+						.xref_pc = pc,
+					};
+				}
+			} else if (aop->src[0] && aop->src[0]->type == RZ_ANALYSIS_VAL_REG && aop->src[0]->reg) {
+				ut32 src_bits = 0;
+				int src_id = go_x86_reg_id(aop->src[0]->reg->name, &src_bits);
+				if (src_id >= 0 && src_bits == bits) {
+					sval = st->regs[src_id];
+				}
+			}
+			go_bb_store_slot(ctx, st, base_id, disp, sval, ptrsize);
+		}
+		return;
+	case RZ_ANALYSIS_OP_TYPE_XCHG:
+		if (aop->dst && aop->dst->type == RZ_ANALYSIS_VAL_REG && aop->dst->reg) {
+			go_bb_clear_reg(st, go_x86_reg_id(aop->dst->reg->name, NULL));
+		}
+		if (aop->src[0] && aop->src[0]->type == RZ_ANALYSIS_VAL_REG && aop->src[0]->reg) {
+			go_bb_clear_reg(st, go_x86_reg_id(aop->src[0]->reg->name, NULL));
+		}
+		return;
+	default:
+		break;
+	}
+
+	if (aop->dst && aop->dst->type == RZ_ANALYSIS_VAL_REG && aop->dst->reg) {
+		go_bb_clear_reg(st, go_x86_reg_id(aop->dst->reg->name, NULL));
+	} else if (aop->dst && aop->dst->type == RZ_ANALYSIS_VAL_MEM) {
+		int base_id = -1;
+		st64 disp = 0;
+		if (go_x86_mem_slot_base(aop, aop->dst, bits, &base_id, &disp)) {
+			ut32 width = aop->dst->memref > 0 ? (ut32)aop->dst->memref : ptrsize;
+			go_bb_invalidate_slot_range(st, base_id, disp, width, ptrsize);
+		}
+	} else if (aop->access) {
+		RzListIter *it;
+		RzAnalysisValue *val;
+		rz_list_foreach (aop->access, it, val) {
+			if (val->type == RZ_ANALYSIS_VAL_REG && val->reg) {
+				go_bb_clear_reg(st, go_x86_reg_id(val->reg->name, NULL));
+			}
+		}
+	}
+	if (base_type == RZ_ANALYSIS_OP_TYPE_MUL || base_type == RZ_ANALYSIS_OP_TYPE_DIV ||
+		base_type == RZ_ANALYSIS_OP_TYPE_CAST) {
+		go_bb_clear_reg(st, GO_X86_RAX);
+		go_bb_clear_reg(st, GO_X86_RDX);
+	}
+	if (aop->stackop != RZ_ANALYSIS_STACK_NULL) {
+		go_bb_clear_reg(st, GO_X86_RSP);
+		if (aop->stackop == RZ_ANALYSIS_STACK_RESET) {
+			go_bb_clear_reg(st, GO_X86_RBP);
+		}
+	}
+}
+
+/**
+ * \brief Per-basic-block register-pair and stack-slot Go string tracker for x86/x86-64.
+ *
+ * Recovers disp32/disp8 stack-allocated string literals in either store order
+ * and separated Go ABIInternal register-pair arguments across intervening instructions.
+ */
+static void go_bb_track_x86(GoStrRecover *ctx, RzAnalysisFunction *func, RzAnalysisBlock *block,
+	const ut8 *bb_bytes, ut32 bb_size, ut32 min_op_size, GoBbStrState *st, ut32 bits) {
+	// All tracked x86 string pointers originate from LEA (opcode 0x8d).
+	if (!memchr(bb_bytes, 0x8d, bb_size)) {
+		return;
+	}
+	RzCore *core = ctx->core;
+	bool check_reg_abi = (bits == 64) && !(func->cc && RZ_STR_EQ(func->cc, "golang_abi0"));
+	ut32 fallback_step = RZ_MAX(min_op_size, 1);
+
+	if (block->ninstr > 0 && block->size <= UT16_MAX &&
+		block->ninstr - 1 <= block->op_pos_size) {
+		for (int idx = 0; idx < block->ninstr; idx++) {
+			if ((idx & 0x3ff) == 0 && rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
+			ut32 off = rz_analysis_block_get_op_offset(block, idx);
+			if (off >= bb_size || UT64_ADD_OVFCHK(block->addr, off)) {
+				break;
+			}
+			ut32 avail = RZ_MIN(bb_size - off, 16);
+			RzAnalysisOp aop = { 0 };
+			rz_analysis_op_init(&aop);
+			int oplen = rz_analysis_op(core->analysis, &aop, block->addr + off,
+				bb_bytes + off, (int)avail, RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
+			if (oplen > 0) {
+				go_bb_step_x86(ctx, func, st, &aop, block->addr + off, bits, check_reg_abi);
+			}
+			rz_analysis_op_fini(&aop);
+		}
+	} else {
+		ut32 ops = 0;
+		for (ut32 off = 0; off < bb_size;) {
+			if ((ops++ & 0x3ff) == 0 && rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
+			if (UT64_ADD_OVFCHK(block->addr, off)) {
+				break;
+			}
+			ut32 avail = RZ_MIN(bb_size - off, 16);
+			RzAnalysisOp aop = { 0 };
+			rz_analysis_op_init(&aop);
+			int oplen = rz_analysis_op(core->analysis, &aop, block->addr + off,
+				bb_bytes + off, (int)avail, RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_VAL);
+			if (oplen > 0) {
+				go_bb_step_x86(ctx, func, st, &aop, block->addr + off, bits, check_reg_abi);
+			}
+			ut32 step = oplen > 0 ? (ut32)oplen : fallback_step;
+			rz_analysis_op_fini(&aop);
+			if (step > bb_size - off) {
+				break;
+			}
+			off += step;
+		}
+	}
+}
+
+static inline ut64 go_sign_ext(ut64 val, ut32 bits) {
+	ut64 sign_bit = 1ULL << (bits - 1);
+	ut64 mask = (1ULL << bits) - 1;
+	val &= mask;
+	return (val & sign_bit) ? (val | ~mask) : val;
+}
+
+/**
+ * \brief Per-basic-block register-pair and stack-slot Go string tracker for AArch64.
+ *
+ * Tracks ADRP+ADD (including xd != xn and separated instructions), MOVZ/ORR immediates,
+ * register copies, STR/STUR/STP stack-slot literals, and Go ABIInternal (x0..x15) pairs.
+ */
+static void go_bb_track_arm64(GoStrRecover *ctx, RzAnalysisFunction *func, RzAnalysisBlock *block,
+	const ut8 *bb_bytes, ut32 bb_size, GoBbStrState *st) {
+	if (bb_size < 4) {
+		return;
+	}
+	bool has_adr = false;
+	for (ut32 off = 0; off <= bb_size - 4; off += 4) {
+		ut32 insn = rz_read_le32(bb_bytes + off);
+		if ((insn & 0x1f000000U) == 0x10000000U) {
+			has_adr = true;
+			break;
+		}
+	}
+	if (!has_adr) {
+		return;
+	}
+
+	RzCore *core = ctx->core;
+	bool check_reg_abi = !(func->cc && RZ_STR_EQ(func->cc, "golang_abi0"));
+
+	for (ut32 off = 0; off <= bb_size - 4; off += 4) {
+		if ((off & 0xfffU) == 0 && rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		if (UT64_ADD_OVFCHK(block->addr, off)) {
+			break;
+		}
+		ut64 pc = block->addr + off;
+		ut32 insn = rz_read_le32(bb_bytes + off);
+
+		// ADRP Xd, label
+		if ((insn & 0x9f000000U) == 0x90000000U) {
+			int rd = (int)(insn & 0x1fU);
+			if (rd < 31) {
+				ut64 imm21 = (((ut64)((insn >> 5) & 0x7ffffU)) << 2) | ((insn >> 29) & 0x3U);
+				ut64 page = (pc & ~0xfffULL) + (go_sign_ext(imm21, 21) << 12);
+				go_bb_invalidate_base_slots(st, rd);
+				st->regs[rd] = (GoTrackedVal){
+					.kind = GO_VAL_ADRP,
+					.val = page,
+					.xref_pc = pc,
+				};
+			}
+			continue;
+		}
+		// ADR Xd, label
+		if ((insn & 0x9f000000U) == 0x10000000U) {
+			int rd = (int)(insn & 0x1fU);
+			if (rd < 31) {
+				ut64 imm21 = (((ut64)((insn >> 5) & 0x7ffffU)) << 2) | ((insn >> 29) & 0x3U);
+				ut64 target = pc + go_sign_ext(imm21, 21);
+				go_bb_invalidate_base_slots(st, rd);
+				st->regs[rd] = (GoTrackedVal){
+					.kind = GO_VAL_PTR,
+					.val = target,
+					.xref_pc = pc,
+				};
+			}
+			continue;
+		}
+		// ADD (immediate) 64-bit: add xd|sp, xn|sp, #imm12{, lsl #12}
+		if ((insn & 0xff800000U) == 0x91000000U) {
+			int rd = (int)(insn & 0x1fU);
+			int rn = (int)((insn >> 5) & 0x1fU);
+			ut64 imm12 = (insn >> 10) & 0xfffU;
+			ut32 sh = (insn >> 22) & 0x1U;
+			ut64 addend = imm12 << (sh ? 12 : 0);
+			GoTrackedVal base = (rn < 31) ? st->regs[rn] : (GoTrackedVal){ 0 };
+			go_bb_invalidate_base_slots(st, rd);
+			if (rd < 31) {
+				if (base.kind == GO_VAL_ADRP) {
+					st->regs[rd] = (GoTrackedVal){
+						.kind = GO_VAL_PTR,
+						.val = base.val + addend,
+						.xref_pc = (rd == rn) ? base.xref_pc : pc,
+					};
+				} else {
+					st->regs[rd].kind = GO_VAL_NONE;
+				}
+			}
+			continue;
+		}
+		// SUB (immediate) 64-bit: sub xd|sp, xn|sp, #imm12{, lsl #12}
+		if ((insn & 0xff800000U) == 0xd1000000U) {
+			int rd = (int)(insn & 0x1fU);
+			go_bb_clear_reg(st, rd);
+			continue;
+		}
+		// MOVZ Xd/Wd, #imm16{, lsl #hw*16}
+		if ((insn & 0x7f800000U) == 0x52800000U) {
+			ut32 sf = (insn >> 31) & 1U;
+			ut32 hw = (insn >> 21) & 3U;
+			ut64 imm16 = (insn >> 5) & 0xffffU;
+			int rd = (int)(insn & 0x1fU);
+			if (rd < 31) {
+				go_bb_invalidate_base_slots(st, rd);
+				if ((sf || hw < 2) && hw == 0 && imm16 >= 2 && imm16 <= GO_MAX_STRING_SIZE) {
+					st->regs[rd] = (GoTrackedVal){
+						.kind = GO_VAL_IMM,
+						.val = imm16,
+						.xref_pc = pc,
+					};
+				} else {
+					st->regs[rd].kind = GO_VAL_NONE;
+				}
+			}
+			continue;
+		}
+		// ORR (immediate): mov/orr rd, xzr/wzr, #bitmask_imm
+		if ((insn & 0x7f800000U) == 0x32000000U) {
+			int rd = (int)(insn & 0x1fU);
+			int rn = (int)((insn >> 5) & 0x1fU);
+			go_bb_invalidate_base_slots(st, rd);
+			if (rd < 31) {
+				st->regs[rd].kind = GO_VAL_NONE;
+				if (rn == 31) {
+					RzAnalysisOp aop = { 0 };
+					rz_analysis_op_init(&aop);
+					if (rz_analysis_op(core->analysis, &aop, pc, bb_bytes + off, 4, RZ_ANALYSIS_OP_MASK_BASIC) > 0 &&
+						aop.val >= 2 && aop.val <= GO_MAX_STRING_SIZE) {
+						st->regs[rd] = (GoTrackedVal){
+							.kind = GO_VAL_IMM,
+							.val = aop.val,
+							.xref_pc = pc,
+						};
+					}
+					rz_analysis_op_fini(&aop);
+				}
+			}
+			continue;
+		}
+		// ORR (shifted register) with shift=0, N=0, imm6=0, Rn=xzr -> MOV Xd/Wd, Xm/Wm
+		if ((insn & 0x7fe0ffe0U) == 0x2a0003e0U) {
+			ut32 sf = (insn >> 31) & 1U;
+			int rd = (int)(insn & 0x1fU);
+			int rm = (int)((insn >> 16) & 0x1fU);
+			if (rd < 31) {
+				GoTrackedVal src = (rm < 31) ? st->regs[rm] : (GoTrackedVal){ 0 };
+				go_bb_invalidate_base_slots(st, rd);
+				if (sf || src.kind == GO_VAL_IMM) {
+					st->regs[rd] = src;
+				} else {
+					st->regs[rd].kind = GO_VAL_NONE;
+				}
+			}
+			continue;
+		}
+		// STR Xt, [Xn|SP, #uimm12*8] (64-bit unsigned offset)
+		if ((insn & 0xffc00000U) == 0xf9000000U) {
+			int rt = (int)(insn & 0x1fU);
+			int rn = (int)((insn >> 5) & 0x1fU);
+			st64 disp = (st64)(((insn >> 10) & 0xfffU) * 8);
+			GoTrackedVal sval = (rt < 31) ? st->regs[rt] : (GoTrackedVal){ 0 };
+			go_bb_store_slot(ctx, st, rn, disp, sval, 8);
+			continue;
+		}
+		// STUR Xt, [Xn|SP, #simm9] (64-bit unscaled signed offset)
+		if ((insn & 0xffe00c00U) == 0xf8000000U) {
+			int rt = (int)(insn & 0x1fU);
+			int rn = (int)((insn >> 5) & 0x1fU);
+			st64 disp = (st64)go_sign_ext((insn >> 12) & 0x1ffU, 9);
+			GoTrackedVal sval = (rt < 31) ? st->regs[rt] : (GoTrackedVal){ 0 };
+			go_bb_store_slot(ctx, st, rn, disp, sval, 8);
+			continue;
+		}
+		// STP Xt1, Xt2, [Xn|SP, #simm7*8] (64-bit signed offset, no writeback)
+		if ((insn & 0xffc00000U) == 0xa9000000U) {
+			int rt1 = (int)(insn & 0x1fU);
+			int rn = (int)((insn >> 5) & 0x1fU);
+			int rt2 = (int)((insn >> 10) & 0x1fU);
+			st64 disp = (st64)go_sign_ext((insn >> 15) & 0x7fU, 7) * 8;
+			GoTrackedVal v1 = (rt1 < 31) ? st->regs[rt1] : (GoTrackedVal){ 0 };
+			GoTrackedVal v2 = (rt2 < 31) ? st->regs[rt2] : (GoTrackedVal){ 0 };
+			go_bb_store_slot(ctx, st, rn, disp, v1, 8);
+			if (disp <= ST64_MAX - 8) {
+				go_bb_store_slot(ctx, st, rn, disp + 8, v2, 8);
+			}
+			continue;
+		}
+		// BL / BLR / BLRAA* / BLRAB* / BR / BRAA* / BRAB* / B (tail call)
+		if ((insn & 0xfc000000U) == 0x94000000U || // BL
+			(insn & 0xfffffc1fU) == 0xd63f0000U || // BLR
+			(insn & 0xfefff800U) == 0xd63f0800U || // BLRAA / BLRAB / BLRAAZ / BLRABZ
+			(insn & 0xfffffc1fU) == 0xd61f0000U || // BR
+			(insn & 0xfefff800U) == 0xd61f0800U) { // BRAA / BRAB / BRAAZ / BRABZ
+			if (check_reg_abi) {
+				go_bb_check_abi_pairs(ctx, st, go_arm64_abi_arg_regs, RZ_ARRAY_SIZE(go_arm64_abi_arg_regs));
+			}
+			go_bb_clear_all(st);
+			continue;
+		}
+		if ((insn & 0xfc000000U) == 0x14000000U) { // B imm26
+			ut64 target = pc + (go_sign_ext(insn & 0x03ffffffU, 26) << 2);
+			if (check_reg_abi && !rz_analysis_function_contains(func, target)) {
+				go_bb_check_abi_pairs(ctx, st, go_arm64_abi_arg_regs, RZ_ARRAY_SIZE(go_arm64_abi_arg_regs));
+			}
+			go_bb_clear_all(st);
+			continue;
+		}
+		// Branches, exceptions, system (op0 == 101x)
+		if ((insn & 0x1c000000U) == 0x14000000U) {
+			if ((insn & 0xfff00000U) == 0xd5300000U) { // MRS Xt, sysreg
+				int rt = (int)(insn & 0x1fU);
+				if (rt < 31) {
+					go_bb_clear_reg(st, rt);
+				}
+			} else if ((insn & 0xffe0001fU) == 0xd4000001U) { // SVC
+				go_bb_clear_all(st);
+			}
+			// B.cond, CBZ/CBNZ, TBZ/TBNZ, NOP/HINT, RET, MSR, barriers do not modify GPRs.
+			continue;
+		}
+		// Loads and stores (op0 == x1x0)
+		if ((insn & 0x0a000000U) == 0x08000000U) {
+			bool is_vec = (insn & 0x04000000U) != 0;
+			int rt = (int)(insn & 0x1fU);
+			int rn = (int)((insn >> 5) & 0x1fU);
+			if ((insn & 0x3a000000U) == 0x28000000U) {
+				// Load/Store Register Pair (LDP/STP/LDNP/STNP/LDPSW)
+				bool is_load = (insn & 0x00400000U) != 0;
+				bool has_wb = (insn & 0x00800000U) != 0;
+				int rt2 = (int)((insn >> 10) & 0x1fU);
+				if (is_load && !is_vec) {
+					if (rt < 31) {
+						go_bb_clear_reg(st, rt);
+					}
+					if (rt2 < 31) {
+						go_bb_clear_reg(st, rt2);
+					}
+				} else if (!is_load) {
+					go_bb_invalidate_base_slots(st, rn);
+				}
+				if (has_wb) {
+					go_bb_clear_reg(st, rn);
+				}
+			} else if ((insn & 0x3f000000U) == 0x08000000U) {
+				// Load/Store Exclusive (STXR/LDXR/LDXP/STXP) & Compare-and-Swap (CAS/CASP)
+				bool is_cas = (insn & 0x3fa00000U) == 0x08a00000U;
+				bool is_casp = (insn & 0xbfa00000U) == 0x08200000U;
+				if (is_cas || is_casp) {
+					int rs = (int)((insn >> 16) & 0x1fU);
+					if (rs < 31) {
+						go_bb_clear_reg(st, rs);
+					}
+					if (is_casp && rs + 1 < 31) {
+						go_bb_clear_reg(st, rs + 1);
+					}
+					go_bb_invalidate_base_slots(st, rn);
+				} else {
+					bool is_load = (insn & 0x00400000U) != 0;
+					if (is_load) {
+						if (rt < 31) {
+							go_bb_clear_reg(st, rt);
+						}
+						if (insn & 0x00200000U) {
+							int rt2 = (int)((insn >> 10) & 0x1fU);
+							if (rt2 < 31) {
+								go_bb_clear_reg(st, rt2);
+							}
+						}
+					} else {
+						int rs = (int)((insn >> 16) & 0x1fU);
+						if (rs < 31) {
+							go_bb_clear_reg(st, rs);
+						}
+						go_bb_invalidate_base_slots(st, rn);
+					}
+				}
+			} else if ((insn & 0x3b000000U) == 0x18000000U) {
+				// Load Register (literal)
+				if (!is_vec && rt < 31) {
+					go_bb_clear_reg(st, rt);
+				}
+			} else if (!is_vec && (insn & 0x3b200c00U) == 0x38200000U) {
+				// LSE atomic memory operations (LDADD/LDCLR/LDEOR/LDSET/LDSMAX/LDSMIN/LDUMAX/LDUMIN/SWP)
+				if (rt < 31) {
+					go_bb_clear_reg(st, rt);
+				}
+				go_bb_invalidate_base_slots(st, rn);
+			} else {
+				// Single-register Load/Store
+				ut32 opc = (insn >> 22) & 0x3U;
+				bool is_store = !is_vec ? (opc == 0) : (opc == 0 || ((insn >> 30) == 0 && opc == 2));
+				bool has_wb = ((insn & 0x3b200400U) == 0x38000400U);
+				if (!is_store && !is_vec && rt < 31) {
+					go_bb_clear_reg(st, rt);
+				} else if (is_store) {
+					go_bb_invalidate_base_slots(st, rn);
+				}
+				if (has_wb) {
+					go_bb_clear_reg(st, rn);
+				}
+			}
+			continue;
+		}
+		// Data Processing SIMD/FP (op0 == x111): only clear GPR on FP/SIMD-to-GPR moves/converts
+		if ((insn & 0x0e000000U) == 0x0e000000U) {
+			if ((insn & 0x5f20fc00U) == 0x1e200000U || (insn & 0xbf20ec00U) == 0x0e002c00U) {
+				int rd = (int)(insn & 0x1fU);
+				if (rd < 31) {
+					go_bb_clear_reg(st, rd);
+				}
+			}
+			continue;
+		}
+		// Remaining integer data processing instructions write Rd = insn & 0x1f (31 == XZR for flag-setting ops)
+		{
+			int rd = (int)(insn & 0x1fU);
+			if (rd < 31) {
+				go_bb_clear_reg(st, rd);
+			}
+		}
+	}
+}
+
+static inline ut32 go_arm32_mod_imm(ut32 insn) {
+	ut32 imm8 = insn & 0xffU;
+	ut32 rot = ((insn >> 8) & 0xfU) * 2U;
+	return rot ? ((imm8 >> rot) | (imm8 << (32U - rot))) : imm8;
+}
+
+/**
+ * \brief Per-basic-block stack-slot Go string tracker for ARM32 (non-Thumb).
+ *
+ * Tracks PC-relative literal pool loads, ADR (ADD/SUB pc), MOVW+MOVT pairs,
+ * MOV/MOVW immediates, register copies, and STR stack/struct slots in either order.
+ */
+static void go_bb_track_arm32(GoStrRecover *ctx, RzAnalysisFunction *func, RzAnalysisBlock *block,
+	const ut8 *bb_bytes, ut32 bb_size, GoBbStrState *st) {
+	RzCore *core = ctx->core;
+	if (bb_size < 4 || rz_asm_get_bits(core->rasm) != 32) {
+		return;
+	}
+	if (func->bits && func->bits != 32) {
+		return;
+	}
+	int hbits = rz_analysis_hint_bits_at(core->analysis, block->addr, NULL);
+	if (hbits && hbits != 32) {
+		return;
+	}
+	bool big_endian = rz_asm_is_big_endian_set(core->rasm);
+
+	bool has_ptr_src = false;
+	for (ut32 off = 0; off <= bb_size - 4; off += 4) {
+		ut32 insn = rz_read_ble32(bb_bytes + off, big_endian);
+		if ((insn & 0xff7f0000U) == 0xe51f0000U || // LDR Rt, [PC, #+/-imm12]
+			(insn & 0xffff0000U) == 0xe28f0000U || // ADD Rd, PC, #imm
+			(insn & 0xffff0000U) == 0xe24f0000U || // SUB Rd, PC, #imm
+			(insn & 0xfff00000U) == 0xe3400000U) { // MOVT Rd, #imm16
+			has_ptr_src = true;
+			break;
+		}
+	}
+	if (!has_ptr_src) {
+		return;
+	}
+
+	RzBinObject *obj = rz_bin_cur_object(core->bin);
+
+	for (ut32 off = 0; off <= bb_size - 4; off += 4) {
+		if ((off & 0xfffU) == 0 && rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		if (UT64_ADD_OVFCHK(block->addr, off)) {
+			break;
+		}
+		ut64 pc = block->addr + off;
+		ut32 insn = rz_read_ble32(bb_bytes + off, big_endian);
+		ut32 cond = insn >> 28;
+
+		// Unconditional instruction space (0xf): BLX imm clears state; barriers/NEON leave GPRs intact.
+		if (cond == 0xfU) {
+			if ((insn & 0xfe000000U) == 0xfa000000U) {
+				go_bb_clear_all(st);
+			}
+			continue;
+		}
+
+		// Branch / Branch with Link / SVC
+		if ((insn & 0x0f000000U) == 0x0b000000U || // BL
+			(insn & 0x0f000000U) == 0x0f000000U || // SVC
+			(insn & 0x0fffffd0U) == 0x012fff10U) { // BX / BLX Rm
+			go_bb_clear_all(st);
+			continue;
+		}
+		if ((insn & 0x0f000000U) == 0x0a000000U) { // B
+			if (cond == 0xeU) {
+				go_bb_clear_all(st);
+			}
+			continue;
+		}
+
+		// Unconditional tracked instructions (cond == AL)
+		if (cond == 0xeU) {
+			// LDR Rt, [PC, #+/-imm12] (literal pool load)
+			if ((insn & 0xff7f0000U) == 0xe51f0000U) {
+				int rt = (int)((insn >> 12) & 0xfU);
+				if (rt == 15) {
+					go_bb_clear_all(st);
+					continue;
+				}
+				go_bb_invalidate_base_slots(st, rt);
+				st->regs[rt].kind = GO_VAL_NONE;
+				if (!UT64_ADD_OVFCHK(pc, 8)) {
+					ut64 pc8 = (pc + 8) & ~3ULL;
+					ut32 imm12 = insn & 0xfffU;
+					bool u = (insn & 0x00800000U) != 0;
+					ut64 pool_addr = UT64_MAX;
+					if (u && !UT64_ADD_OVFCHK(pc8, imm12)) {
+						pool_addr = pc8 + imm12;
+					} else if (!u && pc8 >= imm12) {
+						pool_addr = pc8 - imm12;
+					}
+					if (pool_addr != UT64_MAX) {
+						ut8 tmp[4] = { 0 };
+						int nread = rz_io_nread_at(core->io, pool_addr, tmp, sizeof(tmp));
+						if (nread == (int)sizeof(tmp)) {
+							ut32 val = rz_read_ble32(tmp, big_endian);
+							bool in_sec = obj && val > 0 && rz_bin_get_section_at(obj, val, true);
+							if (val >= 2 && val <= GO_MAX_STRING_SIZE && !in_sec) {
+								st->regs[rt] = (GoTrackedVal){
+									.kind = GO_VAL_IMM,
+									.val = val,
+									.xref_pc = pc,
+								};
+							} else if (in_sec) {
+								st->regs[rt] = (GoTrackedVal){
+									.kind = GO_VAL_PTR,
+									.val = val,
+									.xref_pc = pc,
+								};
+							}
+						}
+					}
+				}
+				continue;
+			}
+			// ADD/SUB Rd, PC, #mod_imm (ADR)
+			if ((insn & 0xffff0000U) == 0xe28f0000U || (insn & 0xffff0000U) == 0xe24f0000U) {
+				int rd = (int)((insn >> 12) & 0xfU);
+				if (rd == 15) {
+					go_bb_clear_all(st);
+					continue;
+				}
+				go_bb_invalidate_base_slots(st, rd);
+				st->regs[rd].kind = GO_VAL_NONE;
+				if (!UT64_ADD_OVFCHK(pc, 8)) {
+					ut64 pc8 = (pc + 8) & ~3ULL;
+					ut32 imm = go_arm32_mod_imm(insn);
+					bool is_add = (insn & 0x00800000U) != 0;
+					ut64 target = is_add
+						? (ut64)(ut32)(pc8 + imm)
+						: (ut64)(ut32)(pc8 - imm);
+					st->regs[rd] = (GoTrackedVal){
+						.kind = GO_VAL_PTR,
+						.val = target,
+						.xref_pc = pc,
+					};
+				}
+				continue;
+			}
+			// MOV/MOVS Rd, #mod_imm
+			if ((insn & 0xffef0000U) == 0xe3a00000U) {
+				int rd = (int)((insn >> 12) & 0xfU);
+				if (rd == 15) {
+					go_bb_clear_all(st);
+					continue;
+				}
+				ut32 imm = go_arm32_mod_imm(insn);
+				go_bb_invalidate_base_slots(st, rd);
+				if (imm >= 2 && imm <= GO_MAX_STRING_SIZE) {
+					st->regs[rd] = (GoTrackedVal){
+						.kind = GO_VAL_IMM,
+						.val = imm,
+						.xref_pc = pc,
+					};
+				} else {
+					st->regs[rd].kind = GO_VAL_NONE;
+				}
+				continue;
+			}
+			// MOVW Rd, #imm16
+			if ((insn & 0xfff00000U) == 0xe3000000U) {
+				int rd = (int)((insn >> 12) & 0xfU);
+				if (rd < 15) {
+					ut32 imm16 = ((insn >> 4) & 0xf000U) | (insn & 0xfffU);
+					go_bb_invalidate_base_slots(st, rd);
+					st->regs[rd] = (GoTrackedVal){
+						.kind = (imm16 >= 2 && imm16 <= GO_MAX_STRING_SIZE) ? GO_VAL_IMM : GO_VAL_MOVW,
+						.val = imm16,
+						.xref_pc = pc,
+					};
+				}
+				continue;
+			}
+			// MOVT Rd, #imm16
+			if ((insn & 0xfff00000U) == 0xe3400000U) {
+				int rd = (int)((insn >> 12) & 0xfU);
+				if (rd < 15) {
+					ut32 imm16 = ((insn >> 4) & 0xf000U) | (insn & 0xfffU);
+					GoTrackedVal prev = st->regs[rd];
+					go_bb_invalidate_base_slots(st, rd);
+					if (prev.kind == GO_VAL_IMM || prev.kind == GO_VAL_MOVW) {
+						ut64 addr = ((ut64)imm16 << 16) | (prev.val & 0xffffU);
+						st->regs[rd] = (GoTrackedVal){
+							.kind = GO_VAL_PTR,
+							.val = addr,
+							.xref_pc = prev.xref_pc,
+						};
+					} else {
+						st->regs[rd].kind = GO_VAL_NONE;
+					}
+				}
+				continue;
+			}
+			// MOV/MOVS Rd, Rm (unshifted register copy)
+			if ((insn & 0xffef0ff0U) == 0xe1a00000U) {
+				int rd = (int)((insn >> 12) & 0xfU);
+				int rm = (int)(insn & 0xfU);
+				if (rd == 15) {
+					go_bb_clear_all(st);
+					continue;
+				}
+				if (rd != rm) {
+					GoTrackedVal src = (rm < 15) ? st->regs[rm] : (GoTrackedVal){ 0 };
+					go_bb_invalidate_base_slots(st, rd);
+					st->regs[rd] = src;
+				}
+				continue;
+			}
+			// STR Rt, [Rn, #+/-imm12] (word store, immediate offset, no writeback)
+			if ((insn & 0xff700000U) == 0xe5000000U) {
+				int rt = (int)((insn >> 12) & 0xfU);
+				int rn = (int)((insn >> 16) & 0xfU);
+				bool u = (insn & 0x00800000U) != 0;
+				st64 disp = u ? (st64)(insn & 0xfffU) : -(st64)(insn & 0xfffU);
+				if (rn < 15) {
+					GoTrackedVal sval = (rt < 15) ? st->regs[rt] : (GoTrackedVal){ 0 };
+					go_bb_store_slot(ctx, st, rn, disp, sval, 4);
+				}
+				continue;
+			}
+			// NOP / hints
+			if (insn == 0xe320f000U) {
+				continue;
+			}
+		}
+
+		// Conservative invalidation for all remaining ARM32 instructions (including conditional ops)
+		if ((insn & 0x0e000000U) == 0x08000000U) {
+			// LDM / STM
+			int rn = (int)((insn >> 16) & 0xfU);
+			bool is_load = (insn & 0x00100000U) != 0;
+			bool wb = (insn & 0x00200000U) != 0;
+			if (is_load) {
+				ut32 reglist = insn & 0xffffU;
+				if (reglist & (1U << 15)) {
+					go_bb_clear_all(st);
+					continue;
+				}
+				for (int r = 0; r < 15; r++) {
+					if (reglist & (1U << r)) {
+						go_bb_clear_reg(st, r);
+					}
+				}
+			} else if (rn < 15) {
+				go_bb_invalidate_base_slots(st, rn);
+			}
+			if (wb && rn < 15) {
+				go_bb_clear_reg(st, rn);
+			}
+			continue;
+		}
+		// Media instructions (bits 27..25 == 011, bit 4 == 1): UXTB/SXTB/REV/UBFX/BFI/SDIV/UDIV
+		if ((insn & 0x0e000010U) == 0x06000010U) {
+			ut32 op1 = (insn >> 20) & 0x1fU;
+			int rlo = (int)((insn >> 12) & 0xfU);
+			if (rlo < 15) {
+				go_bb_clear_reg(st, rlo);
+			}
+			if (op1 >= 0x10U && op1 <= 0x18U) {
+				int rhi = (int)((insn >> 16) & 0xfU);
+				if (rhi < 15) {
+					go_bb_clear_reg(st, rhi);
+				}
+			}
+			continue;
+		}
+		if ((insn & 0x0c000000U) == 0x04000000U) {
+			// Single-register Load/Store (LDR/STR/LDRB/STRB, incl. writeback & reg-offset)
+			int rn = (int)((insn >> 16) & 0xfU);
+			int rt = (int)((insn >> 12) & 0xfU);
+			bool is_load = (insn & 0x00100000U) != 0;
+			bool is_reg_off = (insn & 0x02000000U) != 0;
+			bool is_byte = (insn & 0x00400000U) != 0;
+			bool wb = (insn & 0x01200000U) != 0x01000000U;
+			if (is_load) {
+				if (rt == 15) {
+					go_bb_clear_all(st);
+					continue;
+				}
+				go_bb_clear_reg(st, rt);
+			} else if (rn < 15) {
+				if (!is_reg_off && !wb) {
+					bool u = (insn & 0x00800000U) != 0;
+					st64 disp = u ? (st64)(insn & 0xfffU) : -(st64)(insn & 0xfffU);
+					go_bb_invalidate_slot_range(st, rn, disp, is_byte ? 1 : 4, 4);
+				} else {
+					go_bb_invalidate_base_slots(st, rn);
+				}
+			}
+			if (wb && rn < 15) {
+				go_bb_clear_reg(st, rn);
+			}
+			continue;
+		}
+		if ((insn & 0x0c000000U) == 0x0c000000U) {
+			// Coprocessor / VFP / NEON
+			if ((insn & 0x0f100010U) == 0x0e100010U) { // MRC / VMRS
+				int rt = (int)((insn >> 12) & 0xfU);
+				if (rt < 15) {
+					go_bb_clear_reg(st, rt);
+				}
+			} else if ((insn & 0x0ff00000U) == 0x0c500000U) { // MRRC
+				int rt = (int)((insn >> 12) & 0xfU);
+				int rt2 = (int)((insn >> 16) & 0xfU);
+				if (rt < 15) {
+					go_bb_clear_reg(st, rt);
+				}
+				if (rt2 < 15) {
+					go_bb_clear_reg(st, rt2);
+				}
+			} else if ((insn & 0x0e000000U) == 0x0c000000U && (insn & 0x00200000U)) {
+				// VLDM / VSTM with writeback
+				int rn = (int)((insn >> 16) & 0xfU);
+				if (rn < 15) {
+					go_bb_clear_reg(st, rn);
+				}
+			}
+			continue;
+		}
+		// Extra loads/stores & multiplies (bits 27..25 == 000, bits 7,4 == 1,1)
+		if ((insn & 0x0e000090U) == 0x00000090U) {
+			ut32 op2 = (insn >> 5) & 3U;
+			if (op2 == 0) {
+				// Multiply / atomic exclusive (RDHi=19..16, RDLo=15..12)
+				int rhi = (int)((insn >> 16) & 0xfU);
+				int rlo = (int)((insn >> 12) & 0xfU);
+				if (rhi < 15) {
+					go_bb_clear_reg(st, rhi);
+				}
+				if (rlo < 15) {
+					go_bb_clear_reg(st, rlo);
+				}
+			} else {
+				// LDRH/STRH/LDRD/STRD/LDRSB/LDRSH
+				int rn = (int)((insn >> 16) & 0xfU);
+				int rt = (int)((insn >> 12) & 0xfU);
+				bool is_load = (insn & 0x00100000U) != 0;
+				bool wb = (insn & 0x01200000U) != 0x01000000U;
+				if (is_load) {
+					if (rt < 15) {
+						go_bb_clear_reg(st, rt);
+					}
+				} else if (op2 == 2) { // LDRD
+					if (rt < 15) {
+						go_bb_clear_reg(st, rt);
+					}
+					if (rt + 1 < 15) {
+						go_bb_clear_reg(st, rt + 1);
+					}
+				} else if (rn < 15) { // STRH / STRD
+					go_bb_invalidate_base_slots(st, rn);
+				}
+				if (wb && rn < 15) {
+					go_bb_clear_reg(st, rn);
+				}
+			}
+			continue;
+		}
+		// CMP / CMN / TST / TEQ do not modify GPRs
+		if ((insn & 0x0d900000U) == 0x01100000U) {
+			continue;
+		}
+		// Remaining data-processing instructions write Rd (bits 15..12)
+		{
+			int rd = (int)((insn >> 12) & 0xfU);
+			if (rd == 15) {
+				go_bb_clear_all(st);
+			} else {
+				go_bb_clear_reg(st, rd);
+			}
+		}
+	}
+}
+
+static inline ut64 go_rvc_cj_imm(ut16 hw) {
+	ut64 imm = (((ut64)((hw >> 12) & 1U)) << 11) |
+		(((ut64)((hw >> 8) & 1U)) << 10) |
+		(((ut64)((hw >> 9) & 3U)) << 8) |
+		(((ut64)((hw >> 6) & 1U)) << 7) |
+		(((ut64)((hw >> 7) & 1U)) << 6) |
+		(((ut64)((hw >> 2) & 1U)) << 5) |
+		(((ut64)((hw >> 11) & 1U)) << 4) |
+		(((ut64)((hw >> 3) & 7U)) << 1);
+	return go_sign_ext(imm, 12);
+}
+
+/**
+ * \brief Per-basic-block register-pair and stack-slot Go string tracker for RISC-V 64.
+ *
+ * Tracks AUIPC+ADDI (including rd != rs1), LUI+ADDI/ADDIW, LI/ADDI/ADDIW immediates,
+ * register copies, SD/C.SDSP/C.SD stack-slot literals, compressed RVC instructions,
+ * and Go ABIInternal (a0..a7, s0..s7) register pairs across calls and tail-calls.
+ */
+static void go_bb_track_riscv64(GoStrRecover *ctx, RzAnalysisFunction *func, RzAnalysisBlock *block,
+	const ut8 *bb_bytes, ut32 bb_size, GoBbStrState *st) {
+	if (bb_size < 2) {
+		return;
+	}
+	bool has_ptr_src = false;
+	for (ut32 off = 0; off + 2 <= bb_size;) {
+		ut16 hw = rz_read_le16(bb_bytes + off);
+		if ((hw & 3U) != 3U) {
+			ut32 rd = (hw >> 7) & 0x1fU;
+			if ((hw & 3U) == 1U && ((hw >> 13) & 7U) == 3U && rd != 0 && rd != 2) {
+				has_ptr_src = true; // C.LUI
+				break;
+			}
+			off += 2;
+		} else {
+			if (off > bb_size - 4) {
+				break;
+			}
+			ut32 insn = rz_read_le32(bb_bytes + off);
+			ut32 op = insn & 0x7fU;
+			if (op == 0x17U || op == 0x37U) { // AUIPC / LUI
+				has_ptr_src = true;
+				break;
+			}
+			off += 4;
+		}
+	}
+	if (!has_ptr_src) {
+		return;
+	}
+
+	RzCore *core = ctx->core;
+	bool check_reg_abi = !(func->cc && RZ_STR_EQ(func->cc, "golang_abi0"));
+
+	ut32 ops = 0;
+	for (ut32 off = 0; off + 2 <= bb_size;) {
+		if ((ops++ & 0x3ffU) == 0 && rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		if (UT64_ADD_OVFCHK(block->addr, off)) {
+			break;
+		}
+		ut64 pc = block->addr + off;
+		ut16 hw = rz_read_le16(bb_bytes + off);
+
+		// 16-bit compressed RVC instruction
+		if ((hw & 3U) != 3U) {
+			off += 2;
+			if (hw == 0U) {
+				go_bb_clear_all(st);
+				continue;
+			}
+			ut32 q = hw & 3U;
+			ut32 f3 = (hw >> 13) & 7U;
+			if (q == 0U) {
+				if (f3 == 7U) { // C.SD rs2', uimm(rs1')
+					int rs1 = 8 + (int)((hw >> 7) & 7U);
+					int rs2 = 8 + (int)((hw >> 2) & 7U);
+					ut64 uimm = (((ut64)((hw >> 10) & 7U)) << 3) | (((ut64)((hw >> 5) & 3U)) << 6);
+					go_bb_store_slot(ctx, st, rs1, (st64)uimm, st->regs[rs2], 8);
+				} else if (f3 == 6U) { // C.SW
+					int rs1 = 8 + (int)((hw >> 7) & 7U);
+					ut64 uimm = (((ut64)((hw >> 10) & 7U)) << 3) |
+						(((ut64)((hw >> 6) & 1U)) << 2) |
+						(((ut64)((hw >> 5) & 1U)) << 6);
+					go_bb_invalidate_slot_range(st, rs1, (st64)uimm, 4, 8);
+				} else if (f3 == 5U) { // C.FSD
+					int rs1 = 8 + (int)((hw >> 7) & 7U);
+					ut64 uimm = (((ut64)((hw >> 10) & 7U)) << 3) | (((ut64)((hw >> 5) & 3U)) << 6);
+					go_bb_invalidate_slot_range(st, rs1, (st64)uimm, 8, 8);
+				} else if (f3 == 0U || f3 == 2U || f3 == 3U) { // C.ADDI4SPN / C.LW / C.LD
+					int rd = 8 + (int)((hw >> 2) & 7U);
+					go_bb_clear_reg(st, rd);
+				}
+			} else if (q == 1U) {
+				int rd = (int)((hw >> 7) & 0x1fU);
+				if (f3 == 0U) { // C.NOP / C.ADDI
+					if (rd != 0) {
+						st64 simm = (st64)go_sign_ext((((ut64)((hw >> 12) & 1U)) << 5) | ((hw >> 2) & 0x1fU), 6);
+						GoTrackedVal prev = st->regs[rd];
+						go_bb_invalidate_base_slots(st, rd);
+						if (prev.kind == GO_VAL_ADRP) {
+							st->regs[rd] = (GoTrackedVal){
+								.kind = GO_VAL_PTR,
+								.val = prev.val + (ut64)simm,
+								.xref_pc = prev.xref_pc,
+							};
+						} else if (prev.kind == GO_VAL_LUI) {
+							ut64 comb = prev.val + (ut64)simm;
+							if (comb >= 2 && comb <= GO_MAX_STRING_SIZE) {
+								st->regs[rd] = (GoTrackedVal){ .kind = GO_VAL_IMM, .val = comb, .xref_pc = pc };
+							} else if (comb > GO_MAX_STRING_SIZE) {
+								st->regs[rd] = (GoTrackedVal){ .kind = GO_VAL_PTR, .val = comb, .xref_pc = prev.xref_pc };
+							} else {
+								st->regs[rd].kind = GO_VAL_NONE;
+							}
+						} else {
+							st->regs[rd].kind = GO_VAL_NONE;
+						}
+					}
+				} else if (f3 == 1U) { // C.ADDIW
+					if (rd != 0) {
+						st64 simm = (st64)go_sign_ext((((ut64)((hw >> 12) & 1U)) << 5) | ((hw >> 2) & 0x1fU), 6);
+						GoTrackedVal prev = st->regs[rd];
+						go_bb_invalidate_base_slots(st, rd);
+						if (prev.kind == GO_VAL_LUI) {
+							ut64 comb = go_sign_ext(prev.val + (ut64)simm, 32);
+							if (comb >= 2 && comb <= GO_MAX_STRING_SIZE) {
+								st->regs[rd] = (GoTrackedVal){ .kind = GO_VAL_IMM, .val = comb, .xref_pc = pc };
+							} else {
+								st->regs[rd].kind = GO_VAL_NONE;
+							}
+						} else {
+							st->regs[rd].kind = GO_VAL_NONE;
+						}
+					}
+				} else if (f3 == 2U) { // C.LI
+					if (rd != 0) {
+						st64 simm = (st64)go_sign_ext((((ut64)((hw >> 12) & 1U)) << 5) | ((hw >> 2) & 0x1fU), 6);
+						go_bb_invalidate_base_slots(st, rd);
+						if (simm >= 2 && simm <= GO_MAX_STRING_SIZE) {
+							st->regs[rd] = (GoTrackedVal){ .kind = GO_VAL_IMM, .val = (ut64)simm, .xref_pc = pc };
+						} else {
+							st->regs[rd].kind = GO_VAL_NONE;
+						}
+					}
+				} else if (f3 == 3U) { // C.ADDI16SP / C.LUI
+					if (rd == 2) {
+						go_bb_clear_reg(st, 2);
+					} else if (rd != 0) {
+						ut64 imm = go_sign_ext((((ut64)((hw >> 12) & 1U)) << 5) | ((hw >> 2) & 0x1fU), 6) << 12;
+						go_bb_invalidate_base_slots(st, rd);
+						if (imm != 0) {
+							st->regs[rd] = (GoTrackedVal){ .kind = GO_VAL_LUI, .val = imm, .xref_pc = pc };
+						} else {
+							st->regs[rd].kind = GO_VAL_NONE;
+						}
+					}
+				} else if (f3 == 4U) { // C.SRLI / C.SRAI / C.ANDI / C.SUB / C.XOR / C.OR / C.AND / C.SUBW / C.ADDW
+					int rdp = 8 + (int)((hw >> 7) & 7U);
+					go_bb_clear_reg(st, rdp);
+				} else if (f3 == 5U) { // C.J
+					ut64 target = pc + go_rvc_cj_imm(hw);
+					if (check_reg_abi && !rz_analysis_function_contains(func, target)) {
+						go_bb_check_abi_pairs(ctx, st, go_riscv64_abi_arg_regs, RZ_ARRAY_SIZE(go_riscv64_abi_arg_regs));
+					}
+					go_bb_clear_all(st);
+				}
+			} else if (q == 2U) {
+				int rd = (int)((hw >> 7) & 0x1fU);
+				int rs2 = (int)((hw >> 2) & 0x1fU);
+				if (f3 == 7U) { // C.SDSP
+					ut64 uimm = (((ut64)((hw >> 10) & 7U)) << 3) | (((ut64)((hw >> 7) & 7U)) << 6);
+					GoTrackedVal sval = (rs2 != 0) ? st->regs[rs2] : (GoTrackedVal){ 0 };
+					go_bb_store_slot(ctx, st, 2, (st64)uimm, sval, 8);
+				} else if (f3 == 6U) { // C.SWSP
+					ut64 uimm = (((ut64)((hw >> 9) & 0xfU)) << 2) | (((ut64)((hw >> 7) & 3U)) << 6);
+					go_bb_invalidate_slot_range(st, 2, (st64)uimm, 4, 8);
+				} else if (f3 == 5U) { // C.FSDSP
+					ut64 uimm = (((ut64)((hw >> 10) & 7U)) << 3) | (((ut64)((hw >> 7) & 7U)) << 6);
+					go_bb_invalidate_slot_range(st, 2, (st64)uimm, 8, 8);
+				} else if (f3 == 0U || f3 == 2U || f3 == 3U) { // C.SLLI / C.LWSP / C.LDSP
+					if (rd != 0) {
+						go_bb_clear_reg(st, rd);
+					}
+				} else if (f3 == 4U) {
+					bool bit12 = (hw & (1U << 12)) != 0;
+					if (!bit12 && rs2 == 0 && rd != 0) { // C.JR
+						if (rd != 1) {
+							if (check_reg_abi) {
+								go_bb_check_abi_pairs(ctx, st, go_riscv64_abi_arg_regs, RZ_ARRAY_SIZE(go_riscv64_abi_arg_regs));
+							}
+							go_bb_clear_all(st);
+						}
+					} else if (!bit12 && rs2 != 0 && rd != 0) { // C.MV
+						GoTrackedVal src = st->regs[rs2];
+						go_bb_invalidate_base_slots(st, rd);
+						st->regs[rd] = src;
+					} else if (bit12 && rs2 == 0 && rd != 0) { // C.JALR
+						if (check_reg_abi) {
+							go_bb_check_abi_pairs(ctx, st, go_riscv64_abi_arg_regs, RZ_ARRAY_SIZE(go_riscv64_abi_arg_regs));
+						}
+						go_bb_clear_all(st);
+					} else if (bit12 && rs2 != 0 && rd != 0) { // C.ADD
+						go_bb_clear_reg(st, rd);
+					}
+				}
+			}
+			continue;
+		}
+
+		// 32-bit standard RV64 instruction
+		if (off > bb_size - 4) {
+			break;
+		}
+		ut32 insn = rz_read_le32(bb_bytes + off);
+		off += 4;
+
+		ut32 op = insn & 0x7fU;
+		int rd = (int)((insn >> 7) & 0x1fU);
+		ut32 f3 = (insn >> 12) & 7U;
+		int rs1 = (int)((insn >> 15) & 0x1fU);
+		int rs2 = (int)((insn >> 20) & 0x1fU);
+
+		// AUIPC rd, imm20
+		if (op == 0x17U) {
+			if (rd != 0) {
+				ut64 base = pc + go_sign_ext(insn & 0xfffff000U, 32);
+				go_bb_invalidate_base_slots(st, rd);
+				st->regs[rd] = (GoTrackedVal){
+					.kind = GO_VAL_ADRP,
+					.val = base,
+					.xref_pc = pc,
+				};
+			}
+			continue;
+		}
+		// LUI rd, imm20
+		if (op == 0x37U) {
+			if (rd != 0) {
+				ut64 upper = go_sign_ext(insn & 0xfffff000U, 32);
+				go_bb_invalidate_base_slots(st, rd);
+				st->regs[rd] = (GoTrackedVal){
+					.kind = GO_VAL_LUI,
+					.val = upper,
+					.xref_pc = pc,
+				};
+			}
+			continue;
+		}
+		// ADDI / ADDIW rd, rs1, simm12
+		if ((op == 0x13U || op == 0x1bU) && f3 == 0U) {
+			if (rd == 0) {
+				continue;
+			}
+			st64 simm = (st64)go_sign_ext(insn >> 20, 12);
+			GoTrackedVal src = (rs1 != 0) ? st->regs[rs1] : (GoTrackedVal){ 0 };
+			go_bb_invalidate_base_slots(st, rd);
+			if (rs1 == 0) {
+				if (simm >= 2 && simm <= GO_MAX_STRING_SIZE) {
+					st->regs[rd] = (GoTrackedVal){
+						.kind = GO_VAL_IMM,
+						.val = (ut64)simm,
+						.xref_pc = pc,
+					};
+				} else {
+					st->regs[rd].kind = GO_VAL_NONE;
+				}
+			} else if (op == 0x13U && simm == 0) {
+				st->regs[rd] = src;
+			} else if (op == 0x13U && src.kind == GO_VAL_ADRP) {
+				st->regs[rd] = (GoTrackedVal){
+					.kind = GO_VAL_PTR,
+					.val = src.val + (ut64)simm,
+					.xref_pc = (rd == rs1) ? src.xref_pc : pc,
+				};
+			} else if (src.kind == GO_VAL_LUI) {
+				ut64 comb = src.val + (ut64)simm;
+				if (op == 0x1bU) {
+					comb = go_sign_ext(comb, 32);
+				}
+				if (comb >= 2 && comb <= GO_MAX_STRING_SIZE) {
+					st->regs[rd] = (GoTrackedVal){
+						.kind = GO_VAL_IMM,
+						.val = comb,
+						.xref_pc = pc,
+					};
+				} else if (op == 0x13U && comb > GO_MAX_STRING_SIZE) {
+					st->regs[rd] = (GoTrackedVal){
+						.kind = GO_VAL_PTR,
+						.val = comb,
+						.xref_pc = (rd == rs1) ? src.xref_pc : pc,
+					};
+				} else {
+					st->regs[rd].kind = GO_VAL_NONE;
+				}
+			} else {
+				st->regs[rd].kind = GO_VAL_NONE;
+			}
+			continue;
+		}
+		// ORI rd, zero, imm12
+		if (op == 0x13U && f3 == 6U && rs1 == 0) {
+			if (rd != 0) {
+				st64 simm = (st64)go_sign_ext(insn >> 20, 12);
+				go_bb_invalidate_base_slots(st, rd);
+				if (simm >= 2 && simm <= GO_MAX_STRING_SIZE) {
+					st->regs[rd] = (GoTrackedVal){
+						.kind = GO_VAL_IMM,
+						.val = (ut64)simm,
+						.xref_pc = pc,
+					};
+				} else {
+					st->regs[rd].kind = GO_VAL_NONE;
+				}
+			}
+			continue;
+		}
+		// OR rd, rs, zero (register copy)
+		if (op == 0x33U && f3 == 6U && (insn >> 25) == 0U && (rs1 == 0 || rs2 == 0)) {
+			if (rd != 0) {
+				int src_reg = (rs1 != 0) ? rs1 : rs2;
+				GoTrackedVal src = (src_reg != 0) ? st->regs[src_reg] : (GoTrackedVal){ 0 };
+				go_bb_invalidate_base_slots(st, rd);
+				st->regs[rd] = src;
+			}
+			continue;
+		}
+		// Stores (SB/SH/SW/SD and FSW/FSD)
+		if (op == 0x23U || op == 0x27U) {
+			st64 disp = (st64)go_sign_ext(((ut64)((insn >> 25) & 0x7fU) << 5) | ((insn >> 7) & 0x1fU), 12);
+			int base = (rs1 != 0) ? rs1 : GO_BASE_ABS;
+			if (op == 0x23U && f3 == 3U) { // SD
+				GoTrackedVal sval = (rs2 != 0) ? st->regs[rs2] : (GoTrackedVal){ 0 };
+				go_bb_store_slot(ctx, st, base, disp, sval, 8);
+			} else {
+				ut32 width = (f3 == 0U) ? 1U : ((f3 == 1U) ? 2U : ((f3 == 2U) ? 4U : 8U));
+				go_bb_invalidate_slot_range(st, base, disp, width, 8);
+			}
+			continue;
+		}
+		// JAL rd, imm21
+		if (op == 0x6fU) {
+			ut64 imm21 = (((ut64)((insn >> 31) & 1U)) << 20) |
+				(((ut64)((insn >> 12) & 0xffU)) << 12) |
+				(((ut64)((insn >> 20) & 1U)) << 11) |
+				(((ut64)((insn >> 21) & 0x3ffU)) << 1);
+			ut64 target = pc + go_sign_ext(imm21, 21);
+			if (check_reg_abi && (rd != 0 || !rz_analysis_function_contains(func, target))) {
+				go_bb_check_abi_pairs(ctx, st, go_riscv64_abi_arg_regs, RZ_ARRAY_SIZE(go_riscv64_abi_arg_regs));
+			}
+			go_bb_clear_all(st);
+			continue;
+		}
+		// JALR rd, rs1, imm12
+		if (op == 0x67U && f3 == 0U) {
+			if (rd == 0 && rs1 == 1 && (insn >> 20) == 0U) { // ret
+				continue;
+			}
+			if (check_reg_abi) {
+				go_bb_check_abi_pairs(ctx, st, go_riscv64_abi_arg_regs, RZ_ARRAY_SIZE(go_riscv64_abi_arg_regs));
+			}
+			go_bb_clear_all(st);
+			continue;
+		}
+		// Conditional branches, FENCE, FP loads/FMAs do not write integer GPRs
+		if (op == 0x63U || op == 0x0fU || op == 0x07U ||
+			op == 0x43U || op == 0x47U || op == 0x4bU || op == 0x4fU) {
+			continue;
+		}
+		// SYSTEM (ECALL / EBREAK / CSR*)
+		if (op == 0x73U) {
+			if (insn == 0x00000073U) { // ECALL
+				go_bb_clear_all(st);
+			} else if (f3 != 0U && rd != 0) { // CSR read/write
+				go_bb_clear_reg(st, rd);
+			}
+			continue;
+		}
+		// OP-FP: only FCMP (0x50..0x53), FCVT.int (0x60..0x63), FMV.X/FCLASS (0x70..0x73) write integer rd
+		if (op == 0x53U) {
+			ut32 top5 = insn >> 27;
+			if ((top5 == 0x14U || top5 == 0x18U || top5 == 0x1cU) && rd != 0) {
+				go_bb_clear_reg(st, rd);
+			}
+			continue;
+		}
+		// All remaining integer ops (LOAD, OP-IMM, OP-IMM-32, OP, OP-32, AMO) write rd
+		if (rd != 0) {
+			go_bb_clear_reg(st, rd);
+		}
+	}
+}
+
+/**
+ * \brief Per-basic-block register-pair and stack-slot Go string tracker for PPC64 (LE & BE).
+ *
+ * Tracks LIS+ADDI / LIS+ORI (including rt != ra), LI immediates, MR register copies,
+ * STD stack/struct slots in either order, and Go ABIInternal (r3..r10, r14..r17) pairs.
+ */
+static void go_bb_track_ppc64(GoStrRecover *ctx, RzAnalysisFunction *func, RzAnalysisBlock *block,
+	const ut8 *bb_bytes, ut32 bb_size, GoBbStrState *st) {
+	if (bb_size < 4) {
+		return;
+	}
+	RzCore *core = ctx->core;
+	bool big_endian = rz_asm_is_big_endian_set(core->rasm);
+	bool has_lis = false;
+	for (ut32 off = 0; off <= bb_size - 4; off += 4) {
+		ut32 insn = rz_read_ble32(bb_bytes + off, big_endian);
+		ut32 op = (insn >> 26) & 0x3fU;
+		if (op == 15U && ((insn >> 16) & 0x1fU) == 0U) { // LIS rt, si
+			has_lis = true;
+			break;
+		}
+	}
+	if (!has_lis) {
+		return;
+	}
+
+	bool check_reg_abi = !(func->cc && RZ_STR_EQ(func->cc, "golang_abi0"));
+
+	ut32 ops = 0;
+	for (ut32 off = 0; off <= bb_size - 4; off += 4) {
+		if ((ops++ & 0x3ffU) == 0 && rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		if (UT64_ADD_OVFCHK(block->addr, off)) {
+			break;
+		}
+		ut64 pc = block->addr + off;
+		ut32 insn = rz_read_ble32(bb_bytes + off, big_endian);
+		ut32 op = (insn >> 26) & 0x3fU;
+		int rt = (int)((insn >> 21) & 0x1fU); // also RS for stores/logical
+		int ra = (int)((insn >> 16) & 0x1fU);
+		int rb = (int)((insn >> 11) & 0x1fU);
+		ut32 imm16 = insn & 0xffffU;
+		st64 simm16 = (st64)go_sign_ext(imm16, 16);
+
+		// Power10 prefixed 8-byte instruction (primary opcode 1): skip suffix & clear state safely
+		if (op == 1U) {
+			go_bb_clear_all(st);
+			if (bb_size - off >= 8) {
+				off += 4;
+			}
+			continue;
+		}
+		// ADDIS rt, ra, si (LIS when ra == 0)
+		if (op == 15U) {
+			go_bb_invalidate_base_slots(st, rt);
+			if (ra == 0) {
+				ut64 base = ((ut64)simm16) << 16;
+				st->regs[rt] = (GoTrackedVal){
+					.kind = GO_VAL_ADRP,
+					.val = base,
+					.xref_pc = pc,
+				};
+			} else {
+				st->regs[rt].kind = GO_VAL_NONE;
+			}
+			continue;
+		}
+		// ADDI rt, ra, si (LI when ra == 0)
+		if (op == 14U) {
+			GoTrackedVal src = (ra != 0) ? st->regs[ra] : (GoTrackedVal){ 0 };
+			go_bb_invalidate_base_slots(st, rt);
+			if (ra == 0) {
+				if (simm16 >= 2 && simm16 <= GO_MAX_STRING_SIZE) {
+					st->regs[rt] = (GoTrackedVal){
+						.kind = GO_VAL_IMM,
+						.val = (ut64)simm16,
+						.xref_pc = pc,
+					};
+				} else {
+					st->regs[rt].kind = GO_VAL_NONE;
+				}
+			} else if (src.kind == GO_VAL_ADRP) {
+				st->regs[rt] = (GoTrackedVal){
+					.kind = GO_VAL_PTR,
+					.val = src.val + (ut64)simm16,
+					.xref_pc = (rt == ra) ? src.xref_pc : pc,
+				};
+			} else {
+				st->regs[rt].kind = GO_VAL_NONE;
+			}
+			continue;
+		}
+		// ORI ra, rs, ui (NOP when ra == 0 && rs == 0 && imm16 == 0)
+		if (op == 24U) {
+			if (ra == 0 && rt == 0 && imm16 == 0U) {
+				continue;
+			}
+			GoTrackedVal src = st->regs[rt];
+			go_bb_invalidate_base_slots(st, ra);
+			if (src.kind == GO_VAL_ADRP && (src.val & 0xffffULL) == 0ULL) {
+				st->regs[ra] = (GoTrackedVal){
+					.kind = GO_VAL_PTR,
+					.val = src.val | (ut64)imm16,
+					.xref_pc = (ra == rt) ? src.xref_pc : pc,
+				};
+			} else {
+				st->regs[ra].kind = GO_VAL_NONE;
+			}
+			continue;
+		}
+		// STD / STDU rs, ds(ra)
+		if (op == 62U) {
+			ut32 ds_op = insn & 3U;
+			st64 disp = (st64)go_sign_ext(insn & 0xfffcU, 16);
+			if (ds_op == 0U) { // STD
+				int base = (ra != 0) ? ra : GO_BASE_ABS;
+				go_bb_store_slot(ctx, st, base, disp, st->regs[rt], 8);
+			} else if (ds_op == 1U) { // STDU (updates ra)
+				go_bb_clear_reg(st, ra);
+			} else if (ra != 0) {
+				go_bb_invalidate_base_slots(st, ra);
+			}
+			continue;
+		}
+		// B / BL / BA / BLA
+		if (op == 18U) {
+			bool aa = (insn & 2U) != 0;
+			bool lk = (insn & 1U) != 0;
+			ut64 li26 = go_sign_ext(insn & 0x03fffffcU, 26);
+			ut64 target = aa ? li26 : (pc + li26);
+			if (check_reg_abi && (lk || !rz_analysis_function_contains(func, target))) {
+				go_bb_check_abi_pairs(ctx, st, go_ppc64_abi_arg_regs, RZ_ARRAY_SIZE(go_ppc64_abi_arg_regs));
+			}
+			go_bb_clear_all(st);
+			continue;
+		}
+		// BC / BCL
+		if (op == 16U) {
+			if (insn & 1U) { // BCL
+				if (check_reg_abi) {
+					go_bb_check_abi_pairs(ctx, st, go_ppc64_abi_arg_regs, RZ_ARRAY_SIZE(go_ppc64_abi_arg_regs));
+				}
+				go_bb_clear_all(st);
+			}
+			continue;
+		}
+		// XL-form: BCLR / BCLRL / BCCTR / BCCTRL / CR ops / ISYNC
+		if (op == 19U) {
+			ut32 xo = (insn >> 1) & 0x3ffU;
+			bool lk = (insn & 1U) != 0;
+			if ((xo == 16U && lk) || xo == 528U) { // BLRL / BCLRL / BCTR / BCTRL
+				if (check_reg_abi) {
+					go_bb_check_abi_pairs(ctx, st, go_ppc64_abi_arg_regs, RZ_ARRAY_SIZE(go_ppc64_abi_arg_regs));
+				}
+				go_bb_clear_all(st);
+			}
+			continue;
+		}
+		// SC / SCV
+		if (op == 17U) {
+			go_bb_clear_all(st);
+			continue;
+		}
+		// Compares and traps do not write GPRs
+		if (op == 2U || op == 3U || op == 10U || op == 11U) {
+			continue;
+		}
+		// Other non-update stores: STW(36), STB(38), STH(44), STFS(52), STFD(54)
+		if (op == 36U || op == 38U || op == 44U || op == 52U || op == 54U) {
+			if (ra != 0) {
+				ut32 width = (op == 38U) ? 1U : ((op == 44U) ? 2U : ((op == 54U) ? 8U : 4U));
+				go_bb_invalidate_slot_range(st, ra, simm16, width, 8);
+			}
+			continue;
+		}
+		// Store-with-update: STWU(37), STBU(39), STHU(45), STFSU(53), STFDU(55)
+		if (op == 37U || op == 39U || op == 45U || op == 53U || op == 55U) {
+			if (ra != 0) {
+				go_bb_clear_reg(st, ra);
+			}
+			continue;
+		}
+		// STMW(47)
+		if (op == 47U) {
+			if (ra != 0) {
+				go_bb_invalidate_base_slots(st, ra);
+			}
+			continue;
+		}
+		// Extended opcodes (primary opcode 31)
+		if (op == 31U) {
+			ut32 xo = (insn >> 1) & 0x3ffU;
+			// OR ra, rs, rb (MR ra, rs when rs == rb)
+			if (xo == 444U) {
+				if (rt == rb) {
+					if (ra != rt) {
+						GoTrackedVal src = st->regs[rt];
+						go_bb_invalidate_base_slots(st, ra);
+						st->regs[ra] = src;
+					}
+				} else {
+					go_bb_clear_reg(st, ra);
+				}
+				continue;
+			}
+			// Non-GPR-modifying ops: CMP(0), TW(4), CMPL(32), TD(68), MTCRF(144), MTSPR(467), SYNC(598), EIEIO(854), DCBF(86), DCBTST(246), DCBT(278), ICBI(982)
+			if (xo == 0U || xo == 4U || xo == 32U || xo == 68U ||
+				xo == 144U || xo == 467U || xo == 598U || xo == 854U ||
+				xo == 86U || xo == 246U || xo == 278U || xo == 982U) {
+				continue;
+			}
+			// Indexed stores (STDX 149, STWX 151, STBX 215, STHX 407, STDCX. 214, STWCX. 150) and DCBZ (1014)
+			if (xo == 149U || xo == 150U || xo == 151U || xo == 214U || xo == 215U || xo == 407U || xo == 1014U) {
+				if (ra != 0) {
+					go_bb_invalidate_base_slots(st, ra);
+				}
+				go_bb_invalidate_base_slots(st, rb);
+				continue;
+			}
+			// Indexed store-with-update (STDUX 181, STWUX 183, STBUX 247, STHUX 439)
+			if (xo == 181U || xo == 183U || xo == 247U || xo == 439U) {
+				if (ra != 0) {
+					go_bb_clear_reg(st, ra);
+				}
+				go_bb_invalidate_base_slots(st, rb);
+				continue;
+			}
+			// Common RA-destination logical/shift/sign-extend/count ops
+			if (xo == 24U || xo == 27U || xo == 28U || xo == 60U || xo == 124U ||
+				xo == 284U || xo == 316U || xo == 412U || xo == 476U || xo == 508U ||
+				xo == 536U || xo == 539U || xo == 792U || xo == 794U || xo == 824U ||
+				xo == 826U || xo == 827U || xo == 922U || xo == 954U || xo == 986U ||
+				xo == 26U || xo == 58U) {
+				go_bb_clear_reg(st, ra);
+				continue;
+			}
+			// Common RT-destination arith/load/MFSPR/ISEL ops (note XO-form ADD/SUBF/MUL/DIV/NEG use bits 1..9 or 1..10)
+			if (xo == 21U || xo == 23U || xo == 87U || xo == 279U || xo == 343U || xo == 341U ||
+				xo == 339U || xo == 19U || (xo & 0x1fU) == 15U || // LDX/LWZX/LBZX/LHZX/LHAX/LWAX/MFSPR/MFCR/ISEL
+				(xo & 0x1ffU) == 8U || (xo & 0x1ffU) == 10U || (xo & 0x1ffU) == 40U ||
+				(xo & 0x1ffU) == 104U || (xo & 0x1ffU) == 136U || (xo & 0x1ffU) == 138U ||
+				(xo & 0x1ffU) == 200U || (xo & 0x1ffU) == 202U || (xo & 0x1ffU) == 232U ||
+				(xo & 0x1ffU) == 233U || (xo & 0x1ffU) == 234U || (xo & 0x1ffU) == 235U ||
+				(xo & 0x1ffU) == 266U || (xo & 0x1ffU) == 457U || (xo & 0x1ffU) == 459U ||
+				(xo & 0x1ffU) == 489U || (xo & 0x1ffU) == 491U) {
+				go_bb_clear_reg(st, rt);
+				continue;
+			}
+			// Conservative fallback for any other primary opcode 31 instruction
+			go_bb_clear_reg(st, rt);
+			go_bb_clear_reg(st, ra);
+			continue;
+		}
+		// Rotate & logical-immediate instructions write RA
+		if (op == 20U || op == 21U || op == 23U || op == 25U ||
+			op == 26U || op == 27U || op == 28U || op == 29U || op == 30U) {
+			go_bb_clear_reg(st, ra);
+			continue;
+		}
+		// Load-with-update writes both RT and RA
+		if (op == 33U || op == 35U || op == 41U || op == 43U || (op == 58U && (insn & 3U) == 1U)) {
+			go_bb_clear_reg(st, rt);
+			if (ra != 0) {
+				go_bb_clear_reg(st, ra);
+			}
+			continue;
+		}
+		// LMW writes RT..31
+		if (op == 46U) {
+			for (int r = rt; r < 32; r++) {
+				go_bb_clear_reg(st, r);
+			}
+			continue;
+		}
+		// FP/VSX load-with-update writes RA
+		if (op == 49U || op == 51U) {
+			if (ra != 0) {
+				go_bb_clear_reg(st, ra);
+			}
+			continue;
+		}
+		// Pure FP/VSX ops do not touch GPRs
+		if (op == 48U || op == 50U || op == 56U || op == 57U || op == 59U || op == 60U || op == 61U || op == 63U) {
+			continue;
+		}
+		// Remaining integer loads and arithmetic-immediate ops (7, 8, 12, 13, 32, 34, 40, 42, 58) write RT
+		go_bb_clear_reg(st, rt);
+	}
+}
+
 /**
  * \brief Scans basic blocks of a single function to recover Golang string references.
  *
@@ -2165,8 +4193,11 @@ static bool resolve_golang_strings_in_fcn(GoStrRecover *ctx, RzAnalysisFunction 
 	RzCore *core = ctx->core;
 	void **vit;
 	rz_pvector_foreach (func->bbs, vit) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		RzAnalysisBlock *block = (RzAnalysisBlock *)*vit;
-		if (block->size == 0) {
+		if (block->size == 0 || block->size > INT_MAX) {
 			continue;
 		}
 		if (block->size > *bb_buf_cap) {
@@ -2176,9 +4207,9 @@ static bool resolve_golang_strings_in_fcn(GoStrRecover *ctx, RzAnalysisFunction 
 				return false;
 			}
 			*bb_buf = new_buf;
-			*bb_buf_cap = block->size;
+			*bb_buf_cap = (ut32)block->size;
 		}
-		int nread = rz_io_nread_at(core->io, block->addr, *bb_buf, block->size);
+		int nread = rz_io_nread_at(core->io, block->addr, *bb_buf, (int)block->size);
 		if (nread < 0) {
 			RZ_LOG_ERROR("Failed to read function basic block at address %" PFMT64x "\n", block->addr);
 			continue;
@@ -2186,31 +4217,63 @@ static bool resolve_golang_strings_in_fcn(GoStrRecover *ctx, RzAnalysisFunction 
 		if (!core->io->ff && (ut64)nread != block->size) {
 			continue;
 		}
+		ut32 bb_len = (ut32)RZ_MIN((ut64)nread, block->size);
+		if (bb_len == 0) {
+			continue;
+		}
+
+		GoBbStrState bb_state = { 0 };
+		if (ctx->track_mode != GO_BB_TRACK_NONE) {
+			ctx->bb_state = &bb_state;
+		}
 
 		if (block->ninstr > 0 && block->size <= UT16_MAX &&
 			block->ninstr - 1 <= block->op_pos_size) {
 			ctx->op_size = 1;
 			for (int idx = 0; idx < block->ninstr; idx++) {
 				ut16 i = rz_analysis_block_get_op_offset(block, idx);
-				if (i >= block->size) {
+				if (i >= bb_len || UT64_ADD_OVFCHK(block->addr, i)) {
 					break;
 				}
 				ctx->pc = block->addr + i;
 				ctx->bytes = *bb_buf + i;
-				ctx->size = block->size - i;
+				ctx->size = bb_len - i;
 				recover_cb(ctx);
 			}
 		} else {
 			ctx->op_size = 0;
-			for (ut32 i = 0; i < block->size;) {
+			ut32 fallback_step = RZ_MAX(min_op_size, 1);
+			for (ut32 i = 0; i < bb_len;) {
+				if (UT64_ADD_OVFCHK(block->addr, i)) {
+					break;
+				}
 				ctx->pc = block->addr + i;
 				ctx->bytes = *bb_buf + i;
-				ctx->size = block->size - i;
+				ctx->size = bb_len - i;
 
 				ut32 nlen = recover_cb(ctx);
-				i += RZ_MAX(nlen, min_op_size);
+				ut32 step = RZ_MAX(nlen, fallback_step);
+				if (step > bb_len - i) {
+					break;
+				}
+				i += step;
 			}
 		}
+
+		if (ctx->track_mode == GO_BB_TRACK_X86_64) {
+			go_bb_track_x86(ctx, func, block, *bb_buf, bb_len, min_op_size, &bb_state, 64);
+		} else if (ctx->track_mode == GO_BB_TRACK_X86_32) {
+			go_bb_track_x86(ctx, func, block, *bb_buf, bb_len, min_op_size, &bb_state, 32);
+		} else if (ctx->track_mode == GO_BB_TRACK_ARM32) {
+			go_bb_track_arm32(ctx, func, block, *bb_buf, bb_len, &bb_state);
+		} else if (ctx->track_mode == GO_BB_TRACK_ARM64) {
+			go_bb_track_arm64(ctx, func, block, *bb_buf, bb_len, &bb_state);
+		} else if (ctx->track_mode == GO_BB_TRACK_RISCV64) {
+			go_bb_track_riscv64(ctx, func, block, *bb_buf, bb_len, &bb_state);
+		} else if (ctx->track_mode == GO_BB_TRACK_PPC64) {
+			go_bb_track_ppc64(ctx, func, block, *bb_buf, bb_len, &bb_state);
+		}
+		ctx->bb_state = NULL;
 	}
 	return true;
 }
@@ -2239,9 +4302,11 @@ static void resolve_golang_strings(RzCore *core, RzAnalysisFunction *single_fcn)
 			switch (asm_bits) {
 			case 32:
 				recover_cb = &golang_recover_string_x86;
+				ctx.track_mode = GO_BB_TRACK_X86_32;
 				break;
 			case 64:
 				recover_cb = &golang_recover_string_x64;
+				ctx.track_mode = GO_BB_TRACK_X86_64;
 				break;
 			default:
 				if (!single_fcn) {
@@ -2253,9 +4318,11 @@ static void resolve_golang_strings(RzCore *core, RzAnalysisFunction *single_fcn)
 			switch (asm_bits) {
 			case 32:
 				recover_cb = &golang_recover_string_arm32;
+				ctx.track_mode = GO_BB_TRACK_ARM32;
 				break;
 			case 64:
 				recover_cb = &golang_recover_string_arm64;
+				ctx.track_mode = GO_BB_TRACK_ARM64;
 				break;
 			default:
 				if (!single_fcn) {
@@ -2281,6 +4348,7 @@ static void resolve_golang_strings(RzCore *core, RzAnalysisFunction *single_fcn)
 			switch (asm_bits) {
 			case 64:
 				recover_cb = &golang_recover_string_riscv64;
+				ctx.track_mode = GO_BB_TRACK_RISCV64;
 				break;
 			default:
 				if (!single_fcn) {
@@ -2292,6 +4360,7 @@ static void resolve_golang_strings(RzCore *core, RzAnalysisFunction *single_fcn)
 			switch (asm_bits) {
 			case 64:
 				recover_cb = &golang_recover_string_ppc64;
+				ctx.track_mode = GO_BB_TRACK_PPC64;
 				break;
 			default:
 				if (!single_fcn) {
