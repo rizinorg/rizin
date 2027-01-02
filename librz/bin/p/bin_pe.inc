@@ -793,8 +793,9 @@ static RzPVector /*<RzBinFileHash *>*/ *pe_compute_hashes(RzBinFile *bf) {
  * \brief Returns the address of an item of the .NET metadata, used to disassemble CIL
  *
  * \param bf The binary file
- * \param type 'd' for the code of a MethodDef, 's' for a string of the \#US heap
- * \param idx Row of the method, or offset of the string in the heap
+ * \param type 'd' for the code of a MethodDef, 's' for a string of the \#US heap,
+ *             'f' for the FieldRVA of a Field
+ * \param idx Row of the table, or offset of the string in the heap
  * \return The address, or UT64_MAX when there is no such item
  */
 static ut64 pe_get_offset(RzBinFile *bf, int type, int idx) {
@@ -808,6 +809,8 @@ static ut64 pe_get_offset(RzBinFile *bf, int type, int idx) {
 		vaddr = PE_(bin_pe_get_clr_methoddef_offset)(bin, idx);
 	} else if (type == 's') {
 		vaddr = PE_(bin_pe_get_clr_us_offset)(bin, idx);
+	} else if (type == 'f') {
+		vaddr = PE_(bin_pe_get_clr_field_offset)(bin, idx);
 	}
 	return vaddr == UT64_MAX ? UT64_MAX : rz_bin_object_addr_with_base(bf->o, vaddr);
 }

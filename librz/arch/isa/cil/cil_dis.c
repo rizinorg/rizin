@@ -104,6 +104,8 @@ static int read_InlineSwitch(int *pos, CILOp *op, const ut8 *buf, int len) {
 	if (count > (ut32)(len - *pos) / sizeof(ut32)) {
 		return -1;
 	}
+	op->switch_count = count;
+	op->switch_off = (ut32)*pos;
 	*pos += (int)(count * sizeof(ut32));
 	return 0;
 }
