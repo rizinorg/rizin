@@ -791,11 +791,14 @@ static RzPVector /*<RzBinFileHash *>*/ *pe_compute_hashes(RzBinFile *bf) {
 	char *imphash = PE_(bin_pe_compute_imphash)(bf->o->bin_obj);
 	if (imphash) {
 		RzBinFileHash *imphash_entry = RZ_NEW0(RzBinFileHash);
-		if (imphash_entry) {
-			imphash_entry->type = rz_str_dup("imphash");
+		char *type = imphash_entry ? rz_str_dup("imphash") : NULL;
+		if (imphash_entry && type) {
+			imphash_entry->type = type;
 			imphash_entry->hex = imphash;
 			rz_pvector_push(file_hashes, imphash_entry);
 		} else {
+			free(type);
+			free(imphash_entry);
 			free(imphash);
 		}
 	}

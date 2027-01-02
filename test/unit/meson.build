@@ -41,6 +41,7 @@ if get_option('enable_tests')
     'bin_cf_dict',
     'bin_dwarf',
     'bin_mach0',
+    'bin_pe_imphash',
     'bitvector',
     'bits',
     'marks',
