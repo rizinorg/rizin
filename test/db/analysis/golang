@@ -22,7 +22,6 @@ EXPECT=<<EOF
 0x0063e3af str.Got_response__d:__s__s
 0x0063e49b str.version
 0x0063e4ac str.HTTP_version
-0x0063e566 str.
 HEAD
 0x63f4be 4 4 flag
 0x63f4c4 4 4 sort
@@ -45,7 +44,7 @@ TAIL
 0x6a6b9f 7 7 version
 0x6a7efb 2 2 HT
 0x6a7efb 12 12 HTTP version
-12759
+11821
 bufio
 bytes
 compress/flate
@@ -179,7 +178,6 @@ EXPECT=<<EOF
 0x0066d9a3 str.Got_response__d:__s__s
 0x0066db8c str.version
 0x0066dbaa str.HTTP_version
-0x0066dc76 str.
 0x0066e68d str.Addr
 ;-- str.flag:
 ;-- str.sort:
@@ -196,7 +194,7 @@ HEAD
 0x66e705 4 4 Attr
 0x66e70c 4 4 Back
 TAIL
-0x5 22 22 \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff
+0x6eea9c 18 18 received from peer
 0x6f10e1 25 25 http2: Request.URI is nil
 0x6ec547 10 10 server.crt
 0x6f0013 22 22 https://localhost:8000
@@ -206,7 +204,7 @@ TAIL
 0x6f2e40 30 30 Reading server certificate: %s
 0x6eb88e 7 7 version
 0x6ecbc3 12 12 HTTP version
-12866
+11842
 bufio
 bytes
 compress/flate
@@ -330,7 +328,6 @@ EXPECT=<<EOF
 0x0065dca5 str.Got_response__d:__s__s
 0x0065de6d str.version
 0x0065de8a str.HTTP_version
-0x0065dfe6 str.
 HEAD
 0x65f99f 4 4 flag
 0x65f9a7 4 4 hash
@@ -353,7 +350,7 @@ TAIL
 0x6fe2c3 30 30 Reading server certificate: %s
 0x6f7521 7 7 version
 0x6f85b4 12 12 HTTP version
-12219
+11055
 bufio
 bytes
 compress/flate
@@ -485,7 +482,6 @@ golang
 0x100006eac str.panicwrap:_no___in
 0x1000076d0 str.internal_error___misuse_of_itab
 HEAD
-0x1001822b3 46 46 \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff
 0x10008b966 31 31 fmt: unknown base; can't happen
 0x100087f8a 11 11 unreachable
 0x10008e827 71 71 too many concurrent operations on a single file or socket (max 1048575)
@@ -495,6 +491,7 @@ HEAD
 0x100087ddd 11 11 Hello Rizin
 0x1000879fd 9 9 invalid n
 0x10008880c 15 15 invalid argSize
+0x10008b524 30 30 MapIter.Key called before Next
 TAIL
 0x100088c1d 10 10 0123456789
 0x100088c1d 17 17 0123456789abcdefx
@@ -506,7 +503,7 @@ TAIL
 0x1000872ad 6 6 []byte
 0x10008ca10 36 36 syntax error scanning complex number
 0x10008b454 29 29 syntax error scanning boolean
-1707
+1672
 0x10008bada 31 31 slice bounds out of range [:%x]
 0x10008babb 31 31 slice bounds out of range [%x:]
 0x10008be19 32 32 slice bounds out of range [::%x]
@@ -593,7 +590,7 @@ TAIL
 0x4d247e 36 36 syntax error scanning complex number
 0x4d0da9 29 29 syntax error scanning boolean
 0x4cdc0f 18 18 hello, hacktivity\n
-9570
+9526
 compiler go1.15 Linker 03.00
 errors
 fmt
@@ -842,6 +839,7 @@ EXPECT=<<EOF
 0x004902f2 str.bar
 0x0049034d str.level
 0x0049035b str.level
+0x0049038d str.expected__foo__or__bar__subcommands
 0x00490448 str.subcommand__bar
 0x00490495 str.level:
 0x0049051d str.tail:
@@ -872,7 +870,7 @@ TAIL
 0x4ae5d3 6 6 enable
 0x4ae40d 4 4 name
 0x4ae3a1 3 3 bar
-20680
+20666
 EOF
 RUN
 
@@ -910,6 +908,7 @@ struct stringStruct {
 0x00487672 str.bar
 0x004876cd str.level
 0x004876db str.level
+0x0048770d str.expected__foo__or__bar__subcommands
 0x004877c8 str.subcommand__bar
 0x00487815 str.level:
 0x0048789d str.tail:
@@ -940,7 +939,7 @@ TAIL
 0x4a2f0e 6 6 enable
 0x4a2d4d 4 4 name
 0x4a2ce1 3 3 bar
-3249
+3302
 EOF
 RUN
 
@@ -972,6 +971,7 @@ golang_abi0
 0x00487672 str.bar
 0x004876cd str.level
 0x004876db str.level
+0x0048770d str.expected__foo__or__bar__subcommands
 0x004877c8 str.subcommand__bar
 0x00487815 str.level:
 0x0048789d str.tail:
@@ -1145,5 +1145,26 @@ fl~sym.go.~?
 EOF
 EXPECT=<<EOF
 0
+EOF
+RUN
+
+NAME=Golang UTF-8 multiline string recovery and non-string flag preservation
+FILE=bins/golang/go-re-sample-linux-amd64-go121
+CMDS=<<EOF
+e io.cache=true
+wx 636166c3a90a @ 0x4a2f0e
+e analysis.golang.fcns=false
+aalg
+fs user
+f+ user.keep 1 @ 0x4a2f0e
+fs *
+af @ sym.main.main
+fl. @ 0x4a2f0e
+izq~0x4a2f0e
+EOF
+EXPECT=<<EOF
+0x004a2f0e 1 user.keep
+0x004a2f0e 6 str.caf
+0x4a2f0e 6 6 café\n
 EOF
 RUN

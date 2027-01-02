@@ -83,7 +83,7 @@ TAIL
 0x2eb50f 9 9 btcwallet
 0x2ec40d 11 11 btcctl.conf
 0x2eb053 8 8 rpc.cert
-14315
+12855
 bufio
 bytes
 compress/flate
@@ -305,6 +305,6 @@ TAIL
 0x308060 9 9 btcwallet
 0x308f22 11 11 btcctl.conf
 0x307bd6 8 8 rpc.cert
-14367
+14174
 EOF
 RUN
