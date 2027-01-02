@@ -1725,3 +1725,43 @@ EXPECT=<<EOF
 EOF
 EXPECT_ERR=
 RUN
+
+NAME=Java pseudo disassembly on Hello.class
+FILE=bins/java/Hello.class
+CMDS=<<EOF
+e scr.color=false
+e asm.pseudo=true
+pi 10 @ method.public.Hello.void_say
+EOF
+EXPECT=<<EOF
+push(static Ljava/lang/System;.out.Ljava/io/PrintStream;)
+push(new Ljava/lang/StringBuilder;)
+dup()
+call special Ljava/lang/StringBuilder;.<init>()V
+push("Hello ")
+call Ljava/lang/StringBuilder;.append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+push(local[0])
+push(pop().LHello;.who.Ljava/lang/String;)
+call Ljava/lang/StringBuilder;.append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+call Ljava/lang/StringBuilder;.toString()Ljava/lang/String;
+EOF
+EXPECT_ERR=
+RUN
+
+NAME=Java pseudo disassembly on ExCaseTableSwitch.class
+FILE=bins/java/ExCaseTableSwitch.class
+CMDS=<<EOF
+e scr.color=false
+e asm.pseudo=true
+pi 6 @ method.public.CaseTableSwitch.String_a_int
+EOF
+EXPECT=<<EOF
+push(local[1])
+local[2] = pop()
+push(local[2])
+switch (pop()) default: goto 0x54d
+case 0: goto 0x4c9
+case 1: goto 0x4df
+EOF
+EXPECT_ERR=
+RUN

@@ -117,6 +117,7 @@ if get_option('enable_tests')
     'mem',
     'ovf',
     'parse',
+    'parse_java_pseudo',
     'pdb',
     'pf',
     'pj',
