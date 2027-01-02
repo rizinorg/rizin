@@ -37,28 +37,78 @@ static RZ_OWN char *json_path_dup(RZ_BORROW const char *str, ut32 size) {
 	return end ? rz_str_ndup(start, end - start) : NULL;
 }
 
-/**
- * \brief Project selected keys from a JSON array of objects.
- * \param json Parsed JSON input.
- * \param projection Parsed projection path.
- * \return Compact JSON string, or NULL on malformed projection/allocation failure.
- */
-static RZ_OWN char *json_path_array_projection(RZ_BORROW const RzJson *json, const char *json_path) {
-	rz_return_val_if_fail(json && json_path, NULL);
-	RzStrBuf *match = rz_regex_full_match_str("^[[:space:]]*\\.[[:space:]]*\\[[[:space:]]*\\][[:space:]]*\\\\?\\|[[:space:]]*\\{[[:space:]]*\\K[^{}|]+?(?=[[:space:]]*\\}[[:space:]]*$)", json_path, RZ_REGEX_ZERO_TERMINATED, RZ_REGEX_DEFAULT, RZ_REGEX_DEFAULT, ",");
-	RzList *fields = rz_str_split_duplist(rz_strbuf_get(match), ",", true);
-	rz_strbuf_free(match);
-	if (!fields) {
+typedef struct json_array_query_t {
+	char *prefix_path;
+	size_t start;
+	size_t end;
+	bool has_end;
+	bool is_wildcard;
+	RzList /*<char *>*/ *fields;
+} JsonArrayQuery;
+
+static void json_array_query_fini(JsonArrayQuery *q) {
+	free(q->prefix_path);
+	rz_list_free(q->fields);
+	memset(q, 0, sizeof(*q));
+}
+
+static void json_trim_span(const char **start, const char **end) {
+	const char *s = *start;
+	const char *e = *end;
+	while (s < e && isspace((unsigned char)*s)) {
+		s++;
+	}
+	while (e > s && isspace((unsigned char)*(e - 1))) {
+		e--;
+	}
+	*start = s;
+	*end = e;
+}
+
+static bool json_parse_index_span(const char *s, const char *e, size_t *out) {
+	if (s >= e) {
+		return false;
+	}
+	size_t val = 0;
+	for (const char *p = s; p < e; p++) {
+		if (!isdigit((unsigned char)*p)) {
+			return false;
+		}
+		size_t digit = (size_t)(*p - '0');
+		if (val > (SIZE_MAX - digit) / 10) {
+			return false;
+		}
+		val = val * 10 + digit;
+	}
+	*out = val;
+	return true;
+}
+
+static RzList /*<char *>*/ *json_parse_projection_fields(const char *s, const char *e) {
+	json_trim_span(&s, &e);
+	if (s >= e) {
+		return NULL;
+	}
+	char *raw = rz_str_ndup(s, (size_t)(e - s));
+	if (!raw) {
+		return NULL;
+	}
+	RzList *fields = rz_str_split_duplist(raw, ",", true);
+	free(raw);
+	if (!fields || rz_list_empty(fields)) {
+		rz_list_free(fields);
 		return NULL;
 	}
 
 	RzListIter *it;
 	const char *field;
 	rz_list_foreach (fields, it, field) {
-		bool is_valid = !RZ_STR_ISEMPTY(field);
-		const char *field_ch;
-		for (field_ch = field; is_valid && *field_ch; field_ch++) {
-			switch (*field_ch) {
+		if (RZ_STR_ISEMPTY(field)) {
+			rz_list_free(fields);
+			return NULL;
+		}
+		for (const char *ch = field; *ch; ch++) {
+			switch (*ch) {
 			case '.':
 			case '[':
 			case ']':
@@ -66,51 +116,230 @@ static RZ_OWN char *json_path_array_projection(RZ_BORROW const RzJson *json, con
 			case '}':
 			case '|':
 			case ',':
-				is_valid = false;
+				rz_list_free(fields);
+				return NULL;
+			default:
 				break;
-			default: break;
 			}
 		}
-		if (!is_valid) {
-			rz_list_free(fields);
+	}
+	return fields;
+}
+
+/**
+ * \brief Parse a JSON array slice (`[start..end]`, `[start..]`, `[..end]`, `[]`)
+ *        and optional object projection (`|{k1,k2}`) from a grep path expression.
+ *
+ * \param json_path Input path inside `{...}`.
+ * \param q Output parsed query structure.
+ * \param is_query_syntax Set to true if input uses slice or projection syntax
+ *                        (so callers do not fall back on malformed queries).
+ * \return true if \p q is valid, false otherwise.
+ */
+static bool json_path_parse_array_query(const char *json_path, JsonArrayQuery *q, bool *is_query_syntax) {
+	rz_return_val_if_fail(json_path && q && is_query_syntax, false);
+	memset(q, 0, sizeof(*q));
+	*is_query_syntax = false;
+
+	const char *p = json_path;
+	const char *end = json_path + strlen(json_path);
+	json_trim_span(&p, &end);
+	if (p >= end) {
+		return false;
+	}
+
+	// Optional projection suffix: `| {k1, k2}` or `\| {k1, k2}`
+	const char *path_end = end;
+	if (*(end - 1) == '}') {
+		const char *pipe_pos = NULL;
+		for (const char *cur = end - 1; cur >= p; cur--) {
+			if (*cur == '|') {
+				pipe_pos = cur;
+				break;
+			}
+		}
+		if (pipe_pos) {
+			const char *proj_start = pipe_pos + 1;
+			const char *proj_end = end - 1;
+			json_trim_span(&proj_start, &proj_end);
+			if (proj_start < end - 1 && *proj_start == '{') {
+				*is_query_syntax = true;
+				q->fields = json_parse_projection_fields(proj_start + 1, end - 1);
+				if (!q->fields) {
+					return false;
+				}
+				path_end = pipe_pos;
+				if (path_end > p && *(path_end - 1) == '\\') {
+					path_end--;
+				}
+				json_trim_span(&p, &path_end);
+			}
+		}
+	}
+
+	if (p >= path_end || *(path_end - 1) != ']') {
+		json_array_query_fini(q);
+		return false;
+	}
+
+	const char *lbrack = NULL;
+	for (const char *cur = path_end - 1; cur >= p; cur--) {
+		if (*cur == '[') {
+			lbrack = cur;
+			break;
+		}
+	}
+	if (!lbrack) {
+		json_array_query_fini(q);
+		return false;
+	}
+
+	const char *in_start = lbrack + 1;
+	const char *in_end = path_end - 1;
+	json_trim_span(&in_start, &in_end);
+
+	if (in_start == in_end) {
+		*is_query_syntax = true;
+		q->is_wildcard = true;
+		q->start = 0;
+		q->has_end = false;
+	} else {
+		const char *dots = NULL;
+		for (const char *cur = in_start; cur + 1 < in_end; cur++) {
+			if (cur[0] == '.' && cur[1] == '.') {
+				dots = cur;
+				break;
+			}
+		}
+		if (!dots) {
+			// Single index `[N]` without `..`: let rz_json_get_path() handle unless projection was requested.
+			json_array_query_fini(q);
+			return false;
+		}
+		*is_query_syntax = true;
+		const char *lhs_start = in_start;
+		const char *lhs_end = dots;
+		const char *rhs_start = dots + 2;
+		const char *rhs_end = in_end;
+		json_trim_span(&lhs_start, &lhs_end);
+		json_trim_span(&rhs_start, &rhs_end);
+
+		if (lhs_start == lhs_end && rhs_start == rhs_end) {
+			json_array_query_fini(q);
+			return false;
+		}
+		if (lhs_start < lhs_end) {
+			if (!json_parse_index_span(lhs_start, lhs_end, &q->start)) {
+				json_array_query_fini(q);
+				return false;
+			}
+		} else {
+			q->start = 0;
+		}
+		if (rhs_start < rhs_end) {
+			if (!json_parse_index_span(rhs_start, rhs_end, &q->end)) {
+				json_array_query_fini(q);
+				return false;
+			}
+			q->has_end = true;
+			if (q->start > q->end) {
+				json_array_query_fini(q);
+				return false;
+			}
+		}
+	}
+
+	const char *pref_start = p;
+	const char *pref_end = lbrack;
+	json_trim_span(&pref_start, &pref_end);
+	if (pref_start < pref_end && !(pref_end - pref_start == 1 && *pref_start == '.')) {
+		q->prefix_path = rz_str_ndup(pref_start, (size_t)(pref_end - pref_start));
+		if (!q->prefix_path) {
+			json_array_query_fini(q);
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * \brief Evaluate a JSON array slice and/or object key projection query.
+ * \param json Parsed JSON input.
+ * \param q Parsed array slice/projection query.
+ * \return Compact JSON string, or NULL on path miss / type mismatch / allocation failure.
+ */
+static RZ_OWN char *json_path_eval_array_query(RZ_BORROW const RzJson *json, const JsonArrayQuery *q) {
+	rz_return_val_if_fail(json && q, NULL);
+	const RzJson *target = json;
+	if (q->prefix_path) {
+		if (q->prefix_path[0] != '[' && q->prefix_path[0] != '.') {
+			char *tmppath = rz_str_newf(".%s", q->prefix_path);
+			if (!tmppath) {
+				return NULL;
+			}
+			target = rz_json_get_path(json, tmppath);
+			free(tmppath);
+		} else {
+			target = rz_json_get_path(json, q->prefix_path);
+		}
+		if (!target) {
 			return NULL;
 		}
 	}
 
-	if (json->type != RZ_JSON_ARRAY) {
-		rz_list_free(fields);
-		return rz_str_dup("[]");
+	if (target->type != RZ_JSON_ARRAY) {
+		if (!q->prefix_path && q->is_wildcard && q->fields) {
+			return rz_str_dup("[]");
+		}
+		return NULL;
 	}
 
 	PJ *pj = pj_new();
 	if (!pj) {
-		rz_list_free(fields);
 		return NULL;
 	}
 	pj_a(pj);
-	const RzJson *item;
-	for (item = json->children.first; item; item = item->next) {
-		if (item->type != RZ_JSON_OBJECT) {
+	size_t idx = 0;
+	for (const RzJson *item = target->children.first; item; item = item->next, idx++) {
+		if (idx < q->start) {
 			continue;
 		}
-		pj_o(pj);
-		rz_list_foreach (fields, it, field) {
-			const RzJson *value = rz_json_get(item, field);
-			if (value) {
-				char *value_json = rz_json_as_string(value, true);
-				if (!value_json) {
-					pj_free(pj);
-					rz_list_free(fields);
-					return NULL;
-				}
-				pj_j(pj, value_json);
-				free(value_json);
-			}
+		if (q->has_end && idx > q->end) {
+			break;
 		}
-		pj_end(pj);
+		if (q->fields) {
+			if (item->type != RZ_JSON_OBJECT) {
+				continue;
+			}
+			pj_o(pj);
+			RzListIter *it;
+			const char *field;
+			rz_list_foreach (q->fields, it, field) {
+				const RzJson *value = rz_json_get(item, field);
+				if (value) {
+					char *value_json = rz_json_as_string(value, true);
+					if (!value_json) {
+						pj_free(pj);
+						return NULL;
+					}
+					pj_j(pj, value_json);
+					free(value_json);
+				}
+			}
+			pj_end(pj);
+		} else if (item->type == RZ_JSON_STRING) {
+			pj_s(pj, item->str_value);
+		} else {
+			char *item_json = rz_json_as_string(item, false);
+			if (!item_json) {
+				pj_free(pj);
+				return NULL;
+			}
+			pj_j(pj, item_json);
+			free(item_json);
+		}
 	}
 	pj_end(pj);
-	rz_list_free(fields);
 	return pj_drain(pj);
 }
 
@@ -124,8 +353,13 @@ static char *json_path_eval(const char *json_string_in, const char *json_path) {
 		free(json_text);
 		return NULL;
 	}
-	char *out = json_path_array_projection(json, json_path);
-	if (!out) {
+	char *out = NULL;
+	JsonArrayQuery query;
+	bool is_query_syntax = false;
+	if (json_path_parse_array_query(json_path, &query, &is_query_syntax)) {
+		out = json_path_eval_array_query(json, &query);
+		json_array_query_fini(&query);
+	} else if (!is_query_syntax) {
 		const RzJson *out_json;
 		// To simplify grep syntax we omit brackets in `[0]` for JSON paths
 		if (*json_path != '[' && *json_path != '.') {
@@ -169,7 +403,7 @@ static const char *help_detail_tilde[] = {
 	" {}", "", "json indentation",
 	" {}..", "", "less json indentation",
 	" {}...", "", "hud json indentation",
-	" {path}", "", "json path grep (e.g. {[0].key} or {.[]\\|{k1,k2}})",
+	" {path}", "", "json path grep (e.g. {[0].key}, {[0..9]}, {.ops[0..9]\\|{k1,k2}})",
 	"endmodifier:", "", "",
 	" $", "", "words must be placed at the end of line",
 	"column:", "", "",
