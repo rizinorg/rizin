@@ -27,7 +27,16 @@ jobs:
       bindgen-linter: ${{ steps.filter.outputs.bindgen-linter }}
       prettier: ${{ steps.filter.outputs.prettier }}
       python: ${{ steps.filter.outputs.python }}
+      concurrency_ref: ${{ steps.concurrency.outputs.ref }}
     steps:
+    - name: Compute concurrency ref
+      id: concurrency
+      run: |
+        ref="$GITHUB_REF"
+        if [[ "$GITHUB_EVENT_NAME" == "merge_group" && "$ref" == refs/heads/gh-readonly-queue/*/pr-*-* ]]; then
+          ref="${ref%-*}"
+        fi
+        echo "ref=$ref" >> "$GITHUB_OUTPUT"
     - uses: actions/checkout@v7
     - uses: dorny/paths-filter@v4
       id: filter
@@ -63,6 +72,9 @@ jobs:
     needs: changes
     runs-on: ubuntu-24.04
     if: ${{ needs.changes.outputs.yaml == 'true' }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.job }}-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
         with:
@@ -92,6 +104,9 @@ jobs:
     needs: changes
     runs-on: ubuntu-24.04
     if: ${{ needs.changes.outputs.bindgen-linter == 'true' }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.job }}-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      cancel-in-progress: true
     steps:
       - name: Checkout rizin
         uses: actions/checkout@v7
@@ -130,6 +145,9 @@ jobs:
     needs: changes
     runs-on: ubuntu-24.04
     if: ${{ needs.changes.outputs.clang-format == 'true' }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.job }}-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      cancel-in-progress: true
     steps:
     - name: Checkout repository
       uses: actions/checkout@v7
@@ -152,6 +170,9 @@ jobs:
     needs: changes
     runs-on: ubuntu-24.04
     if: ${{ needs.changes.outputs.prettier == 'true' }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.job }}-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      cancel-in-progress: true
     steps:
     - name: Checkout repository
       uses: actions/checkout@v7
@@ -168,6 +189,9 @@ jobs:
     needs: changes
     runs-on: ubuntu-24.04
     if: ${{ needs.changes.outputs.python == 'true' }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.job }}-${{ needs.changes.outputs.concurrency_ref }}-${{ github.event_name }}
+      cancel-in-progress: true
     steps:
     - name: Checkout repository
       uses: actions/checkout@v7
