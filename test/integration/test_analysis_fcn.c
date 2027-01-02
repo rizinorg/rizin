@@ -144,10 +144,109 @@ static bool test_analysis_arm_thumb1_case_uqi_no_wrap(void) {
 	mu_end;
 }
 
+#define TEST_MSVC_RDATA_HDR_OFF 0x220
+#define TEST_MSVC_RDATA_HDR_LEN 8
+#define TEST_MSVC_BADDR         0x400000
+#define TEST_MSVC_VTABLE_COUNT  5
+#define TEST_MSVC_FIRST_VTABLE  0x41210c
+#define TEST_ELF_RODATA_STR_OFF 0x21e8
+#define TEST_ELF_RODATA_STR_LEN 7
+#define TEST_ELF_VTABLE_COUNT   3
+
+static RzCore *open_patched_core_binary(const char *path, size_t patch_off, const void *patch, size_t patch_len, ut64 baddr) {
+	size_t size = 0;
+	ut8 *data = (ut8 *)rz_file_slurp(path, &size);
+	if (!data || patch_off > size || patch_len > size - patch_off) {
+		free(data);
+		return NULL;
+	}
+	memcpy(data + patch_off, patch, patch_len);
+
+	RzCore *core = rz_core_new();
+	if (!core) {
+		free(data);
+		return NULL;
+	}
+	char *uri = rz_str_newf("malloc://%" PFMTSZu, size);
+	RzCoreFile *cf = rz_core_file_open(core, uri, RZ_PERM_RWX, 0);
+	free(uri);
+	if (!cf || !rz_io_pwrite_at(core->io, 0, data, (int)size)) {
+		free(data);
+		rz_core_free(core);
+		return NULL;
+	}
+	free(data);
+
+	if (!rz_core_bin_load(core, NULL, baddr)) {
+		rz_core_free(core);
+		return NULL;
+	}
+	return core;
+}
+
+static bool test_vtable_non_rdata_and_metadata_sections(void) {
+	// Real MSVC PE with .rdata renamed to custom .const: all 5 vtables still recovered
+	RzCore *core = open_patched_core_binary("bins/pe/cpp-msvc-x86.exe",
+		TEST_MSVC_RDATA_HDR_OFF, ".const\0\0", TEST_MSVC_RDATA_HDR_LEN, TEST_MSVC_BADDR);
+	mu_assert_notnull(core, "open patched MSVC PE (.const)");
+	rz_core_analysis_refs(core, 0);
+	RVTableContext ctx;
+	mu_assert_true(rz_analysis_vtable_begin(core->analysis, &ctx), "msvc vtable begin (.const)");
+	RzList /*<RVTableInfo *>*/ *vtables = rz_analysis_vtable_search(&ctx);
+	mu_assert_notnull(vtables, "MSVC vtables found in custom .const section");
+	mu_assert_eq(rz_list_length(vtables), TEST_MSVC_VTABLE_COUNT, "all 5 MSVC vtables found in .const");
+	RVTableInfo *vt0 = rz_list_first_val(vtables);
+	mu_assert_eq(vt0->saddr, TEST_MSVC_FIRST_VTABLE, "first MSVC vtable address matches");
+	rz_list_free(vtables);
+	rz_core_free(core);
+
+	// Same real MSVC PE with .rdata renamed to metadata .rsrc: skipped cleanly
+	core = open_patched_core_binary("bins/pe/cpp-msvc-x86.exe",
+		TEST_MSVC_RDATA_HDR_OFF, ".rsrc\0\0\0", TEST_MSVC_RDATA_HDR_LEN, TEST_MSVC_BADDR);
+	mu_assert_notnull(core, "open patched MSVC PE (.rsrc)");
+	rz_core_analysis_refs(core, 0);
+	mu_assert_true(rz_analysis_vtable_begin(core->analysis, &ctx), "msvc vtable begin (.rsrc)");
+	vtables = rz_analysis_vtable_search(&ctx);
+	mu_assert_null(vtables, "metadata .rsrc section skipped");
+	rz_core_free(core);
+
+	// Real Itanium ELF with .rodata renamed to .custom: fallback recovers all 3 vtables
+	core = open_patched_core_binary("bins/elf/analysis/elf-virtualtable",
+		TEST_ELF_RODATA_STR_OFF, ".custom", TEST_ELF_RODATA_STR_LEN, UT64_MAX);
+	mu_assert_notnull(core, "open patched ELF (.custom)");
+	mu_assert_true(rz_analysis_vtable_begin(core->analysis, &ctx), "itanium vtable begin (.custom)");
+	vtables = rz_analysis_vtable_search(&ctx);
+	mu_assert_notnull(vtables, "Itanium fallback recovers vtables from custom RO section");
+	mu_assert_eq(rz_list_length(vtables), TEST_ELF_VTABLE_COUNT, "all 3 Itanium vtables found in .custom");
+	rz_list_free(vtables);
+	rz_core_free(core);
+
+	// Same real Itanium ELF with .rodata renamed to metadata .debug1: skipped cleanly
+	core = open_patched_core_binary("bins/elf/analysis/elf-virtualtable",
+		TEST_ELF_RODATA_STR_OFF, ".debug1", TEST_ELF_RODATA_STR_LEN, UT64_MAX);
+	mu_assert_notnull(core, "open patched ELF (.debug1)");
+	mu_assert_true(rz_analysis_vtable_begin(core->analysis, &ctx), "itanium vtable begin (.debug1)");
+	vtables = rz_analysis_vtable_search(&ctx);
+	mu_assert_null(vtables, "metadata .debug1 section skipped");
+	rz_core_free(core);
+
+	mu_end;
+}
+
+#undef TEST_MSVC_RDATA_HDR_OFF
+#undef TEST_MSVC_RDATA_HDR_LEN
+#undef TEST_MSVC_BADDR
+#undef TEST_MSVC_VTABLE_COUNT
+#undef TEST_MSVC_FIRST_VTABLE
+#undef TEST_ELF_RODATA_STR_OFF
+#undef TEST_ELF_RODATA_STR_LEN
+#undef TEST_ELF_VTABLE_COUNT
+
 bool all_tests() {
 	mu_run_test(test_analysis_fcn_large);
 	mu_run_test(test_analysis_xrefs_comment);
 	mu_run_test(test_analysis_arm_thumb1_case_uqi_no_wrap);
+	mu_run_test(test_vtable_non_rdata_and_metadata_sections);
 	return tests_passed != tests_run;
 }
 

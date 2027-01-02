@@ -85,27 +85,114 @@ static bool vtable_is_value_in_text_section(RVTableContext *context, ut64 curAdd
 	return ret;
 }
 
-static bool vtable_section_can_contain_vtables(RzBinSection *section) {
-	if (section->is_segment) {
+/**
+ * \brief Check if a section has a standard read-only vtable section name.
+ */
+static bool vtable_section_is_named(const RzBinSection *section) {
+	if (section->is_segment || RZ_STR_ISEMPTY(section->name)) {
 		return false;
 	}
-	return !strcmp(section->name, ".rodata") ||
-		!strcmp(section->name, ".rdata") ||
-		!strcmp(section->name, ".data.rel.ro") ||
-		!strcmp(section->name, ".data.rel.ro.local") ||
+	return RZ_STR_EQ(section->name, ".rodata") ||
+		RZ_STR_EQ(section->name, ".rdata") ||
+		RZ_STR_EQ(section->name, ".data.rel.ro") ||
+		RZ_STR_EQ(section->name, ".data.rel.ro.local") ||
 		rz_str_endswith(section->name, "__const");
 }
 
-static bool section_can_contain_rtti(RzBinSection *section) {
-	if (!section) {
+/**
+ * \brief Check if a section holds non-vtable binary metadata (resources, unwind, relocs, symtabs).
+ */
+static bool vtable_section_is_metadata(const RzBinSection *section) {
+	static const char *const excluded[] = {
+		".rsrc",
+		".reloc",
+		".idata",
+		".pdata",
+		".tls",
+		".eh_frame",
+		".eh_frame_hdr",
+		".got",
+		".got.plt",
+		".dynamic",
+		".init_array",
+		".fini_array",
+		".preinit_array",
+		".dynsym",
+		".dynstr",
+		".symtab",
+		".strtab",
+		".shstrtab",
+		".hash",
+		".gnu.hash",
+		".interp",
+		".comment",
+		".bss",
+	};
+	if (RZ_STR_ISEMPTY(section->name)) {
 		return false;
 	}
-	if (section->is_data) {
+	if (rz_str_startswith(section->name, ".debug") ||
+		rz_str_startswith(section->name, ".note.") ||
+		rz_str_startswith(section->name, ".rela.") ||
+		rz_str_startswith(section->name, ".rel.") ||
+		rz_str_startswith(section->name, ".gnu.version")) {
 		return true;
 	}
-	return !strcmp(section->name, ".data.rel.ro") ||
-		!strcmp(section->name, ".data.rel.ro.local") ||
-		rz_str_endswith(section->name, "__const");
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(excluded); i++) {
+		if (RZ_STR_EQ(section->name, excluded[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Return the initialized byte size of a section.
+ */
+static ut64 vtable_section_scan_size(const RzBinSection *section) {
+	return RZ_MIN(section->vsize, section->size);
+}
+
+/**
+ * \brief Return true if any scannable section matches a standard named vtable section.
+ */
+static bool vtable_has_named_sections(const RzPVector /*<RzBinSection *>*/ *sections, ut8 word_size) {
+	void **iter;
+	rz_pvector_foreach (sections, iter) {
+		const RzBinSection *section = *iter;
+		if (vtable_section_scan_size(section) >= word_size && vtable_section_is_named(section)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool vtable_section_can_contain_vtables(const RVTableContext *context, const RzBinSection *section, bool allow_fallback) {
+	if (section->is_segment || vtable_section_scan_size(section) < context->word_size || vtable_section_is_metadata(section)) {
+		return false;
+	}
+	if (vtable_section_is_named(section)) {
+		return true;
+	}
+	if (!(section->perm & RZ_PERM_R) || (section->perm & RZ_PERM_X)) {
+		return false;
+	}
+	// MSVC vtable detection requires incoming MOV/LEA code xrefs, so custom read-only and readable data sections are safe
+	if (context->abi == RZ_ANALYSIS_CPP_ABI_MSVC) {
+		return !(section->perm & RZ_PERM_W) || section->is_data;
+	}
+	// For non-MSVC ABIs, only fall back to custom read-only sections when no standard vtable sections exist
+	return allow_fallback && !(section->perm & RZ_PERM_W);
+}
+
+static bool section_can_contain_rtti(const RzBinSection *section) {
+	if (!section || section->is_segment || vtable_section_is_metadata(section)) {
+		return false;
+	}
+	if (section->is_data || vtable_section_is_named(section)) {
+		return true;
+	}
+	return (section->perm & RZ_PERM_R) && !(section->perm & RZ_PERM_X);
 }
 
 static bool vtable_is_addr_vtable_start_itanium(RVTableContext *context, RzBinSection *section, ut64 curAddress) {
@@ -216,6 +303,45 @@ RZ_API RVTableInfo *rz_analysis_vtable_parse_at(RVTableContext *context, ut64 ad
 	return vtable;
 }
 
+/**
+ * \brief Check if \p addr has readable IO backing and compute the inclusive end of that backed range.
+ */
+static bool vtable_is_addr_backed(RzAnalysis *analysis, ut64 addr, ut8 word_size, ut64 *backed_end) {
+	if (!analysis->iob.is_valid_offset || !analysis->iob.is_valid_offset(analysis->iob.io, addr, 0)) {
+		return false;
+	}
+	RzIO *io = analysis->iob.io;
+	if (!io || !io->va || !analysis->iob.map_get || !analysis->iob.desc_get || !analysis->iob.desc_size) {
+		*backed_end = UT64_MAX;
+		return true;
+	}
+	RzIOMap *map = analysis->iob.map_get(io, addr);
+	if (!map) {
+		*backed_end = UT64_MAX;
+		return true;
+	}
+	RzIODesc *desc = analysis->iob.desc_get(io, map->fd);
+	if (!desc || (desc->plugin && RZ_STR_EQ(desc->plugin->name, "null"))) {
+		return false;
+	}
+	const ut64 fd_sz = analysis->iob.desc_size(desc);
+	if ((desc->plugin && desc->plugin->isdbg) || fd_sz >= ST64_MAX) {
+		*backed_end = UT64_MAX;
+		return true;
+	}
+	const ut64 off_in_map = addr - map->itv.addr;
+	if (off_in_map >= fd_sz || map->delta >= fd_sz - off_in_map) {
+		return false;
+	}
+	const ut64 map_rem = map->itv.size ? map->itv.size - off_in_map : (UT64_MAX - off_in_map);
+	const ut64 avail = RZ_MIN(fd_sz - (map->delta + off_in_map), map_rem);
+	if (avail < word_size) {
+		return false;
+	}
+	*backed_end = addr + (avail - word_size);
+	return true;
+}
+
 RZ_API RzList /*<RVTableInfo *>*/ *rz_analysis_vtable_search(RVTableContext *context) {
 	RzAnalysis *analysis = context->analysis;
 	if (!analysis) {
@@ -234,6 +360,7 @@ RZ_API RzList /*<RVTableInfo *>*/ *rz_analysis_vtable_search(RVTableContext *con
 		return NULL;
 	}
 
+	const bool allow_fallback = !vtable_has_named_sections(sections, context->word_size);
 	rz_interrupt_break_push(analysis->intr, NULL, NULL);
 
 	void **iter;
@@ -244,22 +371,34 @@ RZ_API RzList /*<RVTableInfo *>*/ *rz_analysis_vtable_search(RVTableContext *con
 			break;
 		}
 
-		if (!vtable_section_can_contain_vtables(section)) {
+		if (!vtable_section_can_contain_vtables(context, section, allow_fallback)) {
 			continue;
 		}
 
+		const ut64 scan_size = vtable_section_scan_size(section);
+		if (UT64_ADD_OVFCHK(section->vaddr, scan_size)) {
+			continue;
+		}
 		ut64 startAddress = section->vaddr;
-		ut64 endAddress = startAddress + (section->vsize) - context->word_size;
+		ut64 endAddress = startAddress + scan_size - context->word_size;
 		ut64 ss = endAddress - startAddress;
 		if (ss > ST32_MAX) {
-			break;
+			continue;
 		}
+		ut64 backed_end = 0;
+		bool check_backing = true;
 		while (startAddress <= endAddress) {
 			if (rz_interrupt_is_breaked(analysis->intr)) {
 				break;
 			}
-			if (!analysis->iob.is_valid_offset(analysis->iob.io, startAddress, 0)) {
+			if (!analysis->iob.is_valid_offset || !analysis->iob.is_valid_offset(analysis->iob.io, startAddress, 0)) {
 				break;
+			}
+			if (check_backing || startAddress > backed_end) {
+				if (!vtable_is_addr_backed(analysis, startAddress, context->word_size, &backed_end)) {
+					break;
+				}
+				check_backing = false;
 			}
 
 			if (vtable_is_addr_vtable_start(context, section, startAddress)) {
