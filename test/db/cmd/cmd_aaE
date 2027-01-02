@@ -1,0 +1,44 @@
+NAME=aaE Itanium LSDA recovery on ELF64 C++ binary
+FILE=bins/elf/demangle-test-cpp
+CMDS=<<EOF
+aaE
+CCl~EH
+axf @ 0x16b0
+EOF
+EXPECT=<<EOF
+0x11c9 [itanium_lsda] try=0x1209..0x120e -> handler=0x1232 (cleanup)
+0x15aa [itanium_lsda] try=0x16b0..0x16ef -> handler=0x1783 (...)
+0x15aa [itanium_lsda] try=0x17af..0x17f4 -> handler=0x17f4 (cleanup)
+0x00001232 CCu "EH cleanup"
+0x00001783 CCu "EH catch(...)"
+0x000017f4 CCu "EH cleanup"
+c 0x1783 eh.catch.1
+EOF
+RUN
+
+NAME=aaEj Itanium LSDA JSON output on ELF64 C++ binary
+FILE=bins/elf/demangle-test-cpp
+CMDS=<<EOF
+aaEj
+EOF
+EXPECT=<<EOF
+[{"kind":"itanium_lsda","fcn_addr":4553,"try_start":4617,"try_end":4622,"handler_addr":4658,"lsda_addr":10816,"action_id":0,"is_cleanup":true,"is_catch_all":false,"catch_type":"cleanup"},{"kind":"itanium_lsda","fcn_addr":5546,"try_start":5808,"try_end":5871,"handler_addr":6019,"lsda_addr":10840,"action_id":1,"is_cleanup":false,"is_catch_all":true,"catch_type":"..."},{"kind":"itanium_lsda","fcn_addr":5546,"try_start":6063,"try_end":6132,"handler_addr":6132,"lsda_addr":10840,"action_id":0,"is_cleanup":true,"is_catch_all":false,"catch_type":"cleanup"}]
+EOF
+RUN
+
+NAME=aaE Itanium LSDA recovery on ELF32 C++ binary
+FILE=bins/elf/class_test
+CMDS=<<EOF
+aaE
+EOF
+EXPECT=<<EOF
+0x8048a6a [itanium_lsda] try=0x8048a97..0x8048a9c -> handler=0x8048aa1 (cleanup)
+0x8048b3c [itanium_lsda] try=0x8048b69..0x8048b6e -> handler=0x8048b73 (cleanup)
+0x8048ca2 [itanium_lsda] try=0x8048cc2..0x8048cc7 -> handler=0x8048d0c (cleanup)
+0x8048ca2 [itanium_lsda] try=0x8048cec..0x8048cf1 -> handler=0x8048cf6 (cleanup)
+0x804883b [itanium_lsda] try=0x8048872..0x8048877 -> handler=0x804890a (cleanup)
+0x804883b [itanium_lsda] try=0x8048890..0x8048895 -> handler=0x8048923 (cleanup)
+0x804883b [itanium_lsda] try=0x80488b0..0x80488b5 -> handler=0x804893c (cleanup)
+0x804883b [itanium_lsda] try=0x80488ce..0x80488d3 -> handler=0x8048955 (cleanup)
+EOF
+RUN
