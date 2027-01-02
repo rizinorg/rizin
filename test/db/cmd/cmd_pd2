@@ -1001,3 +1001,20 @@ fcn.empty();
 0x00000000      ret
 EOF
 RUN
+
+NAME=asm.nodup flushes trailing duplicate run
+FILE==
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e asm.lines=false
+e asm.bytes=false
+e asm.nodup=true
+wx 90909090
+pd 4
+EOF
+EXPECT=<<EOF
+0x00000000      nop
+...dup (3)
+EOF
+RUN
