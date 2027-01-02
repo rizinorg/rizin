@@ -32,37 +32,6 @@ typedef struct {
 	ut32 compile_pic;
 } ArtHeader;
 
-typedef enum {
-	ART_FIELD_HEX,
-	ART_FIELD_SIGNED,
-	ART_FIELD_BOOL,
-} ArtFieldType;
-
-typedef struct {
-	const char *name;
-	size_t offset;
-	ArtFieldType type;
-} ArtField;
-
-#define ART_FIELD(name, type) \
-	{ #name, rz_offsetof(ArtHeader, name), ART_FIELD_##type }
-
-// same order as in the file
-static const ArtField art_fields[] = {
-	ART_FIELD(image_begin, HEX),
-	ART_FIELD(image_size, HEX),
-	ART_FIELD(bitmap_offset, HEX),
-	ART_FIELD(bitmap_size, HEX),
-	ART_FIELD(oat_checksum, HEX),
-	ART_FIELD(oat_file_begin, HEX),
-	ART_FIELD(oat_data_begin, HEX),
-	ART_FIELD(oat_data_end, HEX),
-	ART_FIELD(oat_file_end, HEX),
-	ART_FIELD(patch_delta, SIGNED),
-	ART_FIELD(image_roots, HEX),
-	ART_FIELD(compile_pic, BOOL),
-};
-
 typedef struct {
 	Sdb *kv;
 	char version[ART_VERSION_SIZE];
@@ -70,15 +39,7 @@ typedef struct {
 	ut64 file_size;
 } ArtObj;
 
-static ut32 *art_field_ptr(ArtObj *ao, const ArtField *field) {
-	return (ut32 *)((ut8 *)&ao->header + field->offset);
-}
-
-static ut32 art_field_value(const ArtObj *ao, const ArtField *field) {
-	return *(const ut32 *)((const ut8 *)&ao->header + field->offset);
-}
-
-static bool check_buffer(RzBuffer *buf) {
+static bool art_check_buffer(RzBuffer *buf) {
 	ut8 magic[ART_MAGIC_SIZE];
 	return rz_buf_read_at(buf, 0, magic, sizeof(magic)) == sizeof(magic) &&
 		!memcmp(magic, ART_MAGIC, sizeof(magic));
@@ -86,7 +47,7 @@ static bool check_buffer(RzBuffer *buf) {
 
 static bool art_parse_header(ArtObj *ao, RzBuffer *buf) {
 	// the plugin can also be forced with -F
-	if (!check_buffer(buf)) {
+	if (!art_check_buffer(buf)) {
 		RZ_LOG_ERROR("art: wrong magic\n");
 		return false;
 	}
@@ -99,12 +60,24 @@ static bool art_parse_header(ArtObj *ao, RzBuffer *buf) {
 		RZ_LOG_ERROR("art: unsupported image version\n");
 		return false;
 	}
-	for (size_t i = 0; i < RZ_ARRAY_SIZE(art_fields); i++) {
-		if (!rz_buf_read_le32_offset(buf, &offset, art_field_ptr(ao, &art_fields[i]))) {
-			RZ_LOG_ERROR("art: truncated header\n");
-			return false;
-		}
+	ArtHeader *art = &ao->header;
+	ut32 patch_delta = 0;
+	if (!rz_buf_read_le32_offset(buf, &offset, &art->image_begin) ||
+		!rz_buf_read_le32_offset(buf, &offset, &art->image_size) ||
+		!rz_buf_read_le32_offset(buf, &offset, &art->bitmap_offset) ||
+		!rz_buf_read_le32_offset(buf, &offset, &art->bitmap_size) ||
+		!rz_buf_read_le32_offset(buf, &offset, &art->oat_checksum) ||
+		!rz_buf_read_le32_offset(buf, &offset, &art->oat_file_begin) ||
+		!rz_buf_read_le32_offset(buf, &offset, &art->oat_data_begin) ||
+		!rz_buf_read_le32_offset(buf, &offset, &art->oat_data_end) ||
+		!rz_buf_read_le32_offset(buf, &offset, &art->oat_file_end) ||
+		!rz_buf_read_le32_offset(buf, &offset, &patch_delta) ||
+		!rz_buf_read_le32_offset(buf, &offset, &art->image_roots) ||
+		!rz_buf_read_le32_offset(buf, &offset, &art->compile_pic)) {
+		RZ_LOG_ERROR("art: truncated header\n");
+		return false;
 	}
+	art->patch_delta = (st32)patch_delta;
 	return true;
 }
 
@@ -112,7 +85,7 @@ static bool art_is_in_file(const ArtObj *ao, ut32 offset, ut32 size) {
 	return (ut64)offset + size <= ao->file_size;
 }
 
-static void art_check_sections(const ArtObj *ao) {
+static void art_warn_out_of_bounds(const ArtObj *ao) {
 	const ArtHeader *art = &ao->header;
 	if (!art_is_in_file(ao, 0, art->image_size)) {
 		RZ_LOG_WARN("art: the image is bigger than the file\n");
@@ -138,7 +111,7 @@ static void art_fill_sdb(Sdb *db, const ArtObj *ao) {
 	sdb_set(db, "compile_pic", rz_strf(tmpbuf, "0x%x", art->compile_pic));
 }
 
-static Sdb *get_sdb(RzBinFile *bf) {
+static Sdb *art_get_sdb(RzBinFile *bf) {
 	RzBinObject *o = bf->o;
 	if (!o) {
 		return NULL;
@@ -147,7 +120,7 @@ static Sdb *get_sdb(RzBinFile *bf) {
 	return ao ? ao->kv : NULL;
 }
 
-static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb) {
+static bool art_load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb) {
 	ArtObj *ao = RZ_NEW0(ArtObj);
 	if (!ao) {
 		return false;
@@ -157,14 +130,14 @@ static bool load_buffer(RzBinFile *bf, RzBinObject *obj, RzBuffer *buf, Sdb *sdb
 		free(ao);
 		return false;
 	}
-	art_check_sections(ao);
+	art_warn_out_of_bounds(ao);
 	art_fill_sdb(ao->kv, ao);
 	sdb_ns_set(sdb, "info", ao->kv);
 	obj->bin_obj = ao;
 	return true;
 }
 
-static void destroy(RzBinFile *bf) {
+static void art_destroy(RzBinFile *bf) {
 	if (!bf || !bf->o || !bf->o->bin_obj) {
 		return;
 	}
@@ -173,16 +146,16 @@ static void destroy(RzBinFile *bf) {
 	RZ_FREE(bf->o->bin_obj);
 }
 
-static ut64 baddr(RzBinFile *bf) {
+static ut64 art_baddr(RzBinFile *bf) {
 	ArtObj *ao = bf->o->bin_obj;
 	return ao ? ao->header.image_begin : 0;
 }
 
-static RzPVector /*<RzBinString *>*/ *strings(RzBinFile *bf) {
+static RzPVector /*<RzBinString *>*/ *art_strings(RzBinFile *bf) {
 	return NULL;
 }
 
-static RzBinInfo *info(RzBinFile *bf) {
+static RzBinInfo *art_info(RzBinFile *bf) {
 	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
 	RzBinInfo *ret = RZ_NEW0(RzBinInfo);
 	if (!ret) {
@@ -207,7 +180,7 @@ static RzBinInfo *info(RzBinFile *bf) {
 	return ret;
 }
 
-static RzPVector /*<RzBinAddr *>*/ *entries(RzBinFile *bf) {
+static RzPVector /*<RzBinAddr *>*/ *art_entries(RzBinFile *bf) {
 	RzPVector *ret = rz_pvector_new(free);
 	if (ret) {
 		RzBinAddr *ptr = RZ_NEW0(RzBinAddr);
@@ -238,7 +211,7 @@ static void art_add_section(const ArtObj *ao, RzPVector /*<RzBinSection *>*/ *se
 	}
 }
 
-static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
+static RzPVector /*<RzBinSection *>*/ *art_sections(RzBinFile *bf) {
 	if (!bf || !bf->o || !bf->o->bin_obj) {
 		return NULL;
 	}
@@ -255,6 +228,7 @@ static RzPVector /*<RzBinSection *>*/ *sections(RzBinFile *bf) {
 static RzStructuredData *art_structure(RzBinFile *bf) {
 	rz_return_val_if_fail(bf && bf->o && bf->o->bin_obj, NULL);
 	const ArtObj *ao = bf->o->bin_obj;
+	const ArtHeader *header = &ao->header;
 
 	RzStructuredData *info = rz_structured_data_new_map();
 	if (!info) {
@@ -266,20 +240,18 @@ static RzStructuredData *art_structure(RzBinFile *bf) {
 		return NULL;
 	}
 	rz_structured_data_map_add_string(art, "version", ao->version);
-	for (size_t i = 0; i < RZ_ARRAY_SIZE(art_fields); i++) {
-		const ut32 value = art_field_value(ao, &art_fields[i]);
-		switch (art_fields[i].type) {
-		case ART_FIELD_HEX:
-			rz_structured_data_map_add_unsigned(art, art_fields[i].name, value, true);
-			break;
-		case ART_FIELD_SIGNED:
-			rz_structured_data_map_add_signed(art, art_fields[i].name, (st32)value);
-			break;
-		case ART_FIELD_BOOL:
-			rz_structured_data_map_add_boolean(art, art_fields[i].name, value);
-			break;
-		}
-	}
+	rz_structured_data_map_add_unsigned(art, "image_begin", header->image_begin, true);
+	rz_structured_data_map_add_unsigned(art, "image_size", header->image_size, true);
+	rz_structured_data_map_add_unsigned(art, "bitmap_offset", header->bitmap_offset, true);
+	rz_structured_data_map_add_unsigned(art, "bitmap_size", header->bitmap_size, true);
+	rz_structured_data_map_add_unsigned(art, "oat_checksum", header->oat_checksum, true);
+	rz_structured_data_map_add_unsigned(art, "oat_file_begin", header->oat_file_begin, true);
+	rz_structured_data_map_add_unsigned(art, "oat_data_begin", header->oat_data_begin, true);
+	rz_structured_data_map_add_unsigned(art, "oat_data_end", header->oat_data_end, true);
+	rz_structured_data_map_add_unsigned(art, "oat_file_end", header->oat_file_end, true);
+	rz_structured_data_map_add_signed(art, "patch_delta", header->patch_delta);
+	rz_structured_data_map_add_unsigned(art, "image_roots", header->image_roots, true);
+	rz_structured_data_map_add_boolean(art, "compile_pic", header->compile_pic);
 	return info;
 }
 
@@ -288,16 +260,16 @@ RzBinPlugin rz_bin_plugin_art = {
 	.desc = "Android Runtime",
 	.license = "LGPL3",
 	.author = "pancake",
-	.get_sdb = &get_sdb,
-	.load_buffer = &load_buffer,
-	.destroy = &destroy,
-	.check_buffer = &check_buffer,
-	.baddr = &baddr,
+	.get_sdb = &art_get_sdb,
+	.load_buffer = &art_load_buffer,
+	.destroy = &art_destroy,
+	.check_buffer = &art_check_buffer,
+	.baddr = &art_baddr,
 	.maps = &rz_bin_maps_of_file_sections,
-	.sections = &sections,
-	.entries = entries,
-	.strings = &strings,
-	.info = &info,
+	.sections = &art_sections,
+	.entries = &art_entries,
+	.strings = &art_strings,
+	.info = &art_info,
 	.bin_structure = &art_structure,
 };
 

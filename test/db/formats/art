@@ -1,41 +1,48 @@
-# small handmade images, not from a real device
-
 NAME=ART header, sections and info
-FILE=hex://6172740a3031320000000070400000004000000008000000adadadad0000007100100071005000710060007100f0ffff40000070010000000001020304050607bbbbbbbbbbbbbbbb
+FILE=bins/art/android5.1-boot.art
 CMDS=<<EOF
 iH
 iHj
 iS
 iI~baddr,bits,class
-p8 4 @ 0x70000000
-p8 8 @ 0x70000038
+p8 8 @ 0x70000000
+p8 8 @ 0x70a37000
 EOF
 EXPECT=<<EOF
 art:
   version: "012"
   image_begin: 0x70000000
-  image_size: 0x40
-  bitmap_offset: 0x40
-  bitmap_size: 0x8
-  oat_checksum: 0xadadadad
-  oat_file_begin: 0x71000000
-  oat_data_begin: 0x71001000
-  oat_data_end: 0x71005000
-  oat_file_end: 0x71006000
-  patch_delta: -4096
-  image_roots: 0x70000040
-  compile_pic: true
+  image_size: 0xa36fc8
+  bitmap_offset: 0xa37000
+  bitmap_size: 0x29000
+  oat_checksum: 0x8b737f95
+  oat_file_begin: 0x70a37000
+  oat_data_begin: 0x70a38000
+  oat_data_end: 0x744d32b4
+  oat_file_end: 0x744d5000
+  patch_delta: 0
+  image_roots: 0x707fa958
+  compile_pic: false
 
-{"art":{"version":"012","image_begin":1879048192,"image_size":64,"bitmap_offset":64,"bitmap_size":8,"oat_checksum":2913840557,"oat_file_begin":1895825408,"oat_data_begin":1895829504,"oat_data_end":1895845888,"oat_file_end":1895849984,"patch_delta":-4096,"image_roots":1879048256,"compile_pic":true}}
-     paddr size      vaddr vsize align perm name   type flags 
---------------------------------------------------------------
-0x00000000 0x40 0x70000000  0x40   0x0 -r-- load        
-0x00000040  0x8 0x70000040   0x8   0x0 -r-- bitmap      
+{"art":{"version":"012","image_begin":1879048192,"image_size":10710984,"bitmap_offset":10711040,"bitmap_size":167936,"oat_checksum":2339602325,"oat_file_begin":1889759232,"oat_data_begin":1889763328,"oat_data_end":1951216308,"oat_file_end":1951223808,"patch_delta":0,"image_roots":1887414616,"compile_pic":false}}
+     paddr     size      vaddr    vsize align perm name   type flags 
+---------------------------------------------------------------------
+0x00000000 0xa36fc8 0x70000000 0xa36fc8   0x0 -r-- load        
+0x00a37000  0x29000 0x70a37000  0x29000   0x0 -r-- bitmap      
 baddr    0x70000000
 bits     16
 class    012
-6172740a
-0001020304050607
+6172740a30313200
+8024499224499224
+EOF
+RUN
+
+NAME=ART negative patch delta
+FILE=hex://6172740a3031320000000070400000004000000008000000adadadad0000007100100071005000710060007100f0ffff40000070010000000001020304050607bbbbbbbbbbbbbbbb
+CMDS=iH~patch_delta,compile_pic
+EXPECT=<<EOF
+  patch_delta: -4096
+  compile_pic: true
 EOF
 RUN
 
