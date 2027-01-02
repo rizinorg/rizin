@@ -104,25 +104,24 @@ RZ_IPI void PE_(bin_pe_check_sections)(RZ_NONNULL PeObj *bin) {
 		}
 	}
 	// we need to create another section in order to load the entrypoint
-	if (bin->num_sections < 0) {
-		return;
+	size_t n = 0;
+	while (!sections[n].last) {
+		n++;
 	}
-	void *ss = realloc(sections, ((size_t)bin->num_sections + 2) * sizeof(struct pe_section_t));
+	void *ss = realloc(sections, (n + 2) * sizeof(struct pe_section_t));
 	if (!ss) {
 		return;
 	}
 	bin->sections = sections = ss;
-	i = bin->num_sections;
-	memset(&sections[i], 0, 2 * sizeof(struct pe_section_t));
-	sections[i].last = 0;
-	strcpy((char *)sections[i].name, "blob");
-	sections[i].paddr = entry->paddr;
-	sections[i].vaddr = entry->vaddr - base_addr;
-	sections[i].size = sections[i].vsize = sections[i].raw_vsize = new_section_size;
-	sections[i].perm = new_perm;
-	sections[i].flags = new_perm;
-	sections[i + 1].last = 1;
-	bin->num_sections++;
+	memset(&sections[n], 0, 2 * sizeof(struct pe_section_t));
+	sections[n].last = 0;
+	strcpy((char *)sections[n].name, "blob");
+	sections[n].paddr = entry->paddr;
+	sections[n].vaddr = entry->vaddr - base_addr;
+	sections[n].size = sections[n].vsize = sections[n].raw_vsize = new_section_size;
+	sections[n].perm = new_perm;
+	sections[n].flags = new_perm;
+	sections[n + 1].last = 1;
 }
 
 #define ADD_FLAG_MASK(x, m) \
@@ -285,7 +284,6 @@ RZ_IPI RZ_OWN struct pe_section_t *PE_(bin_pe_parse_sections)(RZ_NONNULL PeObj *
 		} else {
 			sections[j].vsize = shdr[i].SizeOfRawData;
 		}
-		sections[j].raw_vsize = sections[j].vsize;
 		sections[j].paddr = shdr[i].PointerToRawData;
 		sections[j].flags = shdr[i].Characteristics;
 		if (bin->optional_header) {
@@ -310,6 +308,7 @@ RZ_IPI RZ_OWN struct pe_section_t *PE_(bin_pe_parse_sections)(RZ_NONNULL PeObj *
 				}
 			}
 		}
+		sections[j].raw_vsize = shdr[i].Misc.VirtualSize ? shdr[i].Misc.VirtualSize : sections[j].size;
 		sections[j].perm = shdr[i].Characteristics;
 		sections[j].last = 0;
 		j++;

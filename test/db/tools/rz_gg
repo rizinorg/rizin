@@ -1284,9 +1284,9 @@ pe32:
 
 arch     x86
 bits     32
-     paddr  size      vaddr  vsize align perm name  type flags    
-------------------------------------------------------------------
-0x00000200 0x200 0x00401000 0x1000   0x0 -r-x .text      CNT_CODE
+     paddr  size      vaddr vsize align perm name  type flags    
+-----------------------------------------------------------------
+0x00000200 0x200 0x00401000   0x2   0x0 -r-x .text      CNT_CODE
      vaddr      paddr     hvaddr      haddr type    
 ----------------------------------------------------
 0x00401000 0x00000200 ---------- 0x000000a8 program
@@ -1353,9 +1353,9 @@ pe64:
 
 arch     arm
 bits     64
-     paddr  size       vaddr  vsize align perm name  type flags    
--------------------------------------------------------------------
-0x00000200 0x200 0x140001000 0x1000   0x0 -r-x .text      CNT_CODE
+     paddr  size       vaddr vsize align perm name  type flags    
+------------------------------------------------------------------
+0x00000200 0x200 0x140001000   0x4   0x0 -r-x .text      CNT_CODE
       vaddr      paddr     hvaddr      haddr type    
 -----------------------------------------------------
 0x140001000 0x00000200 ---------- 0x000000a8 program
@@ -1668,9 +1668,9 @@ pe32:
 
 arch     x86
 bits     32
-     paddr  size      vaddr  vsize align perm name  type flags    
-------------------------------------------------------------------
-0x00000200 0x200 0x00401000 0x1000   0x0 -r-x .text      CNT_CODE
+     paddr  size      vaddr vsize align perm name  type flags    
+-----------------------------------------------------------------
+0x00000200 0x200 0x00401000   0x3   0x0 -r-x .text      CNT_CODE
      vaddr      paddr     hvaddr      haddr type    
 ----------------------------------------------------
 0x00401000 0x00000200 ---------- 0x000000a8 program
