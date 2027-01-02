@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/omlj.schema.json",
+  "title": "IO Map List (omlj)",
+  "description": "Array of IO memory maps returned by omlj.",
+  "x-rizin-command": "omlj",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "map",
+      "fd",
+      "delta",
+      "from",
+      "to",
+      "perm"
+    ],
+    "properties": {
+      "map": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "fd": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "delta": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "from": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "to": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "perm": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      }
+    }
+  }
+}

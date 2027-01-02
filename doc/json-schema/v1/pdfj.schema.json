@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/pdfj.schema.json",
+  "title": "Function Disassembly (pdfj)",
+  "description": "Function disassembly object returned by pdfj.",
+  "x-rizin-command": "pdfj",
+  "type": "object",
+  "required": [
+    "name",
+    "size",
+    "addr",
+    "ops"
+  ],
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "addr": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "ops": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "offset",
+          "size",
+          "opcode",
+          "disasm",
+          "bytes",
+          "type"
+        ],
+        "properties": {
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "opcode": {
+            "type": "string"
+          },
+          "disasm": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "family": {
+            "type": "string"
+          },
+          "esil": {
+            "type": "string"
+          },
+          "jump": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fail": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fcn_addr": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fcn_last": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "refptr": {
+            "type": [
+              "boolean",
+              "integer"
+            ]
+          },
+          "reloc": {
+            "type": "boolean"
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

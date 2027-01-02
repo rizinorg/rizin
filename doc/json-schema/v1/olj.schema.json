@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/olj.schema.json",
+  "title": "Open Files List (olj)",
+  "description": "Array of open IO file descriptors returned by olj.",
+  "x-rizin-command": "olj",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "fd",
+      "uri",
+      "from",
+      "writable",
+      "size"
+    ],
+    "properties": {
+      "raised": {
+        "type": "boolean"
+      },
+      "fd": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "uri": {
+        "type": "string"
+      },
+      "from": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "writable": {
+        "type": "boolean"
+      },
+      "size": {
+        "type": "integer",
+        "minimum": 0
+      }
+    }
+  }
+}

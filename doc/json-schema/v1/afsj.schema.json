@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/afsj.schema.json",
+  "title": "Function Signature (afsj)",
+  "description": "Function prototype/signature object returned by afsj.",
+  "x-rizin-command": "afsj",
+  "type": "object",
+  "required": [
+    "name",
+    "ret",
+    "args"
+  ],
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "noreturn": {
+      "type": "boolean"
+    },
+    "ret": {
+      "type": "string"
+    },
+    "cc": {
+      "type": "string"
+    },
+    "args": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "type"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "cc": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

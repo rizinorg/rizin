@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/iij.schema.json",
+  "title": "Binary Imports (iij)",
+  "description": "Array of binary imports returned by iij.",
+  "x-rizin-command": "iij",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "ordinal",
+      "name"
+    ],
+    "properties": {
+      "ordinal": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "bind": {
+        "type": "string"
+      },
+      "type": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "libname": {
+        "type": "string"
+      },
+      "plt": {
+        "type": "integer",
+        "minimum": 0
+      }
+    }
+  }
+}

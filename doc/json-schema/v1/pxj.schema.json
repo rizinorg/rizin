@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/pxj.schema.json",
+  "title": "Hex Byte Array (pxj)",
+  "description": "Array of unsigned byte values (0..255) returned by pxj.",
+  "x-rizin-command": "pxj",
+  "type": "array",
+  "items": {
+    "type": "integer",
+    "minimum": 0
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/izj.schema.json",
+  "title": "Binary Strings (izj)",
+  "description": "Array of binary strings returned by izj.",
+  "x-rizin-command": "izj",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "vaddr",
+      "paddr",
+      "size",
+      "length",
+      "type",
+      "string"
+    ],
+    "properties": {
+      "vaddr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "paddr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "size": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "length": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "section": {
+        "type": "string"
+      },
+      "type": {
+        "type": "string"
+      },
+      "string": {
+        "type": "string"
+      }
+    }
+  }
+}

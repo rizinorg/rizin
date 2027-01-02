@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/iRj.schema.json",
+  "title": "Binary Resources (iRj)",
+  "description": "Array of binary resources returned by iRj.",
+  "x-rizin-command": "iRj",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "name",
+      "index",
+      "type",
+      "vaddr",
+      "paddr",
+      "size"
+    ],
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "index": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "type": {
+        "type": "string"
+      },
+      "vaddr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "paddr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "size": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "lang": {
+        "type": "string"
+      },
+      "timestamp": {
+        "type": "string"
+      }
+    }
+  }
+}

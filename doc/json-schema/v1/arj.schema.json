@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/arj.schema.json",
+  "title": "Register Values (arj)",
+  "description": "Map of architecture register names to integer values returned by arj.",
+  "x-rizin-command": "arj",
+  "type": "object",
+  "additionalProperties": {
+    "type": "integer",
+    "minimum": 0
+  }
+}

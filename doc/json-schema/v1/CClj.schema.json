@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/CClj.schema.json",
+  "title": "Comments List (CClj)",
+  "description": "Array of disassembly comments returned by CClj.",
+  "x-rizin-command": "CClj",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "offset",
+      "type",
+      "name"
+    ],
+    "properties": {
+      "offset": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "type": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      }
+    }
+  }
+}

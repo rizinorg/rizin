@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/iMj.schema.json",
+  "title": "Main Symbol Address (iMj)",
+  "description": "Main entrypoint address object returned by iMj.",
+  "x-rizin-command": "iMj",
+  "type": "object",
+  "required": [
+    "vaddr",
+    "paddr"
+  ],
+  "properties": {
+    "vaddr": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "paddr": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

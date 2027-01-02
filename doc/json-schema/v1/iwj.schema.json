@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/iwj.schema.json",
+  "title": "Try/Catch Blocks (iwj)",
+  "description": "Array of exception handling / try-catch records returned by iwj.",
+  "x-rizin-command": "iwj",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "source",
+      "from",
+      "to",
+      "handler"
+    ],
+    "properties": {
+      "source": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "from": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "to": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "handler": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "filter": {
+        "type": "integer",
+        "minimum": 0
+      }
+    }
+  }
+}

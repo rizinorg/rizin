@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/aoj.schema.json",
+  "title": "Analysis Op Details (aoj)",
+  "description": "Array of detailed instruction analysis objects returned by aoj.",
+  "x-rizin-command": "aoj",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "addr",
+      "size",
+      "bytes",
+      "type"
+    ],
+    "properties": {
+      "addr": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "size": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "bytes": {
+        "type": "string"
+      },
+      "type": {
+        "type": "string"
+      },
+      "opcode": {
+        "type": "string"
+      },
+      "disasm": {
+        "type": "string"
+      },
+      "pseudo": {
+        "type": "string"
+      },
+      "mnemonic": {
+        "type": "string"
+      },
+      "esil": {
+        "type": "string"
+      },
+      "family": {
+        "type": "string"
+      },
+      "jump": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "fail": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "ptr": {
+        "type": "integer"
+      },
+      "val": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "cycles": {
+        "type": "integer",
+        "minimum": 0
+      }
+    }
+  }
+}

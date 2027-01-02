@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/axfj.schema.json",
+  "title": "Cross-References From Address (axfj)",
+  "description": "Array of outgoing cross-references returned by axfj.",
+  "x-rizin-command": "axfj",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "from",
+      "to",
+      "type"
+    ],
+    "properties": {
+      "from": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "to": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "type": {
+        "type": "string"
+      },
+      "opcode": {
+        "type": "string"
+      },
+      "fcn_id": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "fcn_name": {
+        "type": "string"
+      }
+    }
+  }
+}

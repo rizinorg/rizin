@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizin.re/schemas/v1/ilj.schema.json",
+  "title": "Linked Libraries (ilj)",
+  "description": "Array of linked library names returned by ilj.",
+  "x-rizin-command": "ilj",
+  "type": "array",
+  "items": {
+    "type": "string"
+  }
+}
