@@ -128,9 +128,9 @@ static bool buf_ensure_cap(ut8 **buf, size_t *cap, size_t need, size_t max_out) 
  * \param out_len Receives the total hydrated byte length
  * \return Newly allocated hydrated buffer on success, or NULL on invalid/truncated input
  */
-RZ_API RZ_OWN ut8 *rz_core_nativeaot_hydrate(RZ_NONNULL const ut8 *src, size_t src_len, ut64 src_va,
+static RZ_OWN ut8 *nativeaot_hydrate_impl(RZ_NONNULL const ut8 *src, size_t src_len, ut64 src_va,
 	ut32 word_size, RZ_NULLABLE const ut64 *fixups, size_t n_fixups, size_t max_out,
-	RZ_OUT ut64 *dest_va_out, RZ_OUT size_t *out_len) {
+	RZ_OUT ut64 *dest_va_out, RZ_OUT size_t *out_len, RZ_NULLABLE RzInterrupt *intr) {
 	rz_return_val_if_fail(src && dest_va_out && out_len, NULL);
 	*dest_va_out = 0;
 	*out_len = 0;
@@ -148,8 +148,13 @@ RZ_API RZ_OWN ut8 *rz_core_nativeaot_hydrate(RZ_NONNULL const ut8 *src, size_t s
 	size_t len = 0;
 	size_t cap = 0;
 	size_t pos = 4;
+	size_t iters = 0;
 
 	while (pos < src_len) {
+		if ((iters++ & 0xfff) == 0 && rz_interrupt_is_breaked(intr)) {
+			free(out);
+			return NULL;
+		}
 		ut8 b = src[pos++];
 		ut8 cmd = b & 0x7;
 		ut32 pay = b >> 3;
@@ -298,6 +303,26 @@ RZ_API RZ_OWN ut8 *rz_core_nativeaot_hydrate(RZ_NONNULL const ut8 *src, size_t s
 	return out;
 }
 
+/**
+ * \brief Decodes a .NET NativeAOT DehydratedData (section ID 207) command stream into its hydrated memory image.
+ * \param src Compressed DehydratedData bytes (starting with the 4-byte relative destination offset)
+ * \param src_len Byte length of src
+ * \param src_va Virtual address of src[0] in the binary
+ * \param word_size Target pointer size in bytes (4 or 8)
+ * \param fixups Optional resolved CommonFixupsTable (section ID 327) target virtual addresses
+ * \param n_fixups Number of entries in fixups
+ * \param max_out Maximum hydrated output bytes permitted
+ * \param dest_va_out Receives the destination runtime virtual address of hydrated byte 0
+ * \param out_len Receives the total hydrated byte length
+ * \return Newly allocated hydrated buffer on success, or NULL on invalid/truncated input
+ */
+RZ_API RZ_OWN ut8 *rz_core_nativeaot_hydrate(RZ_NONNULL const ut8 *src, size_t src_len, ut64 src_va,
+	ut32 word_size, RZ_NULLABLE const ut64 *fixups, size_t n_fixups, size_t max_out,
+	RZ_OUT ut64 *dest_va_out, RZ_OUT size_t *out_len) {
+	return nativeaot_hydrate_impl(src, src_len, src_va, word_size, fixups, n_fixups, max_out,
+		dest_va_out, out_len, NULL);
+}
+
 static ut64 nativeaot_file_va_to_paddr(RZ_NULLABLE RzBinObject *obj, ut64 file_va) {
 	if (!obj || file_va == UT64_MAX) {
 		return UT64_MAX;
@@ -408,7 +433,8 @@ static bool validate_rtr_header_in_buf(const ut8 *buf, size_t len, size_t off, u
 		const ut8 *row = rows + (size_t)i * esz;
 		RzCoreNativeAotSection *sec = RZ_NEW0(RzCoreNativeAotSection);
 		if (!sec) {
-			break;
+			rz_pvector_clear(out->sections);
+			return false;
 		}
 		sec->section_id = (st32)rz_read_le32(row);
 		sec->flags = rz_read_le32(row + 4);
@@ -419,7 +445,8 @@ static bool validate_rtr_header_in_buf(const ut8 *buf, size_t len, size_t off, u
 		sec->name = nativeaot_section_name(sec->section_id);
 		if (!rz_pvector_push(out->sections, sec)) {
 			nativeaot_section_free(sec);
-			break;
+			rz_pvector_clear(out->sections);
+			return false;
 		}
 	}
 	return true;
@@ -628,16 +655,16 @@ static void extract_frozen_strings(const ut8 *buf, size_t len, ut64 base_va, ut3
 	if (!buf || len < word_size + 6 || !out_strings || rz_interrupt_is_breaked(intr)) {
 		return;
 	}
-	RzPVector *candidates = rz_pvector_new((RzPVectorFree)nativeaot_string_free);
-	HtUP *mt_counts = ht_up_new(NULL, NULL);
+	RzPVector /*<RzCoreNativeAotString *>*/ *candidates = rz_pvector_new((RzPVectorFree)nativeaot_string_free);
+	HtUU *mt_counts = ht_uu_new();
 	if (!candidates || !mt_counts) {
 		rz_pvector_free(candidates);
-		ht_up_free(mt_counts);
+		ht_uu_free(mt_counts);
 		return;
 	}
 
 	ut64 top_mt = 0;
-	size_t top_count = 0;
+	ut64 top_count = 0;
 
 	for (size_t off = 0; off + word_size + 6 <= len;) {
 		if ((off & 0xfff) == 0 && rz_interrupt_is_breaked(intr)) {
@@ -660,8 +687,10 @@ static void extract_frozen_strings(const ut8 *buf, size_t len, ut64 base_va, ut3
 						st->length = slen;
 						st->value = utf8;
 						if (rz_pvector_push(candidates, st)) {
-							size_t cnt = (size_t)ht_up_find(mt_counts, mt, NULL) + 1;
-							ht_up_update(mt_counts, mt, (void *)cnt);
+							bool found_mt = false;
+							ut64 cnt = ht_uu_find(mt_counts, mt, &found_mt);
+							cnt = found_mt ? cnt + 1 : 1;
+							ht_uu_update(mt_counts, mt, cnt);
 							if (cnt > top_count) {
 								top_count = cnt;
 								top_mt = mt;
@@ -696,7 +725,7 @@ static void extract_frozen_strings(const ut8 *buf, size_t len, ut64 base_va, ut3
 	}
 
 	rz_pvector_free(candidates);
-	ht_up_free(mt_counts);
+	ht_uu_free(mt_counts);
 }
 
 /**
@@ -786,10 +815,10 @@ RZ_API RZ_OWN RzCoreNativeAotInfo *rz_core_nativeaot_parse(RZ_NONNULL RzCore *co
 				if (nr >= 4) {
 					size_t max_out = hydrated_sec_vsize ? (size_t)RZ_MIN(hydrated_sec_vsize, NATIVEAOT_MAX_HYDRATED_BYTES)
 									    : (16U * 1024U * 1024U);
-					hydrated = rz_core_nativeaot_hydrate(dbuf, (size_t)nr, dehyd_sec->start,
-						word_size, fixups, n_fixups, max_out, &hydrated_va, &hydrated_len);
+					hydrated = nativeaot_hydrate_impl(dbuf, (size_t)nr, dehyd_sec->start,
+						word_size, fixups, n_fixups, max_out, &hydrated_va, &hydrated_len, core->intr);
 					if (hydrated) {
-						info->hydrated_addr = hydrated_va;
+						info->hydrated_addr = nativeaot_flag_addr(obj, hydrated_va, use_va);
 						info->hydrated_size = hydrated_len;
 					}
 				}
@@ -807,7 +836,7 @@ RZ_API RZ_OWN RzCoreNativeAotInfo *rz_core_nativeaot_parse(RZ_NONNULL RzCore *co
 			frozen_sec->start - hydrated_va < hydrated_len &&
 			fsz <= hydrated_len - (frozen_sec->start - hydrated_va)) {
 			extract_frozen_strings(hydrated + (frozen_sec->start - hydrated_va), (size_t)fsz,
-				frozen_sec->start, word_size, info->strings, core->intr);
+				nativeaot_flag_addr(obj, frozen_sec->start, use_va), word_size, info->strings, core->intr);
 		} else if (fsz <= NATIVEAOT_MAX_SCAN_BYTES) {
 			ut64 frozen_io = nativeaot_va_to_io_addr(obj, frozen_sec->start, use_va);
 			if (frozen_io != UT64_MAX) {
