@@ -543,7 +543,7 @@ static void expand_subkey(ut32 *subkey, ut16 seed) {
 	subkey[1] = 0;
 
 	for (i = 0; i < 64; i++) {
-		subkey[i / 32] |= BIT(seed, bits[i]) << (i % 32);
+		subkey[i / 32] |= ((ut32)BIT(seed, bits[i])) << (i % 32);
 	}
 }
 
