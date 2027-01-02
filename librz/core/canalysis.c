@@ -2171,11 +2171,13 @@ static void analysis_pe_base_reloc_xrefs(RzCore *core) {
 		return;
 	}
 	RzBinObject *o = rz_bin_cur_object(core->bin);
-	if (!o || !o->relocs || !o->info || !o->info->rclass || !strstr(o->info->rclass, "pe")) {
+	if (!o || !o->relocs || !o->info || !o->info->rclass || !RZ_STR_EQ(o->info->rclass, "pe")) {
 		return;
 	}
 	const ut64 raw_ba = rz_bin_get_baddr(core->bin);
 	const ut64 ba = (raw_ba == UT64_MAX) ? 0 : raw_ba;
+	const ut64 analysis_from = rz_config_get_i(core->config, "analysis.from");
+	const ut64 analysis_to = rz_config_get_i(core->config, "analysis.to");
 	const bool is_x86 = rz_asm_is_arch(core->rasm, "x86");
 	const bool can_search_string = rz_config_get_b(core->config, "analysis.strings");
 	const RzBinRelocStorage *relocs = o->relocs;
@@ -2199,18 +2201,28 @@ static void analysis_pe_base_reloc_xrefs(RzCore *core) {
 			continue;
 		}
 		const ut64 addr = ba + reloc->vaddr;
+		if ((analysis_from != UT64_MAX && addr < analysis_from) ||
+			(analysis_to != UT64_MAX && addr >= analysis_to)) {
+			continue;
+		}
 		const RzIOMap *src_map = rz_io_map_get(core->io, addr);
 		if (!src_map) {
 			continue;
 		}
-		if ((src_map->perm & RZ_PERM_X) && (is_x86 || (addr % ptr_size) != 0)) {
+		if ((src_map->perm & RZ_PERM_X) && ((ptr_size == 4 && is_x86) || (addr % ptr_size) != 0)) {
 			continue;
 		}
 		ut8 buf[8] = { 0 };
 		if (rz_io_nread_at(core->io, addr, buf, (int)ptr_size) != (int)ptr_size) {
 			continue;
 		}
-		const ut64 target = (ptr_size == 8) ? rz_read_le64(buf) : (ut64)rz_read_le32(buf);
+		ut64 target = (ptr_size == 8) ? rz_read_le64(buf) : (ut64)rz_read_le32(buf);
+		if (!target) {
+			continue;
+		}
+		if (o->baddr_shift != 0) {
+			target = rz_bin_object_addr_with_base(o, target);
+		}
 		if (!target || target == addr || !is_valid_xref(core, target, RZ_ANALYSIS_XREF_TYPE_DATA, false)) {
 			continue;
 		}
