@@ -314,6 +314,11 @@ static const AssemblerTest syntax_tests[] = {
 	{ "negative 32-bit literal", "ldr r0, =-0x80000000", "04001fe500000080", NULL, "arm", 32 },
 	{ "conditional literal load", "ldreq r0, =0x1234; ldrhs r2, =0x10", "00009f0500209f253412000010000000", NULL, "arm", 32 },
 	{ "thumb ldm writeback of a loaded base", "ldm r0!, {r0, r1}", NULL, "ERROR: assembler: line 1: cannot assemble 'ldm r0!, {r0, r1}': invalid instruction", "arm", 16 },
+	{ "thumb ldm forms", "ldm r0!, {r1, r2}; ldm r0, {r0, r1}; ldm r0, {r1, r2}; ldm r0, {r0, r8}; ldm r8, {r0, r1}; ldm.w r0, {r0, r1}; ldmdb r0, {r0, r1}; ldmea r0, {r0, r1}", "06c803c890e8060090e8010198e8030090e8030010e9030010e90300", NULL, "arm", 16 },
+	{ "thumb stm forms", "stm r0!, {r1, r2}; stm.w r0!, {r1, r2}; stm r8!, {r1, r2}; stm r0!, {r1, r8}; stmdb r0!, {r1, r2}; stmia r0, {r1, r2}", "06c0a0e80600a8e80600a0e8020120e9060080e80600", NULL, "arm", 16 },
+	{ "thumb stm unknown base", "stm foo, {r1}", NULL, "ERROR: assembler: line 1: cannot assemble 'stm foo, {r1}': invalid instruction", "arm", 16 },
+	{ "thumb stm empty list", "stm r0!, {}", NULL, "ERROR: assembler: line 1: cannot assemble 'stm r0!, {}': invalid instruction", "arm", 16 },
+	{ "thumb stm with sp in the list", "stm r0!, {r1, sp}", NULL, "ERROR: assembler: line 1: cannot assemble 'stm r0!, {r1, sp}': invalid instruction", "arm", 16 },
 };
 
 bool test_assembler_syntax(void) {
