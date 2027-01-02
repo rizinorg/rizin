@@ -105,8 +105,81 @@ bool test_inherit_graph_creation() {
 	mu_end;
 }
 
+bool test_inherit_graph_formats(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_notnull(core, "rz_core_new");
+	rz_core_cmd0(core, "ac BaseA");
+	rz_core_cmd0(core, "ac BaseB");
+	rz_core_cmd0(core, "ac Derived");
+	rz_core_cmd0(core, "acb Derived BaseA 0");
+	rz_core_cmd0(core, "acb Derived BaseB 16");
+
+	char *dot = rz_core_cmd_str(core, "acgd");
+	mu_assert_notnull(dot, "acgd output");
+	mu_assert_true(strstr(dot, "digraph code {") != NULL, "DOT header");
+	mu_assert_true(strstr(dot, "BaseA") != NULL && strstr(dot, "Derived") != NULL, "DOT nodes");
+	free(dot);
+
+	char *json = rz_core_cmd_str(core, "acgj");
+	mu_assert_notnull(json, "acgj output");
+	mu_assert_true(strstr(json, "\"nodes\"") != NULL && strstr(json, "\"BaseB\"") != NULL, "JSON nodes");
+	free(json);
+
+	char *gml = rz_core_cmd_str(core, "acgg");
+	mu_assert_notnull(gml, "acgg output");
+	mu_assert_true(strstr(gml, "graph\n[") != NULL && strstr(gml, "Derived") != NULL, "GML graph");
+	free(gml);
+
+	char *cmds = rz_core_cmd_str(core, "acg*");
+	mu_assert_notnull(cmds, "acg* output");
+	mu_assert_true(strstr(cmds, "agn ") != NULL && strstr(cmds, "age ") != NULL, "Rizin graph cmds");
+	free(cmds);
+
+	char *sub_dot = rz_core_cmd_str(core, "acgd BaseA");
+	mu_assert_notnull(sub_dot, "acgd BaseA subgraph");
+	mu_assert_true(strstr(sub_dot, "BaseA") != NULL && strstr(sub_dot, "Derived") != NULL, "subgraph contains ancestor/descendant");
+	mu_assert_true(strstr(sub_dot, "BaseB") == NULL, "subgraph excludes unrelated sibling BaseB");
+	free(sub_dot);
+
+	/* Non-agraph formats must not clobber core->graph->is_il. */
+	core->graph->is_il = true;
+	char *dot_keep = rz_core_cmd_str(core, "acgd");
+	mu_assert_notnull(dot_keep, "acgd with is_il");
+	mu_assert_true(core->graph->is_il, "acgd preserves core->graph->is_il");
+	free(dot_keep);
+
+	/* Stale core->graph->is_il (e.g. after agI) must be cleared before acgk/acgv. */
+	core->graph->is_il = true;
+	char *sdb = rz_core_cmd_str(core, "acgk");
+	mu_assert_notnull(sdb, "acgk output");
+	mu_assert_false(core->graph->is_il, "acgk clears core->graph->is_il");
+	mu_assert_true(strstr(sdb, "agraph.nodes=") != NULL, "SDB contains agraph.nodes");
+	mu_assert_true(strstr(sdb, "BaseA") != NULL && strstr(sdb, "BaseB") != NULL && strstr(sdb, "Derived") != NULL, "SDB nodes");
+	free(sdb);
+
+	rz_config_set_b(core->config, "scr.interactive", false);
+	core->graph->is_il = true;
+	char *visual = rz_core_cmd_str(core, "acgv");
+	mu_assert_notnull(visual, "acgv non-interactive output");
+	mu_assert_false(core->graph->is_il, "acgv clears core->graph->is_il");
+	free(visual);
+
+	const char *missing_cmds[] = { "acgd Missing", "acgj Missing", "acgg Missing", "acg* Missing", "acgk Missing", "acgv Missing" };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(missing_cmds); i++) {
+		char *out = rz_core_cmd_str(core, missing_cmds[i]);
+		bool is_null = out == NULL;
+		free(out);
+		mu_assert_true(is_null, "missing class returns NULL");
+		mu_assert_neq(rz_core_cmd0(core, missing_cmds[i]), 0, "missing class returns error");
+	}
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_inherit_graph_creation);
+	mu_run_test(test_inherit_graph_formats);
 	return tests_passed != tests_run;
 }
 
